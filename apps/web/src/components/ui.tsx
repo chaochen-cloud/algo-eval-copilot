@@ -104,6 +104,7 @@ export function Modal({
   size = "md",
   children,
   headerExtra,
+  ariaLabel,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
@@ -111,6 +112,7 @@ export function Modal({
   size?: "sm" | "md" | "lg" | "xl";
   children: ReactNode;
   headerExtra?: ReactNode;
+  ariaLabel?: string;
 }) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -122,7 +124,7 @@ export function Modal({
 
   return createPortal(
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal modal-${size}`} role="dialog" aria-modal="true">
+      <div className={`modal modal-${size}`} role="dialog" aria-modal="true" aria-label={ariaLabel}>
         <div className="modal-head">
           <div className="modal-head-text">
             <div className="modal-title">{title}</div>

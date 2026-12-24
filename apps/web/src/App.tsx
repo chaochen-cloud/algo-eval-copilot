@@ -5,6 +5,7 @@ import ChatPanel from "./components/ChatPanel";
 import DeleteProjectModal from "./components/DeleteProjectModal";
 import DatasetPreviewModal from "./components/DatasetPreviewModal";
 import DatasetUploadModal from "./components/DatasetUploadModal";
+import HelpGuideModal from "./components/HelpGuideModal";
 import NewProjectModal from "./components/NewProjectModal";
 import NewSessionModal from "./components/NewSessionModal";
 import RightPanel from "./components/RightPanel";
@@ -44,6 +45,7 @@ export default function App() {
   const [preparingLLMJudge, setPreparingLLMJudge] = useState(false);
   const [resolvingPermissionId, setResolvingPermissionId] = useState<string | null>(null);
 
+  const [helpGuideOpen, setHelpGuideOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [deleteProject, setDeleteProject] = useState<Project | null>(null);
@@ -567,6 +569,7 @@ export default function App() {
           onOpenRun={openRunDetail}
           onOpenReport={openReport}
           onRenameSession={handleRenameSession}
+          onOpenHelp={() => setHelpGuideOpen(true)}
           onNewSession={() => setNewSessionOpen(true)}
           onSeedDemo={() => void handleSeedDemo()}
           seedingDemo={seedingDemo}
@@ -599,6 +602,8 @@ export default function App() {
           />
         )}
       </div>
+
+      {helpGuideOpen && <HelpGuideModal project={project} onClose={() => setHelpGuideOpen(false)} />}
 
       {newSessionOpen && (
         <NewSessionModal

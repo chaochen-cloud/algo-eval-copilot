@@ -799,6 +799,136 @@ code {
   flex: 0 0 auto;
 }
 
+.help-guide-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.help-guide-trigger:hover {
+  background: var(--brand-soft);
+}
+
+.help-guide-trigger:focus-visible,
+.help-guide a:focus-visible,
+.help-guide button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+.help-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.help-current-guide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--brand-tint);
+}
+
+.help-current-guide > span,
+.help-links a > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.help-guide strong,
+.help-guide small {
+  display: block;
+}
+
+.help-guide small {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.help-section-title {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.help-steps {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.help-step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.help-steps strong,
+.help-links strong {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.help-steps p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.help-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.help-links a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.help-links a:hover,
+.help-current-guide:hover {
+  border-color: var(--brand);
+}
+
+.help-current-guide > svg,
+.help-links a > svg {
+  flex: 0 0 auto;
+}
+
 .topbar-crumb {
   font-size: 13px;
   font-weight: 600;
@@ -4987,6 +5117,20 @@ code {
 }
 
 @media (max-width: 640px) {
+  .help-guide-trigger {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .help-guide-trigger span {
+    display: none;
+  }
+
+  .help-links {
+    grid-template-columns: 1fr;
+  }
+
   .modal-overlay {
     padding: 10px;
   }

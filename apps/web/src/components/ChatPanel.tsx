@@ -7,6 +7,7 @@ import {
   Check,
   FlaskConical,
   GitCompareArrows,
+  HelpCircle,
   Info,
   PanelLeftOpen,
   PanelRightClose,
@@ -41,6 +42,7 @@ interface Props {
   onOpenReport: (payload: { runId: string; reportId: string; baselineId?: string | null }) => void;
   onRenameSession: (title: string) => Promise<void>;
   onNewSession: () => void;
+  onOpenHelp: () => void;
   onSeedDemo: () => void;
   seedingDemo: boolean;
   sessionCount: number;
@@ -65,6 +67,7 @@ export default function ChatPanel({
   onOpenReport,
   onRenameSession,
   onNewSession,
+  onOpenHelp,
   onSeedDemo,
   seedingDemo,
   sessionCount,
@@ -154,6 +157,13 @@ export default function ChatPanel({
     "基于最近一次候选运行生成一份对比报告",
   ];
 
+  const helpButton = (
+    <button className="help-guide-trigger" onClick={onOpenHelp} title="帮助导引" aria-label="帮助导引" aria-haspopup="dialog">
+      <HelpCircle size={17} aria-hidden="true" />
+      <span>帮助导引</span>
+    </button>
+  );
+
   if (!session) {
     return (
       <main className="chat-panel">
@@ -167,6 +177,7 @@ export default function ChatPanel({
             <span className="topbar-crumb">工作台</span>
           </div>
           <div className="topbar-right">
+            {helpButton}
             <button className="icon-btn" onClick={onToggleRight} title={rightOpen ? "收起右侧配置" : "展开右侧配置"}>
               {rightOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
             </button>
@@ -294,6 +305,7 @@ export default function ChatPanel({
           </div>
         </div>
         <div className="topbar-right">
+          {helpButton}
           <button className="icon-btn" onClick={onNewSession} title="新建会话">
             <Plus size={18} />
           </button>
