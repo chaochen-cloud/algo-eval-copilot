@@ -12,6 +12,7 @@ from ..db import SessionLocal
 from ..models import AgentProfile
 from ..utils import iso, new_id, resolve_placeholders
 from .client import AcpClient, RpcError
+from .discovery import resolve_environment
 
 JUDGE_INSTRUCTIONS = "你是独立的评测裁判。只按用户提供的评分规则评估文本，返回 JSON 分数和理由；不要调用任何工具、读取文件或执行命令。\n"
 
@@ -49,7 +50,10 @@ class QoderJudge:
         )
         env = {name: os.environ[name] for name in names if name in os.environ}
         env.update({key: value for key, value in os.environ.items() if key.startswith("QODER_")})
-        env.update({str(key): str(value) for key, value in self.profile["env"].items()})
+        try:
+            env.update(resolve_environment(self.profile["env"]))
+        except ValueError as exc:
+            raise JudgeError(str(exc)) from exc
         return {key: value for key, value in env.items() if not key.startswith("EVAL_") and key not in {"QODER_SESSION_ID", "QODER_AGENT_SDK_ENTRYPOINT"}}
 
     def _arguments(self) -> list[str]:

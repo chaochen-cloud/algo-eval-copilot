@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 TaskType = Literal["classification", "ranking", "generation", "regression", "rag", "agent"]
 
@@ -29,6 +30,31 @@ class ProjectDelete(BaseModel):
     confirmation_token: str = Field(min_length=64, max_length=64)
 
 
+class AgentProfileCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = ""
+    kind: Literal["acp", "qoder"] = "acp"
+    command: str = Field(min_length=1, max_length=200)
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("name", "command")
+    @classmethod
+    def nonempty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("名称和启动命令不能为空")
+        return value
+
+    @model_validator(mode="after")
+    def valid_entry(self):
+        if any("\0" in value for value in [self.name, self.description, self.command, *self.args, *self.env.keys(), *self.env.values()]):
+            raise ValueError("入口配置不能包含 NUL 字符")
+        if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) for key in self.env):
+            raise ValueError("环境变量名格式无效")
+        return self
+
+
 class AgentProfileUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -42,6 +68,19 @@ class SessionCreate(BaseModel):
     project_id: str
     agent_profile_id: str
     title: str | None = None
+    trust_workspace: StrictBool = False
+
+
+class WorkspaceTrustConfirm(BaseModel):
+    confirmed: StrictBool
+    workspace_path: str = Field(min_length=1, max_length=500)
+
+    @field_validator("confirmed")
+    @classmethod
+    def explicitly_confirmed(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("必须明确确认信任当前工作区")
+        return value
 
 
 class SessionUpdate(BaseModel):

@@ -287,6 +287,16 @@ def test_judge_controls_permissions_and_avoids_business_session_environment(fake
     assert not {"QODER_SESSION_ID", "QODER_AGENT_SDK_ENTRYPOINT", "EVAL_SESSION_ID"}.intersection(fake_judge._environment())
 
 
+def test_judge_resolves_environment_references_without_leaking_configuration(fake_judge, monkeypatch):
+    monkeypatch.setenv("JUDGE_ENTRY_KEY", "secret-for-runtime")
+    fake_judge.profile["env"] = {"QODER_PERSONAL_ACCESS_TOKEN": "${JUDGE_ENTRY_KEY}"}
+    assert fake_judge._environment()["QODER_PERSONAL_ACCESS_TOKEN"] == "secret-for-runtime"
+    assert fake_judge.profile["env"]["QODER_PERSONAL_ACCESS_TOKEN"] == "${JUDGE_ENTRY_KEY}"
+    monkeypatch.delenv("JUDGE_ENTRY_KEY", raising=False)
+    with pytest.raises(JudgeError, match="JUDGE_ENTRY_KEY"):
+        fake_judge._environment()
+
+
 async def test_restricted_acp_client_denies_fs_and_terminal_callbacks(tmp_path):
     async def update(params):
         pass

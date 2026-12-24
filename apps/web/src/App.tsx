@@ -359,6 +359,23 @@ export default function App() {
     }
   };
 
+  const handleTrustWorkspace = async (id: string, workspacePath: string): Promise<boolean> => {
+    try {
+      const updated = await api.trustSessionWorkspace(id, workspacePath);
+      setSessionDetail((prev) => (prev?.id === updated.id ? updated : prev));
+      setSessions((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      if (updated.status === "error") {
+        toast("error", `Cursor 连接失败：${updated.last_error || "请检查 Agent 配置"}`);
+        return false;
+      }
+      toast("success", "Cursor 已重新连接，未自动重发消息");
+      return true;
+    } catch (err: any) {
+      toast("error", `工作区信任确认失败：${err?.message || err}`);
+      return false;
+    }
+  };
+
   const handleCancel = () => {
     if (!sessionId) return;
     api
@@ -563,6 +580,7 @@ export default function App() {
           onToggleLeft={() => setLeftOpen((v) => !v)}
           onToggleRight={() => setRightOpen((v) => !v)}
           onSendMessage={handleSendMessage}
+          onTrustWorkspace={handleTrustWorkspace}
           onCancel={handleCancel}
           onResolvePermission={handleResolvePermission}
           resolvingPermissionId={resolvingPermissionId}
@@ -611,6 +629,7 @@ export default function App() {
           initialProjectId={project?.id || ""}
           agents={agents}
           initialAgentId={selectedAgentId}
+          onAgentsChange={handleAgentsChange}
           onClose={() => setNewSessionOpen(false)}
           onCreated={handleSessionCreated}
         />

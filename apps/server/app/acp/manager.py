@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +16,7 @@ from ..events import emit
 from ..models import AgentProfile, PermissionRequest, Session as SessionModel
 from ..utils import iso, new_id, now_utc, resolve_placeholders
 from .client import AcpClient, RpcError
+from .discovery import check_entry, expand_entry_path, find_executable, resolve_environment
 
 
 class SessionBusyError(Exception):
@@ -50,6 +50,8 @@ def _pick_auth_method(methods: list[dict[str, Any]]) -> dict[str, Any] | None:
 def _requires_authentication(exc: RpcError) -> bool:
     # ACP 认证错误和本地进程错误共用 -32000，不能仅凭该代码触发登录。
     message = exc.message.lower()
+    if "workspace trust required" in message:
+        return False
     return exc.code == 401 or any(
         text in message
         for text in (
@@ -203,9 +205,20 @@ class SessionManager:
         for key, value in os.environ.items():
             if key.startswith("QODER_") and key not in env:
                 env[key] = value
-        env["PATH"] = f"{workspace / '.agent' / 'bin'}:{os.getenv('PATH', '')}"
-        for key, value in (agent.get("env") or {}).items():
-            env[str(key)] = str(value)
+        try:
+            env.update(resolve_environment(agent.get("env") or {}))
+        except ValueError as exc:
+            raise RpcError(-32602, str(exc)) from exc
+        env["PATH"] = os.pathsep.join([str(workspace / ".agent" / "bin"), env.get("PATH", os.getenv("PATH", ""))])
+        command = expand_entry_path(command, env)
+        command = find_executable(command, env) or command
+        args = [expand_entry_path(arg, env) for arg in args]
+        trust = snapshot.get("workspace_trust")
+        if trust:
+            if trust.get("provider") != "cursor" or trust.get("workspace_path") != str(workspace.resolve()) or trust.get("command") != command or not check_entry(command, args, env)["supports_workspace_trust"]:
+                raise RpcError(-32602, "工作区信任授权与当前目录或 Cursor 入口不匹配，请重新确认")
+            if "--trust" not in args:
+                args = ["--trust", *args]
         env.update(
             {
                 "EVAL_API_URL": config.PUBLIC_BASE_URL,
@@ -416,6 +429,54 @@ class SessionManager:
                 message = str(exc) or exc.__class__.__name__
             await self._start_failure(session_id, RuntimeError(message))
             raise RuntimeError(message)
+
+    async def trust_workspace(self, session_id: str, workspace_path: str) -> bool:
+        async with self._lock(session_id):
+            existing = self.runtimes.get(session_id)
+            with SessionLocal() as db:
+                row = db.get(SessionModel, session_id)
+                if row is None:
+                    raise RpcError(-32602, "会话不存在")
+                if row.status in ("starting", "running", "waiting_permission") or (existing is not None and existing.prompt_task is not None and not existing.prompt_task.done()):
+                    raise SessionBusyError("当前会话正在执行或等待审批，不能更改工作区信任")
+                actual_path = str(Path(row.workspace_path).resolve())
+                if str(Path(workspace_path).resolve()) != actual_path:
+                    raise ValueError("确认的工作区路径与当前会话不一致")
+                snapshot = row.config_snapshot or {}
+                agent = snapshot.get("agent") or {}
+                health = check_entry(agent.get("command") or "", agent.get("args") or [], agent.get("env") or {})
+                if not health["ok"] or not health["supports_workspace_trust"]:
+                    raise ValueError("当前会话不支持 Cursor 工作区信任，或配置覆盖了工作目录")
+                trust = snapshot.get("workspace_trust") or {}
+                already_confirmed = trust.get("provider") == "cursor" and trust.get("workspace_path") == actual_path and trust.get("command") == health["resolved_command"]
+                if row.status == "idle" and already_confirmed:
+                    if existing is not None and existing.client.alive and not existing.closed:
+                        return True
+                elif row.status != "error" or "workspace trust required" not in (row.last_error or "").lower():
+                    raise ValueError("当前会话没有等待处理的 Cursor 工作区信任错误")
+                row.config_snapshot = {
+                    **snapshot,
+                    "workspace_trust": {
+                        "provider": "cursor", "workspace_path": actual_path,
+                        "command": health["resolved_command"], "confirmed_at": iso(now_utc()),
+                    },
+                }
+                row.status = "starting"
+                row.last_error = None
+                row.updated_at = now_utc()
+                db.commit()
+            if existing is not None:
+                self.runtimes.pop(session_id, None)
+                await existing.client.close()
+            await self._set_status(session_id, "starting")
+            await emit(session_id, "system_notice", {"text": "已确认信任本会话工作区，正在重新连接 Cursor；不会自动重发消息。", "level": "info"})
+            try:
+                await self._ensure_runtime_locked(session_id)
+            except (RuntimeError, RpcError):
+                return False
+            await self._set_status(session_id, "idle")
+            await emit(session_id, "system_notice", {"text": "Cursor 已重新连接。请自行决定是否发送或重试消息。", "level": "info"})
+            return True
 
     # ------------------------------------------------------------------ prompt lifecycle
 
@@ -772,34 +833,4 @@ manager = SessionManager()
 
 
 async def check_agent_health(profile: AgentProfile) -> dict[str, Any]:
-    mapping = {"REPO_ROOT": str(config.REPO_ROOT)}
-    command = resolve_placeholders(str(profile.command or "").strip(), mapping)
-    args = [resolve_placeholders(str(arg), mapping) for arg in (profile.args or [])]
-    if not command:
-        return {"ok": False, "level": "error", "message": "未配置启动命令", "version": None}
-    resolved = shutil.which(command) if "/" not in command else (command if Path(command).exists() else None)
-    if not resolved:
-        return {"ok": False, "level": "error", "message": f"找不到可执行文件: {command}", "version": None}
-    for arg in args:
-        if arg.startswith("/") and arg.endswith((".mjs", ".js", ".py", ".sh")) and not Path(arg).exists():
-            return {"ok": False, "level": "error", "message": f"找不到脚本文件: {arg}", "version": None}
-    version: str | None = None
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            command,
-            "--version",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env={**os.environ},
-        )
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=6.0)
-        text = (out or err).decode("utf-8", errors="replace").strip().splitlines()
-        if text:
-            version = text[-1][:80]
-    except Exception:
-        version = None
-    if profile.kind == "qoder":
-        message = f"已找到 Qoder CLI{' ' + version if version else ''}；使用原生 ACP（{command} --acp），会话优先复用本机登录态，仅在需要时认证"
-    else:
-        message = f"命令可用{'（' + version + '）' if version else ''}，脚本与依赖检查通过"
-    return {"ok": True, "level": "ok", "message": message, "command": command, "version": version}
+    return check_entry(profile.command, profile.args or [], profile.env or {})

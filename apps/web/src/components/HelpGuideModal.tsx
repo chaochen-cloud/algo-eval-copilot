@@ -13,7 +13,7 @@ const STEPS = [
 ];
 const LINKS = [
   { title: "快速上手与示例", text: "从六类示例开始，熟悉工作台操作。", path: "guide/getting-started.html" },
-  { title: "连接本地 Agent", text: "Qoder 登录、会话连接与工具审批。", path: "guide/agent.html" },
+  { title: "连接本地 Agent", text: "自动发现、自定义入口、按需登录与工具审批。", path: "guide/agent.html" },
   { title: "对比与导出报告", text: "基线选择、样本胜负与报告下载。", path: "guide/reports.html" },
   { title: "常见问题", text: "排查连接、数据匹配和评分问题。", path: "reference/troubleshooting.html" },
 ];

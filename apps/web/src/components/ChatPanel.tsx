@@ -35,6 +35,7 @@ interface Props {
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onSendMessage: (text: string) => Promise<boolean>;
+  onTrustWorkspace: (sessionId: string, workspacePath: string) => Promise<boolean>;
   onCancel: () => void;
   onResolvePermission: (requestId: string, decision: "allow_once" | "allow_always" | "reject") => Promise<void>;
   resolvingPermissionId: string | null;
@@ -60,6 +61,7 @@ export default function ChatPanel({
   onToggleLeft,
   onToggleRight,
   onSendMessage,
+  onTrustWorkspace,
   onCancel,
   onResolvePermission,
   resolvingPermissionId,
@@ -74,6 +76,9 @@ export default function ChatPanel({
 }: Props) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [trustConfirmed, setTrustConfirmed] = useState(false);
+  const [trusting, setTrusting] = useState(false);
+  const trustRequest = useRef(0);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [atBottom, setAtBottom] = useState(true);
@@ -85,13 +90,18 @@ export default function ChatPanel({
   const meaningfulItems = useMemo(() => items.filter((i) => i.kind !== "notice"), [items]);
   const noticeItems = useMemo(() => items.filter((i) => i.kind === "notice"), [items]);
   const status = session?.status || "idle";
-  const busy = status === "running" || status === "waiting_permission" || status === "starting";
+  const busy = trusting || status === "running" || status === "waiting_permission" || status === "starting";
+  const workspaceTrustRequired = status === "error" && !!session?.last_error?.toLowerCase().includes("workspace trust required");
   const showSuggestions = !eventsLoading && meaningfulItems.length === 0 && !!session;
 
   useEffect(() => {
     setText("");
     setEditingTitle(false);
     setAtBottom(true);
+    setTrustConfirmed(false);
+    setTrusting(false);
+    trustRequest.current += 1;
+    return () => { trustRequest.current += 1; };
   }, [sessionId]);
 
   useEffect(() => {
@@ -107,6 +117,18 @@ export default function ChatPanel({
     el.style.height = "0px";
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [text]);
+
+  const confirmWorkspaceTrust = async () => {
+    if (!session || !trustConfirmed || busy || sending) return;
+    const seq = ++trustRequest.current;
+    setTrusting(true);
+    try {
+      const ok = await onTrustWorkspace(session.id, session.workspace_path);
+      if (seq === trustRequest.current && ok) setTrustConfirmed(false);
+    } finally {
+      if (seq === trustRequest.current) setTrusting(false);
+    }
+  };
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -318,7 +340,16 @@ export default function ChatPanel({
       <div className="timeline-wrap">
         <div className="timeline-scroll" ref={scrollRef} onScroll={handleScroll}>
           <div className="timeline-inner">
-            {session.status === "error" && session.last_error && items.length === 0 && (
+            {workspaceTrustRequired && <section className="workspace-trust-box" aria-label="Cursor 工作区信任">
+              <strong>Cursor 尚未信任此会话工作区</strong>
+              <span>请核对下面的目录；确认后仅重新连接，不会自动重发消息或更改工具审批。</span>
+              <code className="workspace-trust-path">{session.workspace_path}</code>
+              <label className="check-row"><input type="checkbox" checked={trustConfirmed} onChange={(e) => setTrustConfirmed(e.target.checked)} disabled={busy || sending} /><span>我信任以上会话工作区，并同意为本会话使用 --trust</span></label>
+              <span className="field-hint">Cursor 可能记录该目录的信任；工作区不是操作系统沙箱。本操作不会添加 --yolo 或修改全局审批权限。</span>
+              <div className="modal-actions"><button className="btn btn-ghost" onClick={() => setTrustConfirmed(false)} disabled={busy || sending || !trustConfirmed}>取消信任</button><button className="btn btn-primary" onClick={() => void confirmWorkspaceTrust()} disabled={busy || sending || !trustConfirmed}>{trusting ? <Spinner size={14} /> : null}{trusting ? "正在重新连接…" : "信任此工作区并重新连接"}</button></div>
+            </section>}
+            {session.config_snapshot.workspace_trust?.provider === "cursor" && !workspaceTrustRequired && <div className="notice-pill">本会话已确认工作区信任，工具审批保持不变。</div>}
+            {session.status === "error" && session.last_error && items.length === 0 && !workspaceTrustRequired && (
               <div className="session-error-banner">
                 <strong>Agent 启动失败</strong>
                 <span>{session.last_error}</span>

@@ -51,6 +51,25 @@ export interface AgentHealth {
   message: string;
   command?: string;
   version?: string | null;
+  resolved_command?: string | null;
+  acp_verified?: boolean;
+  supports_workspace_trust?: boolean;
+}
+
+export interface AgentDiscovery {
+  profiles: { agent: AgentProfile; health: AgentHealth }[];
+  candidates: {
+    id: string;
+    name: string;
+    description: string;
+    kind: "acp" | "qoder";
+    command: string;
+    args: string[];
+    env: Record<string, string>;
+    profile_id: string | null;
+    health: AgentHealth;
+  }[];
+  message: string;
 }
 
 export interface ModeInfo {

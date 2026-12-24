@@ -1,5 +1,6 @@
 import type {
   AgentHealth,
+  AgentDiscovery,
   AgentProfile,
   Comparison,
   Dataset,
@@ -57,6 +58,9 @@ export const api = {
 
   // agents
   agents: () => request<AgentProfile[]>("/agents"),
+  discoverAgents: () => request<AgentDiscovery>("/agents/discovery"),
+  createAgent: (payload: { name: string; description?: string; kind?: "acp" | "qoder"; command: string; args: string[]; env?: Record<string, string> }) =>
+    request<AgentProfile>("/agents", { method: "POST", body: JSON.stringify(payload) }),
   updateAgent: (id: string, patch: Partial<Pick<AgentProfile, "name" | "description" | "command" | "args" | "env" | "permission_policy">>) =>
     request<AgentProfile>(`/agents/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   agentHealth: (id: string) => request<AgentHealth>(`/agents/${id}/health`),
@@ -78,8 +82,10 @@ export const api = {
   // sessions
   sessions: (projectId?: string) => request<SessionInfo[]>(`/sessions${qs({ project_id: projectId })}`),
   session: (id: string) => request<SessionInfo>(`/sessions/${id}`),
-  createSession: (payload: { project_id: string; agent_profile_id: string; title?: string }) =>
+  createSession: (payload: { project_id: string; agent_profile_id: string; title?: string; trust_workspace?: boolean }) =>
     request<SessionInfo>("/sessions", { method: "POST", body: JSON.stringify(payload) }),
+  trustSessionWorkspace: (id: string, workspacePath: string) =>
+    request<SessionInfo>(`/sessions/${id}/trust-workspace`, { method: "POST", body: JSON.stringify({ confirmed: true, workspace_path: workspacePath }) }),
   renameSession: (id: string, title: string) =>
     request<SessionInfo>(`/sessions/${id}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   events: (id: string, after = 0) => request<SessionEvent[]>(`/sessions/${id}/events${qs({ after })}`),

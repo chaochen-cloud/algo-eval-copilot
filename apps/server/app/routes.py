@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import config
 from .acp.client import RpcError
+from .acp.discovery import check_entry, discover_agents
 from .acp.manager import SessionBusyError, check_agent_health, manager
 from .acp.judge import judge_pool
 from .db import SessionLocal, get_db
@@ -40,6 +41,7 @@ from .models import (
     SessionEvent,
 )
 from .schemas import (
+    AgentProfileCreate,
     AgentProfileUpdate,
     MessageCreate,
     ModeSet,
@@ -52,6 +54,7 @@ from .schemas import (
     RunCreate,
     SessionCreate,
     SessionUpdate,
+    WorkspaceTrustConfirm,
 )
 from .serializers import (
     agent_dict,
@@ -132,6 +135,28 @@ def health():
 def list_agents(db: DbSession = Depends(get_db)):
     agents = db.scalars(select(AgentProfile).order_by(AgentProfile.created_at.asc())).all()
     return [agent_dict(a) for a in agents]
+
+
+@router.get("/agents/discovery")
+def agent_discovery(db: DbSession = Depends(get_db)):
+    profiles = list(db.scalars(select(AgentProfile).order_by(AgentProfile.created_at.asc())).all())
+    return discover_agents(profiles)
+
+
+@router.post("/agents", status_code=201)
+def create_agent(payload: AgentProfileCreate, db: DbSession = Depends(get_db)):
+    profiles = db.scalars(select(AgentProfile).where(AgentProfile.name == payload.name)).all()
+    for profile in profiles:
+        if (profile.command, profile.args or [], profile.env or {}, profile.kind) == (payload.command, payload.args, payload.env, payload.kind):
+            return agent_dict(profile)
+    profile = AgentProfile(
+        id=new_id("agt"), name=payload.name, description=payload.description,
+        kind=payload.kind, command=payload.command, args=payload.args, env=payload.env,
+    )
+    db.add(profile)
+    db.commit()
+    db.refresh(profile)
+    return agent_dict(profile)
 
 
 @router.patch("/agents/{agent_id}")
@@ -300,6 +325,14 @@ async def create_session(payload: SessionCreate, db: DbSession = Depends(get_db)
         "agent": agent_dict(agent),
         "snapshot_at": iso(now_utc()),
     }
+    if payload.trust_workspace:
+        health = check_entry(agent.command, agent.args or [], agent.env or {})
+        if not health["ok"] or not health["supports_workspace_trust"]:
+            raise HTTPException(status_code=400, detail="仅支持为已找到的 Cursor 入口确认当前工作区信任，且不能覆盖工作目录")
+        snapshot["workspace_trust"] = {
+            "provider": "cursor", "workspace_path": str(workspace.resolve()),
+            "command": health["resolved_command"], "confirmed_at": iso(now_utc()),
+        }
     row = SessionModel(
         id=session_id,
         project_id=project.id,
@@ -323,6 +356,24 @@ async def create_session(payload: SessionCreate, db: DbSession = Depends(get_db)
 
 @router.get("/sessions/{session_id}")
 def get_session(session_id: str, db: DbSession = Depends(get_db)):
+    row = _get_or_404(db, SessionModel, session_id, "会话")
+    project = db.get(Project, row.project_id)
+    agent = db.get(AgentProfile, row.agent_profile_id)
+    return session_dict(row, project_name=project.name if project else None, agent_name=agent.name if agent else None)
+
+
+@router.post("/sessions/{session_id}/trust-workspace")
+async def trust_session_workspace(session_id: str, payload: WorkspaceTrustConfirm, db: DbSession = Depends(get_db)):
+    _get_or_404(db, SessionModel, session_id, "会话")
+    try:
+        await manager.trust_workspace(session_id, payload.workspace_path)
+    except SessionBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RpcError as exc:
+        raise HTTPException(status_code=502, detail=exc.message)
+    db.expire_all()
     row = _get_or_404(db, SessionModel, session_id, "会话")
     project = db.get(Project, row.project_id)
     agent = db.get(AgentProfile, row.agent_profile_id)
