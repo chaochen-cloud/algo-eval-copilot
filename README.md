@@ -18,6 +18,8 @@
 
 ## 帮助站
 
+在线访问：[AlgoEval Copilot 帮助站](https://chaochen-cloud.github.io/algo-eval-copilot/)。帮助站已部署到 GitHub Pages，仅提供静态文档，不包含本地数据或后端服务。
+
 中文帮助站位于 [`docs/`](docs/index.md)，基于 VitePress，独立于评测工作台。安装 npm 依赖后，运行 `npm run docs:dev`，访问 <http://127.0.0.1:4174>；用 `npm run docs:build` 生成静态产物。GitHub Pages 配置、子路径预览和手动发布步骤见 [维护与发布帮助站](docs/reference/publishing.md)。
 
 ## 快速开始
