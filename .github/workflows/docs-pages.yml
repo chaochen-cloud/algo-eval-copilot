@@ -2,6 +2,14 @@ name: Publish Help Site
 
 'on':
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/docs-pages.yml'
 
 permissions: {}
 

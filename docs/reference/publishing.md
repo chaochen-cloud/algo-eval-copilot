@@ -37,7 +37,15 @@ DOCS_BASE_PATH=/algo-eval-copilot/ npm run docs:preview
 
 1. 把项目文件推送到你的 GitHub 仓库，确保 `.github/workflows/docs-pages.yml` 在默认分支上。
 2. 在仓库 **Settings → Pages → Build and deployment**，将 **Source** 选为 **GitHub Actions**。不需要另外建立 `gh-pages` 分支。
-3. 打开 **Actions → Publish Help Site → Run workflow**，选默认分支并启动。仓库如有环境审批规则，按 GitHub 提示处理。
+3. 将帮助文档或构建配置推送到 `main` 后，工作流会自动构建并部署；也可以在 **Actions → Publish Help Site → Run workflow** 中选择 `main` 手动发布。仓库如有环境审批规则，按 GitHub 提示处理。
 4. 在成功的工作流运行页打开 `github-pages` 环境给出的 URL。检查首页和一条深链接能否直接打开，并测试搜索。
 
-工作流只在手动触发时发布；普通推送不会上线。发布产物只取自 `docs/.vitepress/dist/`。文档源文件本身也会公开到站点，提交示例之前请检查是否含有真实评测数据、聊天记录、内部地址或密钥。
+自动部署仅监听 `main` 分支，并且此次推送必须包含以下任一变更：
+
+- `docs/**`：帮助文档、VitePress 配置、主题和静态资源。
+- 根目录 `package.json` 或 `package-lock.json`：帮助站构建命令和 npm 依赖配置。
+- `.github/workflows/docs-pages.yml`：帮助站部署工作流本身。
+
+其他分支的推送，以及仅修改 `apps/`、`packages/`、`scripts/` 或 README 的推送，不触发自动部署；但若同时修改上述构建配置，仍会触发。手动发布入口保留。
+
+发布产物只取自 `docs/.vitepress/dist/`。文档源文件本身也会公开到站点，提交示例之前请检查是否含有真实评测数据、聊天记录、内部地址或密钥。
