@@ -1,0 +1,22 @@
+{
+  "name": "algo-eval-copilot",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bash scripts/dev.sh",
+    "dev:web": "npm --workspace @algo-eval-copilot/web run dev",
+    "build:web": "npm --workspace @algo-eval-copilot/web run build",
+    "dev:server": "cd apps/server && uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000",
+    "test:server": "cd apps/server && uv run pytest -q",
+    "docs:dev": "vitepress dev docs --host 127.0.0.1 --port 4174 --strictPort",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs --host 127.0.0.1 --port 4174 --strictPort"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.4"
+  }
+}

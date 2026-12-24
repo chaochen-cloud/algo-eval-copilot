@@ -1,0 +1,255 @@
+# AlgoEval Copilot
+
+面向算法效果离线评测的本地工作台：左侧历史会话、中间对话与交互事件、右侧 Agent / 业务配置。通过 **ACP（Agent Client Protocol）** 接入本地通用 Agent（默认本机 Qoder CLI），由平台负责数据集对齐、指标计算、基线对比与报告导出，保证指标可复现、结果可追溯。
+
+核心能力：
+
+- **ACP 原生接入**：`qoder --acp`（stdio JSON-RPC），流式消息、工具调用、审批请求、运行模式切换、会话恢复；内置测试 Agent 用于无模型依赖的协议联调。
+- **三类结果来源**：上传文件（JSONL / CSV）、本机命令、HTTP 接口（batch / per_sample）。
+- **历史结果集**：在业务配置中按项目查看已保存的产品输出，支持名称 / 文件名搜索、数据集与来源筛选、分页预览；原始文件保留附加字段，无需先发起评测。
+- **六类任务**：分类、排序 / 推荐、文本生成（含 LLM Judge）、回归、RAG 与离线 Agent；内置指标插件接口。
+- **RAG 第一阶段**：结构化问题、参考答案与检索结果导入，检索 Recall@K、Qoder 回答正确性和忠实度评分；两个模型维度独立配置与缓存，仅开始评测才可能消耗额度。
+- **离线 Agent 第一阶段**：导入状态快照和工具轨迹，受限 JSON Pointer 成功条件校验、工具名称／参数子集一对一匹配；失败与缺失结果纳入成功率分母，不执行或重放工具。
+- **完整评测闭环**：数据集 → 结果集 → 评测运行 → 分桶分析 → 基线对比（指标差、分桶差、样本胜负）→ Markdown + JSON 报告包。
+- **Agent 编排**：工作区注入 `evalctl` CLI 与 `AGENTS.md`，Agent 可查看配置、发起评测、对比和生成报告，事件自动写入会话时间线。
+- **示例复用**：首次创建六类示例（含 RAG 与离线 Agent），后续载入复用项目、评测与报告，不重复生成；所有示例默认不调用模型、不执行工具。
+- **LLM Judge 准备示例**：左栏独立入口「载入 LLM Judge 示例」只准备 8 条标注、两份模拟回答和 0–10 分规则（通过阈值 8），不运行评测、不调用模型、不产生分数或报告；实际评分需另行配置并显式开始。
+- **确认删除**：按项目 ID 选择删除对象，显示关联数据数量并要求输入完整项目名；运行中任务或过期确认会阻止删除。
+
+## 帮助站
+
+中文帮助站位于 [`docs/`](docs/index.md)，基于 VitePress，独立于评测工作台。安装 npm 依赖后，运行 `npm run docs:dev`，访问 <http://127.0.0.1:4174>；用 `npm run docs:build` 生成静态产物。GitHub Pages 配置、子路径预览和手动发布步骤见 [维护与发布帮助站](docs/reference/publishing.md)。
+
+## 快速开始
+
+环境要求：Python 3.12（uv 管理）、Node.js 20+、npm；接入真实 Agent 需要本机已安装并登录 Qoder CLI（`qoder login`，可通过 `qoder --version` 检查）。
+
+```bash
+# 1. 安装依赖
+uv sync --directory apps/server --python 3.12
+npm install
+
+# 2. 同时启动后端 (127.0.0.1:8000) 与前端 (127.0.0.1:5173)
+npm run dev
+```
+
+打开 <http://127.0.0.1:5173>。首次使用可以点击 **「载入示例评测项目」**，一次生成客服分类（30 条）、商品搜索排序（8 条）、客服文本生成（8 条）、商品销量回归（8 条）、RAG 客服知识检索（8 条）与 Agent 离线任务校验（6 条）六类项目。每类都包含数据集、两份模拟预测、基线 / 候选两次运行与对比报告，可以从左侧项目下拉框切换。预测为演示数据，指标由正式引擎计算；文本生成示例只用 Exact Match 和字符级 Token F1，RAG 示例只算检索 Recall@1/3/5，Agent 示例校验模拟状态与工具记录；均不调用模型或执行工具。RAG 已准备参考答案和检索文本，需手动勾选正确性／忠实度并显式开始新的评测，才可能消耗 Qoder 额度。再次点击会复用已有完整示例，只在缺失时创建。旧版本的重复项目不会自动删除；同名选项显示 ID 后缀，可通过左侧垃圾桶入口逐个确认删除。
+
+也可以分开启动：
+
+```bash
+npm run dev:server   # apps/server: uv run uvicorn app.main:app --port 8000
+npm run dev:web      # apps/web: Vite dev server, /api 代理到 127.0.0.1:8000
+```
+
+所有数据保存在 `workspace/`（SQLite `app.db`、数据集 / 结果 / 运行 / 报告产物、会话工作目录）。需要完全重置时，应先停止服务并备份数据库和文件；启动时会自动初始化 Agent 配置与默认项目。
+
+## 重复示例清理与保留规则
+
+已有重复示例应先核对清单并备份，再按项目 ID 确认删除：保留分类、排序、文本生成、回归各自最新的完整示例，并额外保留有关联会话的项目，不清理普通业务项目。完整示例需具备数据集、两版预测、已完成的评测及可用的对比报告。清理后分类仍有两个同名项目，可能是为了同时保留最新示例与旧会话，不是重复渲染。
+
+一次本地维护已按此规则清理 9 个旧示例，保留 6 个项目及所有会话；该数量仅用于说明清理结果，并非软件预设。维护备份位于 `workspace/.cleanup-backups/<批次>/`。程序不会自动批量清理，界面单项目删除也不会自动生成该维护备份。详细步骤见 [清理旧重复示例](docs/guide/getting-started.md#清理旧重复示例) 与 [确认删除项目](docs/guide/getting-started.md#删除项目)。
+
+## 界面与使用流程
+
+- **左栏**：项目切换与新建项目、新建会话、按时间分组的历史会话（运行中 / 等待审批 / 异常状态）、搜索。
+- **中栏**：会话时间线，统一渲染用户消息、Agent 文本、思考过程、工具调用、Agent 计划、审批卡片、评测运行卡片（指标实时更新）、结果集状态、报告卡片与错误信息。
+- **右栏**
+  - `Agent`：新建会话默认 Agent、健康检查、当前会话的 ACP 会话 ID / 工作目录 / 运行模式（Qoder 支持 Default、Accept Edits、Auto、Don't Ask、Yolo），以及命令 / 参数 / 环境变量编辑。
+  - `业务配置`：项目任务类型、默认指标与参数、分桶字段、数据集上传与预览、评测运行列表。
+
+一次典型流程：
+
+1. 在右侧 `业务配置` 配置任务类型与默认指标（分类 / 排序 / 生成 / 回归）。
+2. 上传数据集（JSONL / CSV），指定样本 ID 字段、标注字段与分桶字段。
+3. 点击 `新建评测`：选择数据集与结果来源（上传已有结果集 / 新建上传 / 本机命令 / HTTP），配置指标与分桶后开始评测。
+4. 在运行详情中查看指标、数据质量、分类别指标 / 混淆矩阵 / Judge 理由、分桶指标与样本得分；在「对比」页选择基线运行查看指标差异、分桶差异与样本胜负；在「报告」页生成并下载报告包。
+5. 或者新建会话，让 Agent 通过 `evalctl` 完成同样的操作；运行与报告会实时出现在对话时间线中。
+
+上传后可在 **业务配置 → 历史结果集** 按创建时间倒序查看记录，筛选数据集和来源，预览原始产品输出及附加字段；列表每页 10 条，内容每页最多 50 行。原始文件不可用时显示规范化记录；准备中、失败或文件缺失会明确提示。历史查看不创建评测，不调用 Agent。详细操作见 [查看历史结果集](docs/guide/evaluation.md#查看历史结果集)。
+
+## 数据契约
+
+### 数据集
+
+- 支持 `.jsonl`、`.json`（对象数组 / 带数组字段的对象）与 `.csv`；每一行一条样本。
+- 必须包含样本 ID 字段（默认 `sample_id`，唯一）与标注字段（默认 `label`）。
+- 分桶字段（metadata）默认为除 ID / 标注外的全部字段，也可在上传时指定。
+- 不同任务类型的标注格式：
+
+| 任务类型 | `label`（标注） | 结果值（默认 `prediction`） |
+| --- | --- | --- |
+| classification | 类别标签（标量） | 预测类别（标量） |
+| ranking | 相关 ID 列表（如 `["a","b"]`），或 `{ID: 相关度}`，也支持 `[{"id":"a","grade":2}]` | 有序 ID 列表（JSON 数组，或 `a,b,c` 字符串） |
+| generation | 参考文本，或参考答案数组 | 生成文本 |
+| regression | 数值 | 数值 |
+
+### 结果来源
+
+创建结果集时指定 `sample_id_field` 与 `value_field`（默认 `sample_id` / `prediction`），按样本 ID 与数据集对齐；重复 ID 会直接拒绝，缺失 / 多余 / 无效样本会在评测运行的「数据质量」中单独统计。
+
+- **上传文件**：`.jsonl` / `.json` / `.csv`，每行包含样本 ID 与预测值字段。
+- **本机命令**：不经过 shell 直接执行 `command + args`，可配置 `cwd`、`env`、`timeout_seconds`、`output_file`（默认 `predictions.jsonl`）。
+  - 平台注入环境变量：`EVAL_DATASET_PATH`（标准化数据集 JSONL）、`EVAL_OUTPUT_PATH`（输出文件绝对路径）、`EVAL_DATASET_ID`、`EVAL_RESULT_ID`、`EVAL_WORKSPACE`。
+  - `command` / `args` / `cwd` 支持 `{dataset_path}`、`{output_path}`、`{workspace}` 等占位符。
+  - 命令退出码非 0 或超时会失败并保留 `command.stdout.log` / `command.stderr.log`；未写输出文件时尝试解析标准输出。
+- **HTTP 接口**：
+  - `batch` 模式：`POST {"dataset_id", "samples": [{"sample_id","label","metadata","record"}]}`，响应为结果数组，或 `{"results": [...]}`（字段名可配 `batch_response_field`）。
+  - `per_sample` 模式：逐条 `POST {"sample_id","label","metadata","record"}`，响应为 JSON 值，或含 `prediction` / `value` / 自定义 `response_field` 的对象。
+  - 支持 `headers`（值可写 `${ENV_VAR}` 引用环境变量）、`api_key_env`（读取后作为 `Authorization: Bearer`）、`concurrency`、`timeout_seconds`、`retries`（仅对 5xx 与网络错误重试）。
+
+## 指标说明
+
+| 类型 | `type` | 指标与参数 |
+| --- | --- | --- |
+| 分类 | `classification` | `accuracy`；主 `precision` / `recall` / `f1` 由 `average`（`macro` 默认 / `weighted` / `micro` / `binary`）决定；`binary` 或提供 `positive_label` 时输出正类 P/R/F1；另含 `macro_f1`、`weighted_f1`、`micro_f1`、分类别指标与混淆矩阵。 |
+| 排序 | `ranking` | `params.k_values`（默认 `[5, 10]`）：`ndcg@K`（指数增益）、`mrr`、`recall@K`、`hitrate@K`；预测中重复 ID 仅保留首次出现；无相关项时相关系数为 0。 |
+| 生成 | `generation` | `exact_match`、`token_f1`；`normalize`（默认 `true`：NFKC、小写、去标点、合并空白）；`token_mode`：`whitespace`（默认）或 `char`（适合中文）。多参考答案取最大值。 |
+| LLM Judge | `llm_judge` | 仅用于生成任务；固定使用本机 Qoder CLI 的独立 ACP 裁判会话，返回 `{"score": 数字, "reason": "..."}`，输出平均分与通过率。`transport=acp`、`agent_profile_id=qoder`；参数包括 `pass_threshold`（默认 `8`）、`min_score` / `max_score`（默认 0 / 10）、`rubric`、`timeout_seconds`（默认 120 秒）、`concurrency`（默认 1，最多 4）。不单独配置模型接口或 LLM Key。 |
+| 回归 | `regression` | `mae`、`rmse`、`r2`（样本数 < 2 或方差为 0 时 `r2` 为空）。 |
+
+LLM Judge 复用 Agent 页面中的 Qoder 配置和本机 `qoder login` 登录态，不再读取独立 LLM Key 或使用 HTTP 模型接口。每条样本创建独立裁判会话，评分输入仅包含规则、参考答案和预测；业务会话历史、evalctl 上下文不注入，工具、MCP、文件和终端操作禁用。只有显式开始评测才获取裁判连接：健康的已认证进程可跨评测复用，首次或失效时才创建并认证；每条样本仍创建独立会话，可能消耗 Qoder 额度。分数与理由经校验后缓存于该运行的 `judge_acp_cache.json`，缓存键包含 Qoder 配置、Rubric 与样本内容；分桶重算复用，新运行不复用旧缓存。旧 HTTP 评分缓存不混用。启动时转换现有项目的 Judge 配置，保留规则与阈值；历史运行记录不改写。
+
+- 单个指标失败（例如 Qoder 裁判认证失败或评分超时）不会中断其他指标：运行会完成并在告警中提示；若全部指标失败则运行失败。
+- 分桶字段来自数据集的 metadata；每个桶重新计算全套指标（最多展示样本数最多的 30 个取值）。
+- 对比时校验两次运行必须同数据集、同任务类型且均已完成。样本胜负按任务主指标计算（分类 `accuracy`、排序最大 K 的 `ndcg@K`、生成 `token_f1`、回归 `mae`），样本级翻转基于主指标的逐样本得分。
+- 报告导出为 zip：`report.md`、`report.json`，以及候选 / 基线的样本级 `samples.jsonl`。
+
+## RAG 与离线 Agent 评测
+
+新建项目可以选择 `rag` 或 `agent`，不改变原四类示例或历史运行。沿用 JSONL／JSON 上传入口：数据集每条包含 `sample_id`、`input` 和结构化 `label`，预测文件每条包含 `sample_id` 和结构化 `prediction`；额外信息应放在 `prediction` 对象内，避免标准化时丢失。
+
+- **RAG**：`input.question`；`label.references`、`label.relevant_ids`；`prediction.answer`、`prediction.retrieved_contexts=[{id,text}]`。检索召回默认 K=5、10；正确性与忠实度默认 0–10 分，分别使用参考答案与实际检索证据，不自动附带 metadata。缺少对应证据不编造评分，缓存包含问题与上下文。
+- **Agent**：`input.goal`；`label.checks=[{path,op,value}]`（JSON Pointer、`eq`／`exists`），`label.expected_tool_calls=[{name,arguments}]`；`prediction.status`、`final_state`、`tool_calls=[{name,arguments,status,result}]`。仅允许上传／复用离线轨迹，不支持 command／HTTP 来源；成功要求完成状态与全部规则满足，缺失、无效、失败、超时均纳入分母。
+
+样本页可展开输入、检索证据、状态检查和工具匹配，报告包保留完整结构化数据。Agent 校验只针对上传的快照，不独立证明真实业务操作；RAG 模型指标使用模拟裁判验证输入、缓存与失败处理，未发起真实 Qoder RAG 评分。完整格式、配置与指标口径见 [RAG 第一阶段](docs/guide/evaluation.md#rag-评测-第一阶段) 和 [Agent 离线评测](docs/guide/evaluation.md#agent-离线评测-第一阶段)。
+
+## ACP 接入
+
+```
+浏览器 (React + Vite)
+  │ REST + SSE
+FastAPI (apps/server)
+  ├─ ACP Client：stdio 换行分隔 JSON-RPC；initialize / authenticate / session/new / load / prompt / cancel / set_mode
+  │    ├─ 回调实现：fs/read_text_file、fs/write_text_file（限制在会话工作区）、terminal/*、session/request_permission
+  │    └─ 事件归一化：agent_message_chunk → agent_message_delta；tool_call / tool_call_update；plan；current_mode_update
+  ├─ SessionManager：会话快照、工作区、审批代理、取消看门狗、进程重启与 session/load 恢复
+  ├─ Eval Engine：结果来源 / 指标注册表 / 运行队列 / 对比 / 报告
+  └─ SQLite + workspace
+packages/acp-test-agent   内置 ACP 测试 Agent（Node，不调用模型）
+```
+
+### Qoder CLI（默认真实 Agent）
+
+- 实测 Qoder CLI 1.2.4 原生支持隐藏参数 `--acp`，`initialize` 返回协议版本 1、`loadSession: true` 与模式列表；无需额外适配层。
+- 普通对话在 `initialize` 后先尝试 `session/new` 或 `session/load`，优先复用本机登录态；只有 Agent 明确返回需要认证时，才调用 `authenticate`（优先选择 `qodercli-login`）并重试连接。每次连接最多认证一次，超时、进程退出或其他错误不会触发登录；认证失败不会悄悄改建新上下文，也不会自动重发对话提示。未登录时可先在终端执行 `qoder login`。
+- 默认模式 `Default` 下，工具调用会通过 ACP `session/request_permission` 发起授权，在时间线渲染为审批卡片（允许一次 / 始终允许 / 拒绝）。Qoder 的选项会映射为 `proceed_once`、`proceed_always_and_save` 与 `cancel`；「始终允许」会在本会话后续请求中自动选择 allow 选项。也可以在右侧切换为 `acceptEdits`、`auto`、`dontAsk`、`yolo` 等模式。
+- 会话创建时的项目与 Agent 配置会保存为快照；修改 Agent 配置只影响新会话。服务重启后，历史记录完整保留；Agent 支持 `loadSession` 时自动续接（Qoder 支持），否则会提示并在工作区开启新的 Agent 上下文。
+
+本次普通会话变更通过全部 95 项后端测试；已在 Qoder CLI 1.2.4 上通过隔离后端真实 HTTP 接口验证创建与后端重启后的恢复，原 ACP 会话 ID 保持不变，`authenticate` 调用 0 次，真实 Qoder 的 `session/prompt` 调用 0 次。未验证真实模型对话或过期登录的浏览器交互。当前运行的后端需重启后生效，请先等待运行中的任务结束；详见 [普通对话的登录态复用](docs/guide/agent.md#普通对话的登录态复用)。
+
+### 已认证裁判进程复用
+
+同一后端进程内的裁判连接池最多保留 4 个已认证 Qoder 进程，每个连接一次只服务一个工作线程。成功评分后保留连接，后续评测只创建新的独立会话，不再次认证，也不共享业务对话历史。首次使用、扩容或进程失效时按需连接。
+
+启动命令、参数或环境变量变化会淘汰旧连接；忙碌连接完成当前工作后关闭，其他评测不会被强行中断。修改名称或保存相同启动配置不重新认证。认证失效、超时或连接异常不自动重发评分；后端关闭会清理连接池。重启后端会清空缓存，切换账号或更新 CLI 后建议重启。
+
+连接池目录是 `workspace/.judge-runtime/`，样本会话目录在对应运行的 `judge/` 下。此优化使用假的 ACP 客户端测试跨评测复用、并发隔离、配置失效与取消清理，未发起真实评分；下述历史实机验证不包含新连接池的真实跨评测评分。详见 [已认证进程复用](docs/guide/agent.md#已认证进程复用)。
+
+### 独立 Qoder 裁判的验证范围
+
+LLM Judge 复用本机 Qoder 登录态，但使用独立 ACP 进程、工作目录和逐样本会话，不复用业务聊天上下文；`dontAsk` 模式下禁用工具与 MCP，客户端文件读写、终端能力均关闭。
+
+2026-12-24 已使用当前裁判参数，在 **Qoder CLI 1.2.4 / ACP v1** 上完成真实 `initialize` 握手和 `qodercli-login` 认证，并创建两个 ID 不同、未复用业务历史的裁判会话，均成功设为 `dontAsk`。本次没有发送 `session/prompt`，未实际评分；测试进程和临时工作区已清理。
+
+此结果只验证连接、认证和会话创建，不证明实际评分质量或未来登录态。评分解析、缓存和失败清理由假的 ACP 客户端测试；真实评分须另行明确启动。Agent 页健康检查仅验证命令与版本，不能代替完整认证验证。详见 [独立裁判会话的实机验证](docs/guide/agent.md#已完成的实机验证)。
+
+### 内置测试 Agent
+
+`内置测试 Agent` 位于 `packages/acp-test-agent/index.mjs`，仅用于验证协议链路：流式文本、思考片段、工具调用及状态更新；消息中包含「权限 / 审批 / permission / approve」时会发起审批请求；包含「慢速 / slow」时会放慢输出，便于测试取消。不支持 `loadSession`。
+
+### 会话工作区
+
+每个会话在 `workspace/sessions/{session_id}/` 下拥有独立工作区：
+
+- `AGENTS.md`：当前项目快照、任务类型、默认指标、`evalctl` 用法与工作规则。
+- `.agent/bin/evalctl`：指向服务端 `evalctl` 的包装脚本，已加入 Agent 进程 `PATH`。
+- 平台向 Agent 进程注入 `EVAL_API_URL`、`EVAL_SESSION_ID`、`EVAL_PROJECT_ID`、`EVAL_WORKSPACE`。
+- 环境变量默认只继承基础项（`HOME`、`PATH`、语言、代理 / 证书、`QODER_*` 等），不会把全部密钥下发；Agent 配置里可额外指定 `env`。
+- Agent 的 `fs/*` 与 `terminal/create` 的路径被限制在会话工作区内。
+
+### 时间线事件
+
+`user_message`、`agent_message_delta`、`agent_thought_delta`、`tool_call`、`tool_call_update`、`plan`、`permission_request`、`permission_resolved`、`session.status`、`session.mode`、`turn.completed`、`result_set.status`、`eval.run`、`report.created`、`system_notice`、`error`。前端通过 SSE（事件序号 `seq` 单调递增，可断线续传）消费，数据库保存完整历史用于回放。
+
+## evalctl
+
+`evalctl` 是给 Agent 使用的平台 CLI，安装于服务端 Python 环境（`uv run evalctl`），会话工作区中可直接调用。自动读取 `EVAL_PROJECT_ID`、`EVAL_SESSION_ID` 与 `EVAL_API_URL`。
+
+```bash
+evalctl projects list
+evalctl projects show
+evalctl datasets list
+evalctl datasets show <dataset_id> --preview 5
+evalctl datasets upload data.jsonl --name "测试集 v1" --metadata-fields channel,difficulty
+evalctl results list --dataset <dataset_id>
+evalctl results create --dataset <dataset_id> --name "v2 预测" \
+  --provider-type command --config '{"command":"python3","args":["/absolute/path/to/predict.py"]}'
+evalctl runs create --dataset <dataset_id> --result-set <result_set_id> --name "v2 候选"
+evalctl runs show <run_id>
+evalctl compare <run_id> --baseline <baseline_run_id>
+evalctl reports create --run <run_id> --baseline <baseline_run_id> --title "v1 → v2 对比"
+```
+
+- `runs create` 默认等待完成并打印指标、数据质量与分桶摘要；支持 `--no-wait`、`--metrics`（缺省用项目默认指标）、`--slice-fields`（缺省用项目默认分桶字段）。
+- 在会话中调用时，运行与报告事件会自动推送到当前会话时间线；需要完整 JSON 时追加 `--json`。
+
+## 工程结构
+
+```
+algo-eval-copilot/
+├─ apps/
+│  ├─ server/                  FastAPI 后端（uv 项目）
+│  │  ├─ app/
+│  │  │  ├─ main.py            应用入口、种子数据、重启恢复
+│  │  │  ├─ routes.py          REST + SSE 路由
+│  │  │  ├─ acp/               ACP 客户端、独立 Qoder 裁判、会话管理器与健康检查
+│  │  │  ├─ eval/              指标、结果来源、运行器、对比、报告
+│  │  │  ├─ services/demo.py   示例项目
+│  │  │  ├─ cli.py             evalctl
+│  │  │  └─ models.py / schemas.py / serializers.py / events.py
+│  │  └─ tests/                pytest（基础指标、RAG／Agent 指标与导入闭环、历史结果集、裁判缓存与认证复用、普通会话恢复、确认删除与回滚、审批）
+│  └─ web/                     React + Vite + TypeScript 前端
+│     └─ src/components/       三栏工作台、时间线、配置面板、评测 / 报告弹窗
+├─ packages/acp-test-agent/    测试用 ACP Agent（Node）
+├─ scripts/dev.sh              一键启动前后端
+└─ workspace/                  运行时数据（已 gitignore）
+```
+
+## 配置项
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `AEC_WORKSPACE_DIR` | `<repo>/workspace` | 数据与产物根目录 |
+| `AEC_DATABASE_URL` | `sqlite:///<workspace>/app.db` | 数据库连接串 |
+| `AEC_PUBLIC_BASE_URL` | `http://127.0.0.1:8000` | 注入 Agent 的 `EVAL_API_URL`；如修改后端端口 / 主机，需要同步设置，否则 `evalctl` 无法访问 |
+
+LLM Judge 无独立模型 Key 环境变量；裁判使用本机 Qoder 的账号与模型配置。HTTP 算法结果来源的鉴权配置与 Judge 无关，仍可按需使用。
+
+## 测试与构建
+
+```bash
+npm run test:server   # cd apps/server && uv run pytest -q
+npm run build:web     # tsc --noEmit && vite build
+```
+
+后端测试覆盖：四类指标与已知数值、LLM Judge 打分与缓存、数据集 / 结果集校验、三种结果来源（上传 / 命令 / 批量与逐条 HTTP）、评测运行、对比、报告与 zip、ACP 客户端 fs / terminal / 审批、会话流式消息、允许一次 / 始终允许 / 拒绝、取消与并发拦截。
+
+## 当前边界
+
+- 本地单用户、无鉴权，默认监听 `127.0.0.1`，请勿直接暴露到公网。
+- 评测任务在 FastAPI 进程内以 asyncio 任务执行；服务重启会把排队中 / 运行中的任务标记为失败，会话状态恢复为空闲，需要重新发起或继续对话（已完成的会话历史不受影响）。
+- 项目支持确认后删除：左侧垃圾桶入口展示完整项目 ID 和关联数量，输入完整项目名后才能删除；有运行中任务或确认期间数据发生变化时拒绝删除。删除关联数据库记录和平台工作区产物，不影响其他项目、Agent 配置或外部脚本。数据集 / 运行尚无单独删除接口，数据集与结果集为不可变快照。
+- 报告导出为 Markdown + JSON + zip，不包含 PDF。
+- 分桶最多保留样本数最多的 30 个取值（会标注截断）。
+- Qoder CLI 的 `--acp` 为当前版本的隐藏参数（1.2.4 实测可用）；若未来版本变更，可在右侧 Agent 页调整启动参数，或切换到其它原生支持 ACP 的 Agent。Qoder 在 `--acp` 模式下可能需要保持本机登录态。

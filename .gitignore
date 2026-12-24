@@ -1,0 +1,14 @@
+node_modules/
+dist/
+docs/.vitepress/cache/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+workspace/
+.env
+.env.*
+*.log

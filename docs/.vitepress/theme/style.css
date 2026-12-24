@@ -1,0 +1,37 @@
+:root {
+  --vp-c-bg: #fdfbf6;
+  --vp-c-bg-alt: #f3f0e8;
+  --vp-c-brand-1: #0f6b5c;
+  --vp-c-brand-2: #0c5c50;
+  --vp-c-brand-3: #0a5146;
+  --vp-c-brand-soft: #e5f2ee;
+  --vp-home-hero-name-color: #14211c;
+  --docs-serif: 'Songti SC', STSong, 'Noto Serif SC', Georgia, serif;
+}
+
+.dark {
+  --vp-c-bg: #17201c;
+  --vp-c-bg-alt: #111a16;
+  --vp-c-brand-1: #95dbc9;
+  --vp-c-brand-2: #6bc6b0;
+  --vp-c-brand-3: #286c5d;
+  --vp-c-brand-soft: #203e35;
+  --vp-home-hero-name-color: #f0f7f2;
+}
+
+.VPHero .name,
+.VPHero .text,
+.vp-doc h1,
+.vp-doc h2 {
+  font-family: var(--docs-serif);
+  letter-spacing: normal;
+}
+
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.75;
+}
+
+.vp-doc a {
+  text-underline-offset: 0.18em;
+}

@@ -1,0 +1,298 @@
+export type TaskType = "classification" | "ranking" | "generation" | "regression" | "rag" | "agent";
+
+export interface MetricSpec {
+  type: string;
+  params?: Record<string, any>;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  task_type: TaskType;
+  metric_specs: MetricSpec[];
+  slice_fields: string[];
+  created_at: string;
+  updated_at: string;
+  counts?: { sessions: number; datasets: number; runs: number };
+}
+
+export interface ProjectDeletionPreview {
+  project_id: string;
+  name: string;
+  counts: { datasets: number; results: number; runs: number; reports: number; sessions: number; events: number; permissions: number };
+  can_delete: boolean;
+  blockers: string[];
+  confirmation_token: string;
+}
+
+export interface ProjectDeletionResult {
+  deleted: boolean;
+  project_id: string;
+  warnings: string[];
+}
+
+export interface AgentProfile {
+  id: string;
+  name: string;
+  description: string;
+  kind: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  permission_policy: Record<string, any>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentHealth {
+  ok: boolean;
+  level: "ok" | "warn" | "error";
+  message: string;
+  command?: string;
+  version?: string | null;
+}
+
+export interface ModeInfo {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface SessionModes {
+  availableModes?: ModeInfo[];
+  currentModeId?: string;
+}
+
+export type SessionStatus = "starting" | "idle" | "running" | "waiting_permission" | "error" | string;
+
+export interface SessionInfo {
+  id: string;
+  project_id: string;
+  project_name?: string | null;
+  agent_profile_id: string;
+  agent_name?: string | null;
+  title: string;
+  status: SessionStatus;
+  acp_session_id: string | null;
+  workspace_path: string;
+  config_snapshot: Record<string, any>;
+  modes: SessionModes | null;
+  current_mode_id: string | null;
+  last_error: string | null;
+  last_message?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SessionEvent {
+  seq: number;
+  type: string;
+  payload: any;
+  created_at: string;
+}
+
+export interface Dataset {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string;
+  filename: string;
+  format: string;
+  row_count: number;
+  sample_id_field: string;
+  label_field: string;
+  metadata_fields: string[];
+  fields: string[];
+  metadata_available: string[];
+  checksum: string;
+  created_at: string;
+}
+
+export interface DatasetPreview {
+  dataset: Dataset;
+  rows: { sample_id: string; label: any; metadata: any; record: Record<string, any> }[];
+}
+
+export interface ResultSet {
+  id: string;
+  project_id: string;
+  dataset_id: string;
+  name: string;
+  task_type: TaskType;
+  provider_type: string;
+  provider_config: Record<string, any>;
+  sample_id_field: string;
+  value_field: string;
+  status: "pending" | "running" | "ready" | "failed" | string;
+  row_count: number;
+  summary: { matched?: number; extra?: number; missing?: number; dataset_count?: number; result_count?: number };
+  error: string | null;
+  session_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ResultSetPreview {
+  result_set: ResultSet;
+  dataset_name: string | null;
+  view: "original" | "normalized";
+  fields: string[];
+  items: Record<string, any>[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export interface MetricResult {
+  type: string;
+  task_type: string;
+  params: Record<string, any>;
+  metrics: Record<string, number | null>;
+  details: Record<string, any>;
+  error: string | null;
+}
+
+export interface SliceValue {
+  value: string;
+  count: number;
+  metrics: Record<string, number | null>;
+  error?: string | null;
+}
+
+export interface SliceBlock {
+  values: SliceValue[];
+  truncated: boolean;
+  total_values: number;
+}
+
+export interface RunSummary {
+  total_samples?: number;
+  paired?: number;
+  evaluated?: number;
+  missing?: number;
+  invalid?: number;
+  extra?: number;
+  warnings?: string[];
+  primary_metric?: string;
+  invalid_examples?: { sample_id: string; reason: string; label?: any; prediction?: string }[];
+}
+
+export interface EvalRun {
+  id: string;
+  project_id: string;
+  dataset_id: string;
+  dataset_name: string;
+  result_set_id: string;
+  result_name: string;
+  name: string;
+  task_type: TaskType;
+  metric_specs: MetricSpec[];
+  slice_fields: string[];
+  status: "queued" | "running" | "completed" | "failed" | string;
+  progress: number;
+  metrics: Record<string, number | null>;
+  metric_results: MetricResult[];
+  slices: Record<string, SliceBlock>;
+  summary: RunSummary;
+  error: string | null;
+  session_id: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface SampleRow {
+  sample_id: string;
+  label: any;
+  prediction: any;
+  metadata: Record<string, any>;
+  scores: Record<string, number>;
+  input?: Record<string, any>;
+  error?: string | null;
+  details?: Record<string, any>;
+}
+
+export interface RunBrief {
+  id: string;
+  name: string;
+  task_type: TaskType;
+  dataset_id: string;
+  dataset_name: string;
+  status: string;
+  metrics: Record<string, number | null>;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface ComparisonMetric {
+  name: string;
+  baseline: number | null;
+  candidate: number | null;
+  delta: number | null;
+  pct_delta: number | null;
+  direction: "higher" | "lower";
+  verdict: "better" | "worse" | "same" | "unknown";
+  improved: boolean | null;
+}
+
+export interface SampleOutcomeExample {
+  sample_id: string;
+  label: any;
+  baseline_prediction: any;
+  candidate_prediction: any;
+  baseline_score: number;
+  candidate_score: number;
+  delta: number;
+}
+
+export interface Comparison {
+  baseline_run: RunBrief;
+  candidate_run: RunBrief;
+  dataset_id: string;
+  task_type: TaskType;
+  metrics: ComparisonMetric[];
+  slices: Record<string, { value: string; count: number; metrics: ComparisonMetric[] }[]>;
+  sample_outcomes: {
+    total: number;
+    wins: number;
+    losses: number;
+    ties: number;
+    primary_metric: string | null;
+    higher_is_better: boolean;
+    wins_examples: SampleOutcomeExample[];
+    losses_examples: SampleOutcomeExample[];
+  };
+  warnings: string[];
+}
+
+export interface ReportInfo {
+  id: string;
+  project_id: string;
+  kind: "run" | "comparison" | string;
+  run_id: string;
+  baseline_run_id: string | null;
+  title: string;
+  session_id: string | null;
+  download_url: string;
+  created_at: string;
+  markdown?: string;
+}
+
+export interface LLMJudgeDemoResult {
+  project: Project;
+  dataset: Dataset;
+  results: ResultSet[];
+  created: boolean;
+}
+
+export interface DemoSeedResult {
+  projects: {
+    project_id: string;
+    project: Project;
+    baseline_run: EvalRun;
+    candidate_run: EvalRun;
+    report_id: string;
+    created: boolean;
+  }[];
+}

@@ -1,0 +1,9 @@
+{
+  "name": "@algo-eval-copilot/acp-test-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "acp-test-agent": "./index.mjs"
+  }
+}

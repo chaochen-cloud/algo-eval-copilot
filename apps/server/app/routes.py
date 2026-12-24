@@ -1,0 +1,973 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session as DbSession
+
+from . import config
+from .acp.client import RpcError
+from .acp.manager import SessionBusyError, check_agent_health, manager
+from .acp.judge import judge_pool
+from .db import SessionLocal, get_db
+from .eval.compare import build_comparison
+from .eval.metrics import MetricError, normalize_metric_specs, default_metric_specs, validate_evaluation_label
+from .eval.providers import (
+    finalize_result_rows,
+    materialize_result_set,
+    normalize_result_rows,
+    parse_tabular,
+)
+from .eval.report import create_report_record
+from .eval.runner import execute_run
+from .events import bus, emit
+from .models import (
+    AgentProfile,
+    Dataset,
+    EvalRun,
+    PermissionRequest,
+    Project,
+    Report,
+    ResultSet,
+    Session as SessionModel,
+    SessionEvent,
+)
+from .schemas import (
+    AgentProfileUpdate,
+    MessageCreate,
+    ModeSet,
+    PermissionDecision,
+    ProjectCreate,
+    ProjectDelete,
+    ProjectUpdate,
+    ReportCreate,
+    ResultCreate,
+    RunCreate,
+    SessionCreate,
+    SessionUpdate,
+)
+from .serializers import (
+    agent_dict,
+    dataset_dict,
+    project_dict,
+    report_dict,
+    result_set_dict,
+    run_dict,
+    session_dict,
+)
+from .services.demo import demo_lock
+from .services.projects import ProjectDeletionError, delete_project as delete_project_record, deletion_preview
+from .utils import iso, new_id, now_utc, read_jsonl, truncate, write_jsonl
+
+router = APIRouter(prefix="/api")
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _clean_names(values: list[str] | None) -> list[str]:
+    result: list[str] = []
+    for value in values or []:
+        text = str(value).strip()
+        if text and text not in result:
+            result.append(text)
+    return result
+
+
+def _parse_field_list(raw: str | None) -> list[str]:
+    if not raw or not raw.strip():
+        return []
+    text = raw.strip()
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return _clean_names([str(x) for x in parsed])
+        except ValueError:
+            pass
+    return _clean_names(re.split(r"[,，\s]+", text))
+
+
+def _get_or_404(db: DbSession, model: type, object_id: str, label: str):
+    obj = db.get(model, object_id)
+    if obj is None:
+        raise HTTPException(status_code=404, detail=f"{label}不存在: {object_id}")
+    return obj
+
+
+def _project_counts(db: DbSession, project_id: str) -> dict[str, int]:
+    def count(model: type) -> int:
+        return int(db.scalar(select(func.count()).select_from(model).where(model.project_id == project_id)) or 0)
+
+    return {"sessions": count(SessionModel), "datasets": count(Dataset), "runs": count(EvalRun)}
+
+
+def _parse_sse_after(after: int, last_event_id: str | None) -> int:
+    if after == 0 and last_event_id:
+        try:
+            return max(0, int(last_event_id))
+        except ValueError:
+            return after
+    return max(0, after)
+
+
+# ---------------------------------------------------------------------------
+# Health + agents
+# ---------------------------------------------------------------------------
+
+@router.get("/health")
+def health():
+    return {"status": "ok", "name": "AlgoEval Copilot", "version": "0.1.0"}
+
+
+@router.get("/agents")
+def list_agents(db: DbSession = Depends(get_db)):
+    agents = db.scalars(select(AgentProfile).order_by(AgentProfile.created_at.asc())).all()
+    return [agent_dict(a) for a in agents]
+
+
+@router.patch("/agents/{agent_id}")
+async def update_agent(agent_id: str, payload: AgentProfileUpdate, db: DbSession = Depends(get_db)):
+    agent = _get_or_404(db, AgentProfile, agent_id, "Agent 配置")
+    connection_config = (agent.command, agent.args or [], agent.env or {})
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data and data["name"] is not None:
+        if not str(data["name"]).strip():
+            raise HTTPException(status_code=400, detail="名称不能为空")
+        agent.name = str(data["name"]).strip()
+    if "description" in data and data["description"] is not None:
+        agent.description = str(data["description"])
+    if "command" in data and data["command"] is not None:
+        agent.command = str(data["command"]).strip()
+    if "args" in data and data["args"] is not None:
+        agent.args = [str(a) for a in data["args"]]
+    if "env" in data and data["env"] is not None:
+        agent.env = {str(k): str(v) for k, v in data["env"].items()}
+    if "permission_policy" in data and data["permission_policy"] is not None:
+        agent.permission_policy = data["permission_policy"]
+    agent.updated_at = now_utc()
+    db.commit()
+    if agent.id == "qoder" and connection_config != (agent.command, agent.args or [], agent.env or {}):
+        await judge_pool.invalidate()
+    return agent_dict(agent)
+
+
+@router.get("/agents/{agent_id}/health")
+async def agent_health(agent_id: str, db: DbSession = Depends(get_db)):
+    agent = _get_or_404(db, AgentProfile, agent_id, "Agent 配置")
+    return await check_agent_health(agent)
+
+
+# ---------------------------------------------------------------------------
+# Projects
+# ---------------------------------------------------------------------------
+
+@router.get("/projects")
+def list_projects(db: DbSession = Depends(get_db)):
+    projects = db.scalars(select(Project).order_by(Project.created_at.desc())).all()
+    return [project_dict(p, _project_counts(db, p.id)) for p in projects]
+
+
+@router.post("/projects", status_code=201)
+def create_project(payload: ProjectCreate, db: DbSession = Depends(get_db)):
+    try:
+        specs = normalize_metric_specs(payload.task_type, payload.metric_specs or default_metric_specs(payload.task_type))
+    except MetricError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    project = Project(
+        id=new_id("prj"),
+        name=payload.name.strip(),
+        description=payload.description,
+        task_type=payload.task_type,
+        metric_specs=specs,
+        slice_fields=_clean_names(payload.slice_fields),
+        created_at=now_utc(),
+        updated_at=now_utc(),
+    )
+    db.add(project)
+    db.commit()
+    return project_dict(project, {"sessions": 0, "datasets": 0, "runs": 0})
+
+
+@router.get("/projects/{project_id}")
+def get_project(project_id: str, db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, project_id, "项目")
+    return project_dict(project, _project_counts(db, project.id))
+
+
+@router.get("/projects/{project_id}/deletion-preview")
+def preview_project_deletion(project_id: str, db: DbSession = Depends(get_db)):
+    try:
+        return deletion_preview(db, project_id)
+    except ProjectDeletionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@router.delete("/projects/{project_id}")
+async def delete_project(project_id: str, payload: ProjectDelete, db: DbSession = Depends(get_db)):
+    async with demo_lock:
+        try:
+            result = delete_project_record(db, project_id, payload)
+        except ProjectDeletionError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc))
+        for session_id in result.pop("session_ids"):
+            await manager.close_session(session_id)
+            bus.close_session(session_id)
+        return result
+
+
+@router.patch("/projects/{project_id}")
+def update_project(project_id: str, payload: ProjectUpdate, db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, project_id, "项目")
+    data = payload.model_dump(exclude_unset=True)
+    old_task = project.task_type
+    new_task = data.get("task_type") or project.task_type
+    if "name" in data and data["name"] is not None:
+        if not str(data["name"]).strip():
+            raise HTTPException(status_code=400, detail="项目名称不能为空")
+        project.name = str(data["name"]).strip()
+    if "description" in data and data["description"] is not None:
+        project.description = str(data["description"])
+    if "slice_fields" in data and data["slice_fields"] is not None:
+        project.slice_fields = _clean_names(data["slice_fields"])
+    if "task_type" in data and data["task_type"] is not None:
+        project.task_type = new_task
+    if "metric_specs" in data and data["metric_specs"] is not None:
+        raw_specs = data["metric_specs"]
+    elif new_task != old_task or not project.metric_specs:
+        raw_specs = default_metric_specs(new_task)
+    else:
+        raw_specs = project.metric_specs
+    try:
+        project.metric_specs = normalize_metric_specs(new_task, raw_specs)
+    except MetricError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    project.updated_at = now_utc()
+    db.commit()
+    return project_dict(project, _project_counts(db, project.id))
+
+
+# ---------------------------------------------------------------------------
+# Sessions
+# ---------------------------------------------------------------------------
+
+@router.get("/sessions")
+def list_sessions(project_id: str | None = None, limit: int = Query(default=100, ge=1, le=300), db: DbSession = Depends(get_db)):
+    stmt = select(SessionModel).order_by(SessionModel.updated_at.desc()).limit(limit)
+    if project_id:
+        stmt = stmt.where(SessionModel.project_id == project_id)
+    sessions = db.scalars(stmt).all()
+    projects = {p.id: p.name for p in db.scalars(select(Project)).all()}
+    agents = {a.id: a.name for a in db.scalars(select(AgentProfile)).all()}
+    result = []
+    for s in sessions:
+        last = db.scalar(
+            select(SessionEvent)
+            .where(SessionEvent.session_id == s.id, SessionEvent.type == "user_message")
+            .order_by(SessionEvent.seq.desc())
+            .limit(1)
+        )
+        preview = None
+        if last is not None:
+            preview = truncate(str((last.payload or {}).get("text", "")), 80)
+        result.append(
+            session_dict(
+                s,
+                project_name=projects.get(s.project_id),
+                agent_name=agents.get(s.agent_profile_id),
+                last_message=preview,
+            )
+        )
+    return result
+
+
+@router.post("/sessions", status_code=201)
+async def create_session(payload: SessionCreate, db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, payload.project_id, "项目")
+    agent = _get_or_404(db, AgentProfile, payload.agent_profile_id, "Agent 配置")
+    session_id = new_id("ses")
+    workspace = config.session_workspace(session_id)
+    snapshot = {
+        "project": project_dict(project),
+        "agent": agent_dict(agent),
+        "snapshot_at": iso(now_utc()),
+    }
+    row = SessionModel(
+        id=session_id,
+        project_id=project.id,
+        agent_profile_id=agent.id,
+        title=(payload.title or "").strip() or "新会话",
+        status="starting",
+        acp_session_id=None,
+        workspace_path=str(workspace),
+        config_snapshot=snapshot,
+        created_at=now_utc(),
+        updated_at=now_utc(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    await manager.start_new_session(session_id)
+    db.expire_all()
+    row = _get_or_404(db, SessionModel, session_id, "会话")
+    return session_dict(row, project_name=project.name, agent_name=agent.name)
+
+
+@router.get("/sessions/{session_id}")
+def get_session(session_id: str, db: DbSession = Depends(get_db)):
+    row = _get_or_404(db, SessionModel, session_id, "会话")
+    project = db.get(Project, row.project_id)
+    agent = db.get(AgentProfile, row.agent_profile_id)
+    return session_dict(row, project_name=project.name if project else None, agent_name=agent.name if agent else None)
+
+
+@router.patch("/sessions/{session_id}")
+def update_session(session_id: str, payload: SessionUpdate, db: DbSession = Depends(get_db)):
+    row = _get_or_404(db, SessionModel, session_id, "会话")
+    if payload.title is not None:
+        row.title = payload.title.strip()
+    row.updated_at = now_utc()
+    db.commit()
+    project = db.get(Project, row.project_id)
+    agent = db.get(AgentProfile, row.agent_profile_id)
+    return session_dict(row, project_name=project.name if project else None, agent_name=agent.name if agent else None)
+
+
+@router.get("/sessions/{session_id}/events")
+def get_session_events(
+    session_id: str,
+    after: int = Query(default=0, ge=0),
+    limit: int = Query(default=2000, ge=1, le=5000),
+    db: DbSession = Depends(get_db),
+):
+    _get_or_404(db, SessionModel, session_id, "会话")
+    events = db.scalars(
+        select(SessionEvent)
+        .where(SessionEvent.session_id == session_id, SessionEvent.seq > after)
+        .order_by(SessionEvent.seq.asc())
+        .limit(limit)
+    ).all()
+    return [
+        {"seq": e.seq, "type": e.type, "payload": e.payload or {}, "created_at": iso(e.created_at)}
+        for e in events
+    ]
+
+
+@router.get("/sessions/{session_id}/stream")
+async def stream_session_events(
+    session_id: str,
+    request: Request,
+    after: int = Query(default=0, ge=0),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+):
+    with SessionLocal() as db:
+        if db.get(SessionModel, session_id) is None:
+            raise HTTPException(status_code=404, detail="会话不存在")
+    start_after = _parse_sse_after(after, last_event_id)
+    queue = bus.subscribe(session_id)
+
+    async def generator():
+        last_sent = start_after
+        try:
+            yield "retry: 1500\n\n"
+            with SessionLocal() as db:
+                replay = db.scalars(
+                    select(SessionEvent)
+                    .where(SessionEvent.session_id == session_id, SessionEvent.seq > start_after)
+                    .order_by(SessionEvent.seq.asc())
+                    .limit(5000)
+                ).all()
+                for e in replay:
+                    data = {"seq": e.seq, "type": e.type, "payload": e.payload or {}, "created_at": iso(e.created_at)}
+                    yield "data: " + json.dumps(data, ensure_ascii=False) + "\n\n"
+                    last_sent = e.seq
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+                    continue
+                if event["type"] == "session.deleted":
+                    yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+                    break
+                if event["seq"] <= last_sent:
+                    continue
+                last_sent = event["seq"]
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+        except asyncio.CancelledError:
+            raise
+        finally:
+            bus.unsubscribe(session_id, queue)
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/sessions/{session_id}/messages")
+async def post_message(session_id: str, payload: MessageCreate, db: DbSession = Depends(get_db)):
+    _get_or_404(db, SessionModel, session_id, "会话")
+    try:
+        await manager.send_message(session_id, payload.text)
+    except SessionBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except (RuntimeError, RpcError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"ok": True}
+
+
+@router.post("/sessions/{session_id}/cancel")
+async def cancel_session(session_id: str, db: DbSession = Depends(get_db)):
+    _get_or_404(db, SessionModel, session_id, "会话")
+    await manager.cancel_session(session_id)
+    return {"ok": True}
+
+
+@router.post("/sessions/{session_id}/permissions/{permission_id}")
+async def resolve_permission(
+    session_id: str,
+    permission_id: str,
+    payload: PermissionDecision,
+    db: DbSession = Depends(get_db),
+):
+    _get_or_404(db, SessionModel, session_id, "会话")
+    try:
+        return await manager.resolve_permission(session_id, permission_id, payload.decision)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'"))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except RpcError as exc:
+        raise HTTPException(status_code=502, detail=exc.message)
+
+
+@router.post("/sessions/{session_id}/mode")
+async def set_session_mode(session_id: str, payload: ModeSet, db: DbSession = Depends(get_db)):
+    row = _get_or_404(db, SessionModel, session_id, "会话")
+    modes = (row.modes or {}).get("availableModes") or []
+    if modes and payload.mode_id not in {m.get("id") for m in modes}:
+        raise HTTPException(status_code=400, detail="所选模式不在当前 Agent 支持的模式列表中")
+    try:
+        await manager.set_mode(session_id, payload.mode_id)
+    except (RuntimeError, RpcError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"ok": True, "mode_id": payload.mode_id}
+
+
+# ---------------------------------------------------------------------------
+# Datasets
+# ---------------------------------------------------------------------------
+
+@router.post("/datasets", status_code=201)
+async def upload_dataset(
+    project_id: str = Form(...),
+    name: str = Form(...),
+    description: str = Form(""),
+    sample_id_field: str = Form("sample_id"),
+    label_field: str = Form("label"),
+    metadata_fields: str = Form(""),
+    file: UploadFile = File(...),
+    db: DbSession = Depends(get_db),
+):
+    project = _get_or_404(db, Project, project_id, "项目")
+    raw_bytes = await file.read()
+    filename = file.filename or "dataset.jsonl"
+    try:
+        raw_rows, fmt = parse_tabular(raw_bytes, filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"数据集解析失败: {exc}")
+
+    fields: list[str] = []
+    for row in raw_rows:
+        for key in row.keys():
+            if key not in fields:
+                fields.append(key)
+    sample_id_field = sample_id_field.strip() or "sample_id"
+    label_field = label_field.strip() or "label"
+    if sample_id_field not in fields:
+        raise HTTPException(status_code=400, detail=f"数据集中缺少样本 ID 字段 '{sample_id_field}'，现有字段: {', '.join(fields)}")
+    if label_field not in fields:
+        raise HTTPException(status_code=400, detail=f"数据集中缺少标注字段 '{label_field}'，现有字段: {', '.join(fields)}")
+
+    candidates = [f for f in fields if f not in (sample_id_field, label_field)]
+    requested_meta = _parse_field_list(metadata_fields)
+    if requested_meta:
+        missing = [f for f in requested_meta if f not in fields]
+        if missing:
+            raise HTTPException(status_code=400, detail=f"metadata_fields 包含不存在的字段: {', '.join(missing)}")
+        meta_names = [f for f in requested_meta if f != sample_id_field]
+    else:
+        meta_names = candidates
+
+    normalized: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for index, row in enumerate(raw_rows, start=1):
+        raw_id = row.get(sample_id_field)
+        if raw_id is None or str(raw_id).strip() == "":
+            raise HTTPException(status_code=400, detail=f"第 {index} 行缺少样本 ID 字段 '{sample_id_field}'")
+        sample_id = str(raw_id).strip()
+        if sample_id in seen:
+            duplicates.append(sample_id)
+            continue
+        seen.add(sample_id)
+        error = validate_evaluation_label(project.task_type, row.get(label_field), row.get("input"))
+        if error:
+            raise HTTPException(status_code=400, detail=f"第 {index} 行：{error}")
+        normalized.append(
+            {
+                "sample_id": sample_id,
+                "label": row.get(label_field),
+                "metadata": {field: row.get(field) for field in meta_names},
+                "record": row,
+            }
+        )
+    if duplicates:
+        raise HTTPException(status_code=400, detail=f"数据集存在重复样本 ID（{len(set(duplicates))} 个）: {sorted(set(duplicates))[:10]}")
+    if not normalized:
+        raise HTTPException(status_code=400, detail="数据集没有有效样本")
+
+    dataset_id = new_id("ds")
+    work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.DATASETS_DIR / dataset_id)
+    suffix = Path(filename).suffix.lower() or (".csv" if fmt == "csv" else ".jsonl")
+    raw_path = work_dir / f"source{suffix}"
+    raw_path.write_bytes(raw_bytes)
+    artifact = work_dir / "rows.jsonl"
+    write_jsonl(artifact, normalized)
+    checksum = hashlib.sha256(raw_bytes).hexdigest()
+    dataset = Dataset(
+        id=dataset_id,
+        project_id=project.id,
+        name=name.strip(),
+        description=description,
+        filename=filename,
+        format=fmt,
+        row_count=len(normalized),
+        sample_id_field=sample_id_field,
+        label_field=label_field,
+        metadata_fields=meta_names,
+        metadata_available=meta_names,
+        fields=fields,
+        checksum=checksum,
+        artifact_path=str(artifact),
+        created_at=now_utc(),
+    )
+    db.add(dataset)
+    db.commit()
+    return dataset_dict(dataset)
+
+
+@router.get("/datasets")
+def list_datasets(project_id: str | None = None, db: DbSession = Depends(get_db)):
+    stmt = select(Dataset).order_by(Dataset.created_at.desc())
+    if project_id:
+        stmt = stmt.where(Dataset.project_id == project_id)
+    return [dataset_dict(d) for d in db.scalars(stmt).all()]
+
+
+@router.get("/datasets/{dataset_id}")
+def get_dataset(dataset_id: str, db: DbSession = Depends(get_db)):
+    return dataset_dict(_get_or_404(db, Dataset, dataset_id, "数据集"))
+
+
+@router.get("/datasets/{dataset_id}/preview")
+def preview_dataset(dataset_id: str, limit: int = Query(default=20, ge=1, le=100), db: DbSession = Depends(get_db)):
+    dataset = _get_or_404(db, Dataset, dataset_id, "数据集")
+    try:
+        rows = read_jsonl(Path(dataset.artifact_path))[:limit]
+    except OSError:
+        rows = []
+    return {"dataset": dataset_dict(dataset), "rows": rows}
+
+
+# ---------------------------------------------------------------------------
+# Result sets
+# ---------------------------------------------------------------------------
+
+@router.post("/results", status_code=201)
+async def create_result(payload: ResultCreate, db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, payload.project_id, "项目")
+    dataset = _get_or_404(db, Dataset, payload.dataset_id, "数据集")
+    if dataset.project_id != project.id:
+        raise HTTPException(status_code=400, detail="数据集不属于当前项目")
+    if payload.task_type != project.task_type:
+        raise HTTPException(status_code=400, detail=f"结果集任务类型必须与项目配置一致（{project.task_type}）")
+    if project.task_type == "agent":
+        raise HTTPException(status_code=400, detail="Agent 第一阶段仅支持离线结果文件导入，不支持 command / HTTP 执行来源")
+    if payload.provider_type == "command" and not str(payload.provider_config.get("command") or "").strip():
+        raise HTTPException(status_code=400, detail="command 结果来源必须配置 command")
+    if payload.provider_type == "http" and not str(payload.provider_config.get("url") or "").strip():
+        raise HTTPException(status_code=400, detail="http 结果来源必须配置 url")
+    if payload.session_id:
+        _get_or_404(db, SessionModel, payload.session_id, "会话")
+    result_set = ResultSet(
+        id=new_id("rs"),
+        project_id=project.id,
+        dataset_id=dataset.id,
+        name=payload.name.strip(),
+        task_type=payload.task_type,
+        provider_type=payload.provider_type,
+        provider_config=payload.provider_config,
+        sample_id_field=(payload.sample_id_field or "sample_id").strip(),
+        value_field=(payload.value_field or "prediction").strip(),
+        status="pending",
+        session_id=payload.session_id,
+        created_at=now_utc(),
+        updated_at=now_utc(),
+    )
+    db.add(result_set)
+    db.commit()
+    db.refresh(result_set)
+    result_set_dict_snapshot = result_set_dict(result_set)
+    asyncio.create_task(materialize_result_set(result_set.id))
+    return result_set_dict_snapshot
+
+
+@router.post("/results/upload", status_code=201)
+async def upload_result(
+    project_id: str = Form(...),
+    dataset_id: str = Form(...),
+    name: str = Form(...),
+    task_type: str = Form(...),
+    sample_id_field: str = Form("sample_id"),
+    value_field: str = Form("prediction"),
+    session_id: str = Form(""),
+    file: UploadFile = File(...),
+    db: DbSession = Depends(get_db),
+):
+    project = _get_or_404(db, Project, project_id, "项目")
+    dataset = _get_or_404(db, Dataset, dataset_id, "数据集")
+    if dataset.project_id != project.id:
+        raise HTTPException(status_code=400, detail="数据集不属于当前项目")
+    if task_type != project.task_type:
+        raise HTTPException(status_code=400, detail=f"结果集任务类型必须与项目配置一致（{project.task_type}）")
+    if session_id:
+        _get_or_404(db, SessionModel, session_id, "会话")
+    raw_bytes = await file.read()
+    filename = file.filename or "predictions.jsonl"
+    try:
+        raw_rows, _ = parse_tabular(raw_bytes, filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"结果文件解析失败: {exc}")
+    sample_id_field = sample_id_field.strip() or "sample_id"
+    value_field = value_field.strip() or "prediction"
+    dataset_rows = read_jsonl(Path(dataset.artifact_path))
+
+    result_set = ResultSet(
+        id=new_id("rs"),
+        project_id=project.id,
+        dataset_id=dataset.id,
+        name=name.strip(),
+        task_type=task_type,
+        provider_type="upload",
+        provider_config={"filename": filename},
+        sample_id_field=sample_id_field,
+        value_field=value_field,
+        status="pending",
+        session_id=session_id or None,
+        created_at=now_utc(),
+        updated_at=now_utc(),
+    )
+    try:
+        finalize_result_rows(result_set, raw_rows, dataset_rows)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.RESULTS_DIR / result_set.id)
+    suffix = Path(filename).suffix.lower() or ".jsonl"
+    (work_dir / f"source{suffix}").write_bytes(raw_bytes)
+    db.add(result_set)
+    db.commit()
+    await emit(
+        result_set.session_id,
+        "result_set.status",
+        {
+            "result_set_id": result_set.id,
+            "name": result_set.name,
+            "status": result_set.status,
+            "row_count": result_set.row_count,
+            "summary": result_set.summary or {},
+            "error": None,
+        },
+    )
+    return result_set_dict(result_set)
+
+
+@router.get("/results")
+def list_results(project_id: str | None = None, dataset_id: str | None = None, db: DbSession = Depends(get_db)):
+    stmt = select(ResultSet).order_by(ResultSet.created_at.desc())
+    if project_id:
+        stmt = stmt.where(ResultSet.project_id == project_id)
+    if dataset_id:
+        stmt = stmt.where(ResultSet.dataset_id == dataset_id)
+    return [result_set_dict(r) for r in db.scalars(stmt).all()]
+
+
+@router.get("/results/{result_id}")
+def get_result(result_id: str, db: DbSession = Depends(get_db)):
+    return result_set_dict(_get_or_404(db, ResultSet, result_id, "结果集"))
+
+
+@router.get("/results/{result_id}/preview")
+def preview_result(
+    result_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: DbSession = Depends(get_db),
+):
+    result = _get_or_404(db, ResultSet, result_id, "结果集")
+    if result.status != "ready":
+        raise HTTPException(status_code=409, detail="结果集尚未就绪，无法预览")
+    root = config.WORKSPACE_DIR.resolve() / config.RESULTS_DIR
+    directory = config.WORKSPACE_DIR / config.RESULTS_DIR / result.id
+    if directory.resolve() != root / result.id or directory.parent.resolve() != root:
+        raise HTTPException(status_code=409, detail="结果集文件不在所属工作区内，拒绝读取")
+    filename = str((result.provider_config or {}).get("filename") or "")
+    suffix = Path(filename).suffix.lower() or ".jsonl"
+    source = directory / f"source{suffix}"
+    original = result.provider_type == "upload" and source.is_file()
+    path = source if original else directory / "rows.jsonl"
+    if not path.resolve().is_relative_to(directory.resolve()):
+        raise HTTPException(status_code=409, detail="结果集文件指向工作区外，拒绝读取")
+    try:
+        if original:
+            rows, _ = parse_tabular(path.read_bytes(), path.name)
+        else:
+            rows = read_jsonl(path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="结果集文件不存在")
+    except ValueError:
+        raise HTTPException(status_code=409, detail="结果集文件无法解析，请检查保存的文件")
+    fields = list(dict.fromkeys(field for row in rows for field in row))
+    dataset = db.get(Dataset, result.dataset_id)
+    return {
+        "result_set": result_set_dict(result),
+        "dataset_name": dataset.name if dataset is not None else None,
+        "view": "original" if original else "normalized",
+        "fields": fields,
+        "items": rows[offset:offset + limit],
+        "total": len(rows), "offset": offset, "limit": limit,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Runs
+# ---------------------------------------------------------------------------
+
+@router.post("/runs", status_code=201)
+async def create_run(payload: RunCreate, db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, payload.project_id, "项目")
+    dataset = _get_or_404(db, Dataset, payload.dataset_id, "数据集")
+    result_set = _get_or_404(db, ResultSet, payload.result_set_id, "结果集")
+    if dataset.project_id != project.id:
+        raise HTTPException(status_code=400, detail="数据集不属于当前项目")
+    if result_set.dataset_id != dataset.id:
+        raise HTTPException(status_code=400, detail="结果集与数据集不匹配")
+    if result_set.status != "ready":
+        raise HTTPException(status_code=409, detail=f"结果集尚未就绪（状态: {result_set.status}）")
+    if result_set.task_type != project.task_type:
+        raise HTTPException(status_code=400, detail="结果集任务类型与项目配置不一致")
+    if project.task_type == "agent" and result_set.provider_type != "upload":
+        raise HTTPException(status_code=400, detail="Agent 第一阶段仅支持上传的离线轨迹结果")
+    try:
+        specs = normalize_metric_specs(project.task_type, payload.metric_specs)
+    except MetricError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    session_id = payload.session_id or None
+    if session_id:
+        _get_or_404(db, SessionModel, session_id, "会话")
+    run = EvalRun(
+        id=new_id("run"),
+        project_id=project.id,
+        dataset_id=dataset.id,
+        dataset_name=dataset.name,
+        result_set_id=result_set.id,
+        result_name=result_set.name,
+        name=(payload.name or "").strip() or f"{result_set.name} · 评测",
+        task_type=project.task_type,
+        metric_specs=specs,
+        slice_fields=_clean_names(payload.slice_fields),
+        status="queued",
+        progress=0.0,
+        metrics={},
+        metric_results=[],
+        slices={},
+        summary={},
+        session_id=session_id,
+        created_at=now_utc(),
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    snapshot = run_dict(run)
+    asyncio.create_task(execute_run(run.id))
+    return snapshot
+
+
+@router.get("/runs")
+def list_runs(
+    project_id: str | None = None,
+    dataset_id: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    db: DbSession = Depends(get_db),
+):
+    stmt = select(EvalRun).order_by(EvalRun.created_at.desc()).limit(limit)
+    if project_id:
+        stmt = stmt.where(EvalRun.project_id == project_id)
+    if dataset_id:
+        stmt = stmt.where(EvalRun.dataset_id == dataset_id)
+    return [run_dict(r) for r in db.scalars(stmt).all()]
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: str, db: DbSession = Depends(get_db)):
+    return run_dict(_get_or_404(db, EvalRun, run_id, "评测运行"))
+
+
+@router.get("/runs/{run_id}/samples")
+def get_run_samples(
+    run_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: DbSession = Depends(get_db),
+):
+    run = _get_or_404(db, EvalRun, run_id, "评测运行")
+    if run.status != "completed" or not run.samples_path:
+        return {"items": [], "total": 0, "limit": limit, "offset": offset}
+    try:
+        rows = read_jsonl(Path(run.samples_path))
+    except OSError:
+        rows = []
+    return {"items": rows[offset : offset + limit], "total": len(rows), "limit": limit, "offset": offset}
+
+
+@router.get("/runs/{run_id}/compare")
+def compare_run(run_id: str, baseline: str | None = None, db: DbSession = Depends(get_db)):
+    candidate = _get_or_404(db, EvalRun, run_id, "评测运行")
+    if candidate.status != "completed":
+        raise HTTPException(status_code=400, detail="评测尚未完成，无法对比")
+    if baseline:
+        baseline_run = _get_or_404(db, EvalRun, baseline, "基线运行")
+    else:
+        baseline_run = db.scalar(
+            select(EvalRun)
+            .where(
+                EvalRun.id != candidate.id,
+                EvalRun.dataset_id == candidate.dataset_id,
+                EvalRun.task_type == candidate.task_type,
+                EvalRun.status == "completed",
+                EvalRun.created_at <= candidate.created_at,
+            )
+            .order_by(EvalRun.created_at.desc())
+            .limit(1)
+        )
+        if baseline_run is None:
+            raise HTTPException(status_code=400, detail="未找到可用的基线运行，请先选择或运行一个基线版本")
+    try:
+        return build_comparison(db, candidate, baseline_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# Reports
+# ---------------------------------------------------------------------------
+
+@router.post("/reports", status_code=201)
+async def create_report(payload: ReportCreate, db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, payload.project_id, "项目")
+    candidate = _get_or_404(db, EvalRun, payload.run_id, "评测运行")
+    if candidate.project_id != project.id:
+        raise HTTPException(status_code=400, detail="评测运行不属于当前项目")
+    if candidate.status != "completed":
+        raise HTTPException(status_code=400, detail="只有已完成的评测运行才能生成报告")
+    baseline_run: EvalRun | None = None
+    comparison: dict[str, Any] | None = None
+    if payload.kind == "comparison":
+        if not payload.baseline_run_id:
+            raise HTTPException(status_code=400, detail="生成对比报告必须指定 baseline_run_id")
+        baseline_run = _get_or_404(db, EvalRun, payload.baseline_run_id, "基线运行")
+        try:
+            comparison = build_comparison(db, candidate, baseline_run)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    if payload.session_id:
+        _get_or_404(db, SessionModel, payload.session_id, "会话")
+    try:
+        report = await create_report_record(
+            db,
+            project=project,
+            candidate=candidate,
+            kind=payload.kind,
+            baseline=baseline_run,
+            comparison=comparison,
+            title=payload.title,
+            session_id=payload.session_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    markdown = Path(report.markdown_path).read_text(encoding="utf-8") if report.markdown_path else ""
+    return report_dict(report, markdown=markdown)
+
+
+@router.get("/reports")
+def list_reports(project_id: str | None = None, run_id: str | None = None, db: DbSession = Depends(get_db)):
+    stmt = select(Report).order_by(Report.created_at.desc())
+    if project_id:
+        stmt = stmt.where(Report.project_id == project_id)
+    if run_id:
+        stmt = stmt.where((Report.run_id == run_id) | (Report.baseline_run_id == run_id))
+    return [report_dict(r) for r in db.scalars(stmt).all()]
+
+
+@router.get("/reports/{report_id}")
+def get_report(report_id: str, db: DbSession = Depends(get_db)):
+    report = _get_or_404(db, Report, report_id, "报告")
+    markdown = ""
+    try:
+        markdown = Path(report.markdown_path).read_text(encoding="utf-8")
+    except OSError:
+        pass
+    return report_dict(report, markdown=markdown)
+
+
+@router.get("/reports/{report_id}/download")
+def download_report(report_id: str, db: DbSession = Depends(get_db)):
+    report = _get_or_404(db, Report, report_id, "报告")
+    path = Path(report.zip_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="报告文件不存在")
+    return FileResponse(path, media_type="application/zip", filename=f"report-{report.id}.zip")
+
+
+# ---------------------------------------------------------------------------
+# Demo
+# ---------------------------------------------------------------------------
+
+@router.post("/demo/seed", status_code=201)
+async def seed_demo():
+    from .services.demo import seed_demo as _seed_demo
+
+    return await _seed_demo()
+
+
+@router.post("/demo/llm-judge", status_code=201)
+async def prepare_llm_judge_demo():
+    from .services.demo import seed_llm_judge_demo
+
+    return await seed_llm_judge_demo()
