@@ -8,11 +8,12 @@
 - **本地 Agent 发现与自定义入口**：新建会话自动检查已保存入口及 Qoder、Gemini、OpenCode、Cursor、Claude/Codex ACP 适配器的已安装命令，可保存自定义命令、参数与环境引用；发现和健康检查不启动进程，点击创建后才验证 ACP 并按需认证。Cursor 支持默认未勾选的会话级工作区信任确认，已有信任报错可确认后重新连接，不自动重发消息或修改全局审批权限。
 - **三类结果来源**：上传文件（JSONL / CSV）、本机命令、HTTP 接口（batch / per_sample）。
 - **历史结果集**：在业务配置中按项目查看已保存的产品输出，支持名称 / 文件名搜索、数据集与来源筛选、分页预览；原始文件保留附加字段，无需先发起评测。
-- **六类任务**：分类、排序 / 推荐、文本生成（含 LLM Judge）、回归、RAG 与离线 Agent；内置指标插件接口。
+- **六类任务 + 结构化对象**：分类、排序 / 推荐、文本生成（含 LLM Judge）、回归、RAG 与离线 Agent；另有 `structured` 结构化对象类型（如 RFQ 的 `{title, description, quantity, quantityUnit}` 输出），仅用组合评估评分。内置指标插件接口。
 - **RAG 第一阶段**：结构化问题、参考答案与检索结果导入，检索 Recall@K、Qoder 回答正确性和忠实度评分；两个模型维度独立配置与缓存，仅开始评测才可能消耗额度。
 - **离线 Agent 第一阶段**：导入状态快照和工具轨迹，受限 JSON Pointer 成功条件校验、工具名称／参数子集一对一匹配；失败与缺失结果纳入成功率分母，不执行或重放工具。
 - **完整评测闭环**：数据集 → 结果集 → 评测运行 → 分桶分析 → 基线对比（普通评测）→ Markdown + JSON 报告包。
-- **组合评估**：同一数据集按样本范围混合参考值比对、固定 Qoder 规则评分和人工评分；允许缺少参考值，支持回填人工评分和导出修订报告。按维度展示，不合成总分、不做基线对比。
+- **组合评估**：同一数据集按样本范围混合参考值比对、固定 Qoder 规则评分和人工评分；允许缺少参考值，支持回填人工评分和导出修订报告。按维度展示，不合成总分；支持同数据集组合运行间的回归对比（regression / fix / changed_output / new / removed 清单）与「零回归 + 人工批准」晋升门禁。
+- **结构化对象（中等档）**：`structured` 任务接受对象 prediction；上传时可用对象字段映射把多列拼成对象，`elapsed` / `http_code` / `retries` 等列可并入样本 metadata 并用于分桶。评分复用组合评估的 Agent 规则 / 人工维度；不含规则 DSL 引擎、performance 维度或在线 OAuth2 / Confluence / Jira 集成。
 - **Agent 编排**：工作区注入 `evalctl` CLI 与 `AGENTS.md`，Agent 可查看配置、发起评测、对比和生成报告，事件自动写入会话时间线。
 - **示例复用**：首次创建六类示例（含 RAG 与离线 Agent），后续载入复用项目、评测与报告，不重复生成；所有示例默认不调用模型、不执行工具。
 - **LLM Judge 准备示例**：左栏独立入口「载入 LLM Judge 示例」只准备 8 条标注、两份模拟回答和 0–10 分规则（通过阈值 8），不运行评测、不调用模型、不产生分数或报告；实际评分需另行配置并显式开始。
@@ -94,10 +95,13 @@ npm run dev:web      # apps/web: Vite dev server, /api 代理到 127.0.0.1:8000
 | ranking | 相关 ID 列表（如 `["a","b"]`），或 `{ID: 相关度}`，也支持 `[{"id":"a","grade":2}]` | 有序 ID 列表（JSON 数组，或 `a,b,c` 字符串） |
 | generation | 参考文本，或参考答案数组 | 生成文本 |
 | regression | 数值 | 数值 |
+| structured | 可选约束 / 期望类别（任意 JSON，建议配合 **允许缺少参考值**） | 非空 JSON 对象（如 `{title, description, quantity, quantityUnit}`），须使用组合评估 |
 
 ### 结果来源
 
 创建结果集时指定 `sample_id_field` 与 `value_field`（默认 `sample_id` / `prediction`），按样本 ID 与数据集对齐；重复 ID 会直接拒绝，缺失 / 多余 / 无效样本会在评测运行的「数据质量」中单独统计。
+
+- **对象预测映射（可选）**：上传或命令 / HTTP 来源可配置 `value_fields`（`{"预测字段":"来源字段"}` 对象或字段名数组），把多列拼成对象 prediction，适合 rfq-creator-ai 的 raw-results 平铺输出；`metadata_fields` 把 `elapsed` / `http_code` / `retries` 等结果列并入样本 metadata，可用于分桶与组合维度范围。不配置时保持单字段行为不变。
 
 - **上传文件**：`.jsonl` / `.json` / `.csv`，每行包含样本 ID 与预测值字段。
 - **本机命令**：不经过 shell 直接执行 `command + args`，可配置 `cwd`、`env`、`timeout_seconds`、`output_file`（默认 `predictions.jsonl`）。
@@ -123,7 +127,7 @@ LLM Judge 复用 Agent 页面中的 Qoder 配置和本机 `qoder login` 登录�
 
 - 单个指标失败（例如 Qoder 裁判认证失败或评分超时）不会中断其他指标：运行会完成并在告警中提示；若全部指标失败则运行失败。
 - 分桶字段来自数据集的 metadata；每个桶重新计算全套指标（最多展示样本数最多的 30 个取值）。
-- 普通评测对比时校验两次运行必须同数据集、同任务类型且均已完成。样本胜负按任务主指标计算（分类 `accuracy`、排序最大 K 的 `ndcg@K`、生成 `token_f1`、回归 `mae`），样本级翻转基于主指标的逐样本得分。组合评估不参与基线对比。
+- 普通评测对比时校验两次运行必须同数据集、同任务类型且均已完成。样本胜负按任务主指标计算（分类 `accuracy`、排序最大 K 的 `ndcg@K`、生成 `token_f1`、回归 `mae`），样本级翻转基于主指标的逐样本得分。组合评估运行之间使用回归对比：按样本 × 维度生成 regression / fix / changed_output / new / removed 清单，晋升门禁要求零回归 + 当前修订的人工批准（`POST /api/runs/{id}/promotion`）；组合与普通运行不能互相对比。
 - 报告导出为 zip：`report.md`、`report.json`，以及候选 / 基线的样本级 `samples.jsonl`。
 
 ## RAG 与离线 Agent 评测
@@ -134,6 +138,16 @@ LLM Judge 复用 Agent 页面中的 Qoder 配置和本机 `qoder login` 登录�
 - **Agent**：`input.goal`；`label.checks=[{path,op,value}]`（JSON Pointer、`eq`／`exists`），`label.expected_tool_calls=[{name,arguments}]`；`prediction.status`、`final_state`、`tool_calls=[{name,arguments,status,result}]`。仅允许上传／复用离线轨迹，不支持 command／HTTP 来源；成功要求完成状态与全部规则满足，缺失、无效、失败、超时均纳入分母。
 
 样本页可展开输入、检索证据、状态检查和工具匹配，报告包保留完整结构化数据。Agent 校验只针对上传的快照，不独立证明真实业务操作；RAG 模型指标使用模拟裁判验证输入、缓存与失败处理，未发起真实 Qoder RAG 评分。完整格式、配置与指标口径见 [RAG 第一阶段](docs/guide/evaluation.md#rag-评测-第一阶段) 和 [Agent 离线评测](docs/guide/evaluation.md#agent-离线评测-第一阶段)。
+
+## 结构化对象与组合回归门禁（中等档）
+
+新建项目选择 `structured`（结构化对象）。 prediction 为非空 JSON 对象；参考值多为约束 / 期望类别而非 golden 文本，建议上传数据集时选择 **允许缺少参考值**。该类型没有参考指标插件，评测强制使用组合评估，维度仅支持 Agent 规则评分与人工评分。
+
+- **rfq raw-results 导入**：结果文件每行如 `{"sample_id":"q1","title":"…","description":"…","quantity":3,"quantityUnit":"件","elapsed":1.2,"http_code":200,"retries":0}`。上传时设置对象字段映射 `{"title":"title","description":"description","quantity":"quantity","quantityUnit":"quantityUnit"}`、metadata 字段 `elapsed,http_code,retries`，即得到对象 prediction 与可分桶的运行元数据。嵌套 `prediction` 对象的单字段上传同样支持。
+- **组合回归对比**：同数据集的两次已完成组合运行可在「对比」页比较，按样本 × 维度输出 regression（评分失败或得分下降）、fix（失败转已评分或得分提升）、changed_output（输出变化但得分未回归）、new / removed（新增 / 移除的单元或样本）清单。待评 / 不适用不计为回归。
+- **晋升门禁**：零回归 + 当前修订的人工批准（记录批准人、备注与修订号）才判定通过；人工回填产生新修订后批准自动失效，需重新批准。对比报告包含门禁状态与全部清单。
+
+以上能力已在隔离工作区通过后端测试与前端构建验证（Agent 维度使用模拟裁判）；未用真实 Qoder 验证 structured 任务的评分质量。规则 DSL 引擎、performance 维度、在线 OAuth2 与 Confluence / Jira 集成不在本档范围。操作细节见 [结构化对象评测](docs/guide/evaluation.md#结构化对象评测-中等档) 与 [组合回归对比与晋升门禁](docs/guide/evaluation.md#组合回归对比与晋升门禁)。
 
 ## ACP 接入
 
@@ -213,7 +227,7 @@ evalctl reports create --run <run_id> --baseline <baseline_run_id> --title "v1 �
 ```
 
 - `runs create` 默认等待完成，支持 `--no-wait`。普通评测用 `--metrics` 覆盖项目默认指标；`--slice-fields` 缺省用项目默认分桶字段。
-- 组合评估使用 `datasets upload --reference-policy optional`（仅当允许缺少参考值时）和 `runs create --combination @plan.json`（不与 `--metrics` 同传）。用 `runs show <run_id> --json` 获取当前修订，再执行 `runs import-human-scores <run_id> scores.csv --expected-revision <revision>`。详见 [CLI 组合评估示例](docs/reference/cli.md#组合评估和人工评分)。
+- 组合评估使用 `datasets upload --reference-policy optional`（仅当允许缺少参考值时）和 `runs create --combination @plan.json`（不与 `--metrics` 同传）。用 `runs show <run_id> --json` 获取当前修订，再执行 `runs import-human-scores <run_id> scores.csv --expected-revision <revision>`。`compare` 与 `reports create --baseline` 支持组合运行间的回归对比与门禁；对象导入用 `results upload --value-fields … --metadata-fields …`。详见 [CLI 组合评估示例](docs/reference/cli.md#组合评估和人工评分)。
 - 在会话中调用时，运行与报告事件会自动推送到当前会话时间线；`runs show` 等查询子命令支持 `--json`。
 
 ## 工程结构

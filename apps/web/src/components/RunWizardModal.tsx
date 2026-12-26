@@ -53,6 +53,8 @@ export default function RunWizardModal({
   const [resultName, setResultName] = useState("");
   const [sampleIdField, setSampleIdField] = useState("sample_id");
   const [valueField, setValueField] = useState("prediction");
+  const [valueFieldsText, setValueFieldsText] = useState("");
+  const [resultMetadataFields, setResultMetadataFields] = useState("");
   const [resultFile, setResultFile] = useState<File | null>(null);
   const resultFileRef = useRef<HTMLInputElement>(null);
   const [command, setCommand] = useState("");
@@ -78,11 +80,12 @@ export default function RunWizardModal({
     metricFormFromSpecs(project.task_type, project.metric_specs),
   );
   const [evaluationMode, setEvaluationMode] = useState<"standard" | "combination">("standard");
-  const requiresCombination = dataset?.reference_policy === "optional";
+  const requiresCombination = dataset?.reference_policy === "optional" || project.task_type === "structured";
   const isCombination = requiresCombination || evaluationMode === "combination";
   const [dimensions, setDimensions] = useState<DimensionDraft[]>(() => draftsFromPlan(project.task_type, project.combination_defaults) ?? [newDimension(project.task_type, project.metric_specs, 1)]);
   const nextDimensionId = useRef(2);
-  const availableSlices = dataset?.metadata_available || [];
+  const resultMetaFields = (preparedResult?.provider_config?.metadata_fields as string[] | undefined) || [];
+  const availableSlices = Array.from(new Set([...(dataset?.metadata_available || []), ...resultMetaFields]));
   const [sliceFields, setSliceFields] = useState<string[]>(project.slice_fields || []);
   const [runName, setRunName] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -137,6 +140,19 @@ export default function RunWizardModal({
       form.append("task_type", project.task_type);
       form.append("sample_id_field", sampleIdField.trim() || "sample_id");
       form.append("value_field", valueField.trim() || "prediction");
+      if (valueFieldsText.trim()) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(valueFieldsText.trim());
+        } catch {
+          throw new Error("对象字段映射必须是合法 JSON 对象或字段名数组");
+        }
+        const validObject = parsed && typeof parsed === "object" && !Array.isArray(parsed) && Object.keys(parsed).length > 0 && Object.entries(parsed).every(([k, v]) => k.trim() && typeof v === "string" && v.trim());
+        const validArray = Array.isArray(parsed) && parsed.length > 0 && parsed.every((f) => typeof f === "string" && f.trim());
+        if (!validObject && !validArray) throw new Error('对象字段映射须为非空 {"预测字段":"来源字段"} 对象或字段名数组');
+        form.append("value_fields", JSON.stringify(parsed));
+      }
+      if (resultMetadataFields.trim()) form.append("metadata_fields", resultMetadataFields.trim());
       if (sid) form.append("session_id", sid);
       form.append("file", resultFile);
       rs = await api.uploadResult(form);
@@ -267,7 +283,7 @@ export default function RunWizardModal({
         name: runName.trim() || undefined,
         metric_specs: specs,
         combination,
-        slice_fields: sliceFields.filter((field) => dataset?.metadata_available?.includes(field)),
+        slice_fields: sliceFields.filter((field) => availableSlices.includes(field)),
         session_id: sessionId || undefined,
       });
       onCreated(run);
@@ -422,6 +438,17 @@ export default function RunWizardModal({
                           )}
                         </button>
                         <div className="field-hint standalone">{TASK_DATASET_HINT[project.task_type]}</div>
+                        <details className="detail-details">
+                          <summary>对象预测映射（可选，适合 RFQ 等多字段输出）</summary>
+                          <div className="form-stack">
+                            <Field label="对象字段映射（JSON）" hint='留空使用上方单字段。对象映射如 {"title":"title","description":"description","quantity":"quantity","quantityUnit":"quantityUnit"}；数组如 ["title","quantity"] 按同名取值。'>
+                              <textarea className="textarea mono-input" rows={2} value={valueFieldsText} onChange={(e) => setValueFieldsText(e.target.value)} disabled={preparing} spellCheck={false} placeholder='{"title":"title","description":"description","quantity":"quantity","quantityUnit":"quantityUnit"}' />
+                            </Field>
+                            <Field label="结果附加 metadata 字段" hint="逗号分隔，如 elapsed,http_code,retries；这些列会并入样本 metadata，可用于分桶与维度范围。">
+                              <input className="input mono-input" value={resultMetadataFields} onChange={(e) => setResultMetadataFields(e.target.value)} disabled={preparing} placeholder="elapsed,http_code,retries" />
+                            </Field>
+                          </div>
+                        </details>
                       </div>
                     )}
 
@@ -553,7 +580,7 @@ export default function RunWizardModal({
                 <button type="button" className={!isCombination ? "active" : ""} aria-pressed={!isCombination} disabled={requiresCombination || submitting} onClick={() => { setEvaluationMode("standard"); setStepError(null); }}>普通评测</button>
                 <button type="button" className={isCombination ? "active" : ""} aria-pressed={isCombination} disabled={submitting} onClick={() => { setEvaluationMode("combination"); setStepError(null); }}>组合评估</button>
               </div>
-              {requiresCombination && <span className="field-hint">此数据集允许缺少参考值，须使用组合评估。</span>}
+              {requiresCombination && <span className="field-hint">{project.task_type === "structured" ? "结构化任务无参考指标，须使用组合评估（Agent 规则 / 人工评分）。" : "此数据集允许缺少参考值，须使用组合评估。"}</span>}
             </div>
             {isCombination ? <CombinationForm
               task={project.task_type}
@@ -591,7 +618,7 @@ export default function RunWizardModal({
               ) : (
                 <div className="field-hint">该数据集没有可用的 metadata 分桶字段。</div>
               )}
-              <span className="field-hint">{isCombination ? "选择后按元数据取值查看各维度结果；组合评估不支持基线对比。" : "不选则只计算整体指标；选择后可按桶查看指标并在对比中定位差异。"}</span>
+              <span className="field-hint">{isCombination ? "选择后按元数据取值查看各维度结果；组合评估对比展示逐单元回归与晋升门禁。" : "不选则只计算整体指标；选择后可按桶查看指标并在对比中定位差异。"}</span>
             </div>
 
             {stepError && <ErrorBox>{stepError}</ErrorBox>}

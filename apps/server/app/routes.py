@@ -26,6 +26,8 @@ from .eval.providers import (
     materialize_result_set,
     normalize_result_rows,
     parse_tabular,
+    validate_metadata_fields,
+    validate_value_fields,
 )
 from .eval.report import create_report_record, emit_report_created, stage_report_record
 from .eval.runner import execute_run
@@ -50,6 +52,7 @@ from .schemas import (
     ProjectCreate,
     ProjectDelete,
     ProjectUpdate,
+    PromotionDecision,
     ReportCreate,
     ResultCreate,
     RunCreate,
@@ -98,6 +101,23 @@ def _parse_field_list(raw: str | None) -> list[str]:
         except ValueError:
             pass
     return _clean_names(re.split(r"[,，\s]+", text))
+
+
+def _parse_value_fields(raw: str | None) -> dict[str, str] | list[str] | None:
+    if not raw or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.startswith(("{", "[")):
+        try:
+            parsed = json.loads(text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"value_fields 不是合法 JSON: {exc}")
+    else:
+        parsed = _parse_field_list(text)
+    try:
+        return validate_value_fields(parsed)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 def _get_or_404(db: DbSession, model: type, object_id: str, label: str):
@@ -676,6 +696,15 @@ async def create_result(payload: ResultCreate, db: DbSession = Depends(get_db)):
         raise HTTPException(status_code=400, detail="command 结果来源必须配置 command")
     if payload.provider_type == "http" and not str(payload.provider_config.get("url") or "").strip():
         raise HTTPException(status_code=400, detail="http 结果来源必须配置 url")
+    try:
+        mapped = validate_value_fields(payload.provider_config.get("value_fields"))
+        meta = validate_metadata_fields(payload.provider_config.get("metadata_fields"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if mapped is not None:
+        payload.provider_config["value_fields"] = mapped
+    if meta:
+        payload.provider_config["metadata_fields"] = meta
     if payload.session_id:
         _get_or_404(db, SessionModel, payload.session_id, "会话")
     result_set = ResultSet(
@@ -709,6 +738,8 @@ async def upload_result(
     task_type: str = Form(...),
     sample_id_field: str = Form("sample_id"),
     value_field: str = Form("prediction"),
+    value_fields: str = Form(""),
+    metadata_fields: str = Form(""),
     session_id: str = Form(""),
     file: UploadFile = File(...),
     db: DbSession = Depends(get_db),
@@ -721,6 +752,8 @@ async def upload_result(
         raise HTTPException(status_code=400, detail=f"结果集任务类型必须与项目配置一致（{project.task_type}）")
     if session_id:
         _get_or_404(db, SessionModel, session_id, "会话")
+    mapped_fields = _parse_value_fields(value_fields)
+    result_meta_fields = _parse_field_list(metadata_fields)
     raw_bytes = await file.read()
     filename = file.filename or "predictions.jsonl"
     try:
@@ -731,6 +764,11 @@ async def upload_result(
     value_field = value_field.strip() or "prediction"
     dataset_rows = read_jsonl(Path(dataset.artifact_path))
 
+    provider_config: dict[str, Any] = {"filename": filename}
+    if mapped_fields is not None:
+        provider_config["value_fields"] = mapped_fields
+    if result_meta_fields:
+        provider_config["metadata_fields"] = result_meta_fields
     result_set = ResultSet(
         id=new_id("rs"),
         project_id=project.id,
@@ -738,7 +776,7 @@ async def upload_result(
         name=name.strip(),
         task_type=task_type,
         provider_type="upload",
-        provider_config={"filename": filename},
+        provider_config=provider_config,
         sample_id_field=sample_id_field,
         value_field=value_field,
         status="pending",
@@ -851,8 +889,12 @@ async def create_run(payload: RunCreate, db: DbSession = Depends(get_db)):
         if payload.combination is not None:
             if payload.metric_specs:
                 raise MetricError("组合评估和普通指标配置不能同时提交")
-            plan = normalize_combination(project.task_type, payload.combination, dataset.metadata_available or [])
+            metadata_fields = list(dataset.metadata_available or [])
+            metadata_fields += [f for f in (result_set.provider_config or {}).get("metadata_fields") or [] if f not in metadata_fields]
+            plan = normalize_combination(project.task_type, payload.combination, metadata_fields)
             specs = []
+        elif project.task_type == "structured":
+            raise MetricError("结构化任务必须使用组合评估（Agent 规则 / 人工评分维度）")
         elif dataset.reference_policy == "optional":
             raise MetricError("允许缺少参考值的数据集需要使用组合评估")
         else:
@@ -977,11 +1019,15 @@ def compare_run(run_id: str, baseline: str | None = None, db: DbSession = Depend
     candidate = _get_or_404(db, EvalRun, run_id, "评测运行")
     if candidate.status != "completed":
         raise HTTPException(status_code=400, detail="评测尚未完成，无法对比")
-    if (candidate.summary or {}).get("combination"):
-        raise HTTPException(status_code=400, detail="组合评估首版不支持基线对比，请查看逐维度报告")
+    is_combination = bool((candidate.summary or {}).get("combination"))
     if baseline:
         baseline_run = _get_or_404(db, EvalRun, baseline, "基线运行")
     else:
+        combination_filter = (
+            EvalRun.summary["combination"].as_string().is_not(None)
+            if is_combination
+            else EvalRun.summary["combination"].as_string().is_(None)
+        )
         baseline_run = db.scalar(
             select(EvalRun)
             .where(
@@ -989,7 +1035,7 @@ def compare_run(run_id: str, baseline: str | None = None, db: DbSession = Depend
                 EvalRun.dataset_id == candidate.dataset_id,
                 EvalRun.task_type == candidate.task_type,
                 EvalRun.status == "completed",
-                EvalRun.summary["combination"].as_string().is_(None),
+                combination_filter,
                 EvalRun.created_at <= candidate.created_at,
             )
             .order_by(EvalRun.created_at.desc())
@@ -1001,6 +1047,26 @@ def compare_run(run_id: str, baseline: str | None = None, db: DbSession = Depend
         return build_comparison(db, candidate, baseline_run)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/runs/{run_id}/promotion")
+async def set_promotion_approval(run_id: str, payload: PromotionDecision, db: DbSession = Depends(get_db)):
+    run = _get_or_404(db, EvalRun, run_id, "评测运行")
+    plan = (run.summary or {}).get("combination")
+    if run.status != "completed" or not plan:
+        raise HTTPException(status_code=409, detail="只能为已完成的组合评估记录晋升批准")
+    promotion = {
+        "approved": payload.approved,
+        "reviewer": payload.reviewer,
+        "note": (payload.note or "").strip(),
+        "revision": plan["revision"],
+        "approved_at": iso(now_utc()),
+    }
+    run.summary = {**run.summary, "promotion": promotion}
+    db.commit()
+    response = run_dict(run)
+    await emit(run.session_id, "eval.run", response)
+    return response
 
 
 # ---------------------------------------------------------------------------

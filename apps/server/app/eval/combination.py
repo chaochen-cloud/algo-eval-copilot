@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections import Counter, defaultdict
@@ -33,6 +34,8 @@ def finite_json(value: Any) -> bool:
 def reference_error(task: str, label: Any, inputs: Any) -> str | None:
     if not finite_json(label):
         return "参考值必须是有限数据"
+    if task == "structured":
+        return None
     if task in ("rag", "agent"):
         key = "question" if task == "rag" else "goal"
         if not isinstance(inputs, dict) or not isinstance(inputs.get(key), str) or not inputs[key].strip():
@@ -70,6 +73,8 @@ def normalize_combination(task: str, raw: dict[str, Any], metadata_fields: list[
             rule.update(field=scope["field"], value=value)
         dim = {"id": ident, "name": name.strip(), "method": method, "scope": rule}
         if method == "reference":
+            if task == "structured":
+                raise MetricError(f"维度 {ident}：结构化任务不支持参考值比对，请使用 Agent 规则或人工评分")
             spec = item.get("metric")
             if not isinstance(spec, dict) or not isinstance(spec.get("type"), str) or spec["type"] not in REFERENCE_METRICS:
                 raise MetricError(f"维度 {ident} 必须选择本任务的参考指标")
@@ -218,7 +223,7 @@ def slice_groups(rows: list[dict], field: str) -> dict[str, list[dict]]:
     return groups
 
 
-async def run_combination(task: str, plan: dict, dataset_rows: list[dict], result_map: dict, slice_fields: list[str], work_dir: Path, judge: Any = None) -> tuple:
+async def run_combination(task: str, plan: dict, dataset_rows: list[dict], result_map: dict, slice_fields: list[str], work_dir: Path, judge: Any = None, result_metadata: dict[str, dict] | None = None) -> tuple:
     rows = []
     for item in dataset_rows:
         ident = str(item["sample_id"])
@@ -226,6 +231,8 @@ async def run_combination(task: str, plan: dict, dataset_rows: list[dict], resul
         raw_input = source.get("input")
         label, prediction = item.get("label"), result_map.get(ident)
         metadata = {key: value for key, value in (item.get("metadata") or {}).items() if key in source and finite_json(value)}
+        extra = (result_metadata or {}).get(ident) or {}
+        metadata.update({key: value for key, value in extra.items() if finite_json(value)})
         row = {"sample_id": ident, "label": label if finite_json(label) else None, "prediction": prediction if finite_json(prediction) else None,
                "input": raw_input if finite_json(raw_input) else None, "metadata": metadata, "scores": {}, "dimensions": {}}
         row["missing_prediction"] = ident not in result_map

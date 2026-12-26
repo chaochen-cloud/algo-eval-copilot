@@ -54,9 +54,11 @@ export default function HelpGuideModal({ project, onClose }: { project: Project 
     ? "guide/evaluation.html#rag-评测-第一阶段"
     : project?.task_type === "agent"
       ? "guide/evaluation.html#agent-离线评测-第一阶段"
-      : project
-        ? "guide/evaluation.html"
-        : "guide/getting-started.html";
+      : project?.task_type === "structured"
+        ? "guide/evaluation.html#结构化对象评测-中等档"
+        : project
+          ? "guide/evaluation.html"
+          : "guide/getting-started.html";
 
   return (
     <Modal title="帮助导引" ariaLabel="帮助导引" subtitle="从一次评测开始，按需查阅操作指南。" onClose={close}>

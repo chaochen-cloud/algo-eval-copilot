@@ -92,10 +92,34 @@ def parse_tabular(data: bytes | str, filename: str = "") -> tuple[list[dict[str,
 # Result row normalization
 # ---------------------------------------------------------------------------
 
+def validate_value_fields(value_fields: Any) -> dict[str, str] | list[str] | None:
+    if value_fields is None or value_fields == "":
+        return None
+    if isinstance(value_fields, dict):
+        if not value_fields or any(not isinstance(key, str) or not key.strip() or not isinstance(source, str) or not source.strip() for key, source in value_fields.items()):
+            raise ValueError("value_fields 对象必须是非空的 {预测字段: 来源字段} 文本映射")
+        return {key.strip(): source.strip() for key, source in value_fields.items()}
+    if isinstance(value_fields, list):
+        if not value_fields or any(not isinstance(field, str) or not field.strip() for field in value_fields):
+            raise ValueError("value_fields 数组必须是非空的来源字段名列表")
+        return [field.strip() for field in value_fields]
+    raise ValueError("value_fields 必须是 JSON 对象映射或字段名数组")
+
+
+def validate_metadata_fields(metadata_fields: Any) -> list[str]:
+    if metadata_fields in (None, ""):
+        return []
+    if not isinstance(metadata_fields, list) or any(not isinstance(field, str) or not field.strip() for field in metadata_fields):
+        raise ValueError("metadata_fields 必须是字段名数组")
+    return [field.strip() for field in metadata_fields if field.strip()]
+
+
 def normalize_result_rows(
     rows: list[dict[str, Any]],
     sample_id_field: str = "sample_id",
     value_field: str = "prediction",
+    value_fields: dict[str, str] | list[str] | None = None,
+    metadata_fields: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     seen: dict[str, int] = {}
@@ -111,7 +135,16 @@ def normalize_result_rows(
         if seen[sample_id] > 1:
             duplicates.append(sample_id)
             continue
-        normalized.append({"sample_id": sample_id, "value": row.get(value_field)})
+        if value_fields is None:
+            value = row.get(value_field)
+        elif isinstance(value_fields, dict):
+            value = {key: row.get(source) for key, source in value_fields.items()}
+        else:
+            value = {field: row.get(field) for field in value_fields}
+        entry: dict[str, Any] = {"sample_id": sample_id, "value": value}
+        if metadata_fields:
+            entry["metadata"] = {field: row.get(field) for field in metadata_fields if field in row}
+        normalized.append(entry)
     if missing_id:
         raise ValueError(f"结果集有 {len(missing_id)} 行缺少样本 ID（字段 {sample_id_field}），行号: {missing_id[:10]}")
     if duplicates:
@@ -134,7 +167,12 @@ def compute_match_summary(dataset_rows: list[dict[str, Any]], result_rows: list[
 
 
 def finalize_result_rows(rs: ResultSet, raw_rows: list[dict[str, Any]], dataset_rows: list[dict[str, Any]]) -> None:
-    normalized = normalize_result_rows(raw_rows, rs.sample_id_field, rs.value_field)
+    cfg = rs.provider_config or {}
+    normalized = normalize_result_rows(
+        raw_rows, rs.sample_id_field, rs.value_field,
+        validate_value_fields(cfg.get("value_fields")),
+        validate_metadata_fields(cfg.get("metadata_fields")),
+    )
     work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.RESULTS_DIR / rs.id)
     artifact = work_dir / "rows.jsonl"
     write_jsonl(artifact, normalized)

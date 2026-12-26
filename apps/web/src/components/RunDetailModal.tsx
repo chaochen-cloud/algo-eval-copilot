@@ -14,12 +14,14 @@ import {
   Table2,
   Upload,
   ClipboardCheck,
+  ShieldCheck,
 } from "lucide-react";
 import { api, ApiError } from "../api";
 import {
   DIMENSION_METHOD_LABELS, DIMENSION_SCOPE_LABELS, DIMENSION_STATUS_LABELS,
-  type Comparison, type ComparisonMetric, type Dimension, type DimensionCounts,
-  type EvalRun, type MetricResult, type ReportInfo, type SampleDimension, type SampleRow,
+  type CombinationChangeCell, type CombinationComparison, type Comparison, type ComparisonMetric,
+  type Dimension, type DimensionCounts, type EvalRun, type MetricResult, type ReportInfo,
+  type SampleDimension, type SampleRow,
 } from "../types";
 import {
   TASK_LABELS,
@@ -390,7 +392,7 @@ function CombinationOverview({ run }: { run: EvalRun }) {
         <h3 className="detail-section-title">维度结果</h3>
         <span className="mini-tag">修订 {run.summary?.combination?.revision ?? "—"}</span>
       </div>
-      <div className="detail-note">各维度独立统计，不计算总分或与基线对比。待评、不适用和无法评分的样本不当作零分；离线任务成功率按原有失败计数口径计算。</div>
+      <div className="detail-note">各维度独立统计，不计算总分。待评、不适用和无法评分的样本不当作零分；离线任务成功率按原有失败计数口径计算。「对比」页提供逐单元回归清单与晋升门禁。</div>
       {dimensions.length > 0 ? <DimensionTable label="维度结果" entries={dimensionEntries(run, dimensions)} /> : <InfoBox>暂无维度配置。</InfoBox>}
       {dimensions.length > 0 && <details className="detail-details combination-config">
         <summary>查看维度配置与评分规则</summary>
@@ -938,6 +940,247 @@ function CompareTab({
   );
 }
 
+function scoresText(scores: Record<string, number> | undefined): string {
+  const entries = Object.entries(scores || {});
+  if (!entries.length) return "—";
+  return entries.map(([name, value]) => `${metricLabel(name)} ${fmtNumber(value)}`).join("、");
+}
+
+function ChangeCellTable({ title, items, emptyText }: { title: string; items: CombinationChangeCell[]; emptyText: string }) {
+  return (
+    <section>
+      <div className="detail-section-title">{title}（{items.length}）</div>
+      {items.length === 0 ? <div className="detail-note">{emptyText}</div> : (
+        <div className="table-scroll" tabIndex={0} role="region" aria-label={title}>
+          <table className="data-table">
+            <thead>
+              <tr><th>样本</th><th>维度</th><th>状态转移</th><th>基线得分</th><th>候选得分</th><th>原因</th></tr>
+            </thead>
+            <tbody>
+              {items.map((item, index) => (
+                <tr key={`${item.sample_id}:${item.dimension_id}:${index}`}>
+                  <td className="mono nowrap">{item.sample_id}</td>
+                  <td>{item.dimension_name || item.dimension_id || "—"}</td>
+                  <td className="nowrap">
+                    {DIMENSION_STATUS_LABELS[item.baseline_status ?? "pending"] || item.baseline_status || "—"}
+                    {" → "}
+                    {DIMENSION_STATUS_LABELS[item.candidate_status ?? "pending"] || item.candidate_status || "—"}
+                  </td>
+                  <td>{scoresText(item.baseline_scores)}</td>
+                  <td>{scoresText(item.candidate_scores)}</td>
+                  <td className="muted">{item.reason || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CombinationCompareTab({
+  run, baselineOptions, baselineId, setBaselineId, compare, loading, error,
+  onReload, onGenerate, generating, onApproved,
+}: {
+  run: EvalRun;
+  baselineOptions: EvalRun[];
+  baselineId: string;
+  setBaselineId: (id: string) => void;
+  compare: CombinationComparison | null;
+  loading: boolean;
+  error: string | null;
+  onReload: () => void;
+  onGenerate: () => void;
+  generating: boolean;
+  onApproved: (run: EvalRun) => void;
+}) {
+  const [reviewer, setReviewer] = useState("");
+  const [note, setNote] = useState("");
+  const [approving, setApproving] = useState<"approve" | "revoke" | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+
+  if (run.status !== "completed") return <InfoBox>评测运行完成后才能与基线对比。</InfoBox>;
+  if (baselineOptions.length === 0) {
+    return (
+      <div className="empty-card">
+        <ArrowLeftRight size={20} />
+        <div>
+          <strong>暂无可对比的组合评估基线</strong>
+          <span>同一数据集下至少需要两次已完成的组合评估运行。先用另一份结果集运行一次基线版本。</span>
+        </div>
+      </div>
+    );
+  }
+
+  const submitApproval = async (approved: boolean) => {
+    if (!reviewer.trim()) {
+      setApprovalError("请填写批准人");
+      return;
+    }
+    setApprovalError(null);
+    setApproving(approved ? "approve" : "revoke");
+    try {
+      const updated = await api.setPromotion(run.id, { approved, reviewer: reviewer.trim(), note: note.trim() || undefined });
+      onApproved(updated);
+    } catch (err: any) {
+      setApprovalError(err?.message || "记录批准失败");
+    } finally {
+      setApproving(null);
+    }
+  };
+
+  const gate = compare?.gate;
+  const counts = compare?.counts;
+  return (
+    <div className="detail-stack">
+      <div className="compare-toolbar">
+        <label className="compare-baseline">
+          <span>基线运行</span>
+          <select className="select" value={baselineId} onChange={(e) => setBaselineId(e.target.value)}>
+            {baselineOptions.map((r) => (
+              <option key={r.id} value={r.id}>{r.name} · {fmtShortDate(r.finished_at || r.created_at)}</option>
+            ))}
+          </select>
+        </label>
+        <div className="compare-toolbar-actions">
+          <button className="btn btn-outline btn-sm" onClick={onReload} disabled={loading || !baselineId}>
+            {loading ? <Spinner size={13} /> : <RefreshCw size={14} />} 重新对比
+          </button>
+          <button className="btn btn-primary btn-sm" onClick={onGenerate} disabled={!compare || generating || loading}>
+            {generating ? <Spinner size={13} /> : <FileText size={14} />} 生成对比报告
+          </button>
+        </div>
+      </div>
+
+      {error && <ErrorBox>{error}</ErrorBox>}
+      {loading && !compare && <div className="loading-row"><Spinner size={16} /> 正在计算组合回归对比…</div>}
+
+      {compare && gate && counts && (
+        <>
+          <section className="detail-card form-stack">
+            <div className="detail-section-head">
+              <h3 className="detail-section-title">晋升门禁</h3>
+              <span className={`verdict-badge ${gate.passed ? "better" : "worse"}`}>{gate.passed ? "通过" : "未通过"}</span>
+            </div>
+            <div className="detail-note">
+              门禁要求：零回归单元 + 当前修订（{gate.revision}）的人工批准。回归 = 基线已评分单元在候选中评分失败或得分下降；待评 / 不适用不计为回归。
+            </div>
+            {gate.passed ? (
+              <div className="combination-toolbar" role="status"><ShieldCheck size={16} /><span>零回归且已获批准，可将该候选晋升为新基线。</span></div>
+            ) : (
+              <div className="warning-list">
+                {gate.reasons.map((reason, i) => <div key={i} className="warning-item"><AlertTriangle size={14} /><span>{reason}</span></div>)}
+              </div>
+            )}
+            {gate.promotion && (
+              <div className="detail-note">
+                最近批准：{gate.promotion.reviewer} · {gate.promotion.approved ? "批准" : "撤销"} · 修订 {gate.promotion.revision} · {fmtShortDate(gate.promotion.approved_at)}
+                {gate.promotion.note ? ` · ${gate.promotion.note}` : ""}
+              </div>
+            )}
+            <div className="form-grid two">
+              <Field label="批准人" required><input className="input" value={reviewer} onChange={(e) => setReviewer(e.target.value)} placeholder="评审人姓名或工号" disabled={!!approving} /></Field>
+              <Field label="批准备注（可选）"><input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="结论、依据或遗留风险" disabled={!!approving} /></Field>
+            </div>
+            {approvalError && <ErrorBox>{approvalError}</ErrorBox>}
+            <div className="combination-toolbar">
+              <span className="detail-note">批准绑定当前修订；人工回填产生新修订后需重新批准。</span>
+              <div className="report-toolbar-actions">
+                <button className="btn btn-outline btn-sm" disabled={!!approving || !gate.promotion?.approved} onClick={() => void submitApproval(false)}>
+                  {approving === "revoke" ? <Spinner size={13} /> : null} 撤销批准
+                </button>
+                <button className="btn btn-primary btn-sm" disabled={!!approving} onClick={() => void submitApproval(true)}>
+                  {approving === "approve" ? <Spinner size={13} /> : <ClipboardCheck size={14} />} 记录人工批准
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <div className="detail-section-title">变化统计（样本 × 维度）</div>
+            <div className="quality-grid">
+              <div className={`quality-card tone-${counts.regression > 0 ? "warn" : "good"}`}><span>回归</span><strong>{counts.regression}</strong></div>
+              <div className={`quality-card tone-${counts.fix > 0 ? "good" : "plain"}`}><span>修复 / 提升</span><strong>{counts.fix}</strong></div>
+              <div className="quality-card tone-plain"><span>输出变化</span><strong>{counts.changed_output}</strong></div>
+              <div className="quality-card tone-plain"><span>新增单元 / 样本</span><strong>{counts.new}</strong></div>
+              <div className="quality-card tone-plain"><span>移除单元 / 样本</span><strong>{counts.removed}</strong></div>
+            </div>
+          </section>
+
+          <section>
+            <div className="detail-section-title">逐维度指标对比</div>
+            <div className="table-scroll" tabIndex={0} role="region" aria-label="逐维度指标对比">
+              <table className="data-table compare-table">
+                <thead><tr><th>维度 / 指标</th><th>基线</th><th>候选</th><th>变化</th><th>结论</th></tr></thead>
+                <tbody>
+                  {compare.dimensions.flatMap((dim) => dim.metrics.map((entry, index) => (
+                    <tr key={`${dim.id}:${entry.name}`}>
+                      <td>
+                        <div className="metric-name-cell">
+                          <strong>{index === 0 ? `${dim.name} · ` : ""}{metricLabel(entry.name)}</strong>
+                          <code>{dim.id}{!dim.in_baseline ? " · 仅候选" : !dim.in_candidate ? " · 仅基线" : ""}</code>
+                        </div>
+                      </td>
+                      <td className="num">{fmtNumber(entry.baseline)}</td>
+                      <td className="num strong">{fmtNumber(entry.candidate)}</td>
+                      <td><DeltaCell entry={entry} /></td>
+                      <td><VerdictBadge entry={entry} /></td>
+                    </tr>
+                  )))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <ChangeCellTable title="回归清单" items={compare.changes.regression} emptyText="没有回归单元。" />
+          <ChangeCellTable title="修复 / 提升清单" items={compare.changes.fix} emptyText="没有修复或提升单元。" />
+
+          <section>
+            <div className="detail-section-title">输出变化（得分未回归 / 未提升）（{compare.changes.changed_output.length}）</div>
+            {compare.changes.changed_output.length === 0 ? <div className="detail-note">没有仅输出变化的样本。</div> : (
+              <div className="table-scroll" tabIndex={0} role="region" aria-label="输出变化清单">
+                <table className="data-table">
+                  <thead><tr><th>样本</th><th>基线预测</th><th>候选预测</th></tr></thead>
+                  <tbody>
+                    {compare.changes.changed_output.map((item) => (
+                      <tr key={item.sample_id}>
+                        <td className="mono nowrap">{item.sample_id}</td>
+                        <td title={item.baseline_prediction}>{item.baseline_prediction || "—"}</td>
+                        <td title={item.candidate_prediction}>{item.candidate_prediction || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {(compare.changes.new.length > 0 || compare.changes.removed.length > 0) && (
+            <section>
+              <div className="detail-section-title">新增 / 移除单元</div>
+              <div className="mini-list">
+                {compare.changes.new.map((item, index) => (
+                  <div key={`new:${index}`} className="mini-list-row"><code>{item.sample_id}</code><span>新增 · {item.dimension_name || item.dimension_id || "整条样本"}</span></div>
+                ))}
+                {compare.changes.removed.map((item, index) => (
+                  <div key={`removed:${index}`} className="mini-list-row"><code>{item.sample_id}</code><span>移除 · {item.dimension_name || item.dimension_id || "整条样本"}</span></div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {compare.warnings.length > 0 && (
+            <div className="warning-list">
+              {compare.warnings.map((w, i) => <div key={i} className="warning-item"><Info size={14} /><span>{w}</span></div>)}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function RunDetailModal({
   runId,
   initialTab,
@@ -970,7 +1213,7 @@ export default function RunDetailModal({
 
   const [baselineOptions, setBaselineOptions] = useState<EvalRun[]>([]);
   const [baselineId, setBaselineId] = useState<string>(initialBaselineId || "");
-  const [compare, setCompare] = useState<Comparison | null>(null);
+  const [compare, setCompare] = useState<Comparison | CombinationComparison | null>(null);
   const [compareLoading, setCompareLoading] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [compareLoadedFor, setCompareLoadedFor] = useState<string>("");
@@ -1039,15 +1282,15 @@ export default function RunDetailModal({
     };
   }, [runId]);
 
-  // Legacy comparisons only consider legacy baseline runs.
+  // Baseline options must match the candidate's evaluation mode (combination vs legacy).
   useEffect(() => {
-    if (!run || run.status !== "completed" || combination) return;
+    if (!run || run.status !== "completed") return;
     let cancelled = false;
     api
       .runs({ project_id: run.project_id, dataset_id: run.dataset_id, limit: 100 })
       .then((list) => {
         if (cancelled) return;
-        const options = list.filter((r) => r.id !== run.id && r.status === "completed" && r.task_type === run.task_type && !r.summary?.combination);
+        const options = list.filter((r) => r.id !== run.id && r.status === "completed" && r.task_type === run.task_type && Boolean(r.summary?.combination) === Boolean(combination));
         setBaselineOptions(options);
         setBaselineId((prev) => {
           if (prev && options.some((o) => o.id === prev)) return prev;
@@ -1106,7 +1349,7 @@ export default function RunDetailModal({
 
   // compare on demand
   const loadCompare = async (baseId: string) => {
-    if (combination || !baselineOptions.some((option) => option.id === baseId)) return;
+    if (!baselineOptions.some((option) => option.id === baseId)) return;
     setCompareLoading(true);
     setCompareError(null);
     try {
@@ -1122,14 +1365,14 @@ export default function RunDetailModal({
   };
 
   useEffect(() => {
-    if (tab !== "compare" || !run || run.status !== "completed" || combination) return;
+    if (tab !== "compare" || !run || run.status !== "completed") return;
     if (!baselineId) return;
     if (compareLoadedFor === baselineId) return;
     void loadCompare(baselineId);
-  }, [tab, baselineId, baselineOptions, run?.status, compareLoadedFor, Boolean(combination)]);
+  }, [tab, baselineId, baselineOptions, run?.status, compareLoadedFor]);
 
   const generateReport = async (kind: "run" | "comparison") => {
-    if (!run || reviewBusy || (kind === "comparison" && combination)) return;
+    if (!run || reviewBusy) return;
     if (kind === "comparison" && !baselineId) {
       onToast("error", "请先选择用于对比的基线运行");
       return;
@@ -1141,7 +1384,7 @@ export default function RunDetailModal({
         kind,
         run_id: run.id,
         baseline_run_id: kind === "comparison" ? baselineId : null,
-        title: combination ? `组合评估报告 · ${run.name} · 修订 ${revision ?? "—"}` : undefined,
+        title: combination && kind === "run" ? `组合评估报告 · ${run.name} · 修订 ${revision ?? "—"}` : undefined,
         session_id: sessionId || undefined,
       });
       onToast("success", kind === "comparison" ? "对比报告已生成" : "运行报告已生成");
@@ -1206,11 +1449,12 @@ export default function RunDetailModal({
   const baselineName = useMemo(() => baselineOptions.find((o) => o.id === baselineId)?.name, [baselineOptions, baselineId]);
   const running = Boolean(run && (run.status === "queued" || run.status === "running"));
 
-  const visibleTab = tab === "compare" && combination ? "overview" : tab;
+  const visibleTab = tab;
   const sortedReports = currentReportId ? [...reports].sort((a, b) => Number(b.id === currentReportId) - Number(a.id === currentReportId)) : reports;
   const reportLabel = (rep: ReportInfo) => {
     if (rep.id === currentReportId) return `当前报告 · 修订 ${revision ?? "—"}`;
-    return combination && currentReportId ? "历史报告" : rep.kind === "comparison" ? "对比报告" : "运行报告";
+    if (rep.kind === "comparison") return "对比报告";
+    return combination && currentReportId ? "历史报告" : "运行报告";
   };
 
   return (
@@ -1231,7 +1475,7 @@ export default function RunDetailModal({
       size="xl"
     >
       <div className="detail-tabs">
-        {TABS.filter((t) => (t.key !== "compare" || (run && !combination)) && (t.key !== "review" || hasHuman)).map((t) => {
+        {TABS.filter((t) => (t.key !== "compare" || run) && (t.key !== "review" || hasHuman)).map((t) => {
           const Icon = t.icon;
           return (
             <button key={t.key} className={`detail-tab ${visibleTab === t.key ? "active" : ""}`} aria-pressed={visibleTab === t.key} onClick={() => setTab(t.key)}>
@@ -1276,7 +1520,31 @@ export default function RunDetailModal({
             onImport={importScores} onRefresh={() => void refreshRevision()} onSamples={() => setTab("samples")}
             onReport={() => { if (currentReportId) setSelectedReportId(currentReportId); setTab("report"); }}
           />}
-          {visibleTab === "compare" && (
+          {visibleTab === "compare" && (combination ? (
+            <CombinationCompareTab
+              run={run}
+              baselineOptions={baselineOptions}
+              baselineId={baselineId}
+              setBaselineId={(id) => {
+                setBaselineId(id);
+                if (id !== compareLoadedFor) {
+                  setCompare(null);
+                  setCompareLoadedFor("");
+                }
+              }}
+              compare={compare && "gate" in compare ? compare : null}
+              loading={compareLoading}
+              error={compareError}
+              onReload={() => void loadCompare(baselineId)}
+              onGenerate={() => void generateReport("comparison")}
+              generating={generating === "comparison"}
+              onApproved={(updated) => {
+                setRun(updated);
+                onRunUpdated?.(updated);
+                void loadCompare(baselineId);
+              }}
+            />
+          ) : (
             <CompareTab
               run={run}
               baselineOptions={baselineOptions}
@@ -1288,21 +1556,21 @@ export default function RunDetailModal({
                   setCompareLoadedFor("");
                 }
               }}
-              compare={compare}
+              compare={compare && !("gate" in compare) ? compare : null}
               loading={compareLoading}
               error={compareError}
               onReload={() => void loadCompare(baselineId)}
               onGenerate={() => void generateReport("comparison")}
               generating={generating === "comparison"}
             />
-          )}
+          ))}
           {visibleTab === "report" && (
             <div className="report-tab">
               <div className="report-toolbar">
                 <div className="report-toolbar-info">
                   <FileText size={16} />
                   <span>
-                    {combination ? "报告记录各维度结果和分母。人工评分回填后会生成新修订，历史报告包可继续下载。" : "报告包含 Markdown 正文与 JSON 结果包；对比报告会附带样本级结果。"}
+                    {combination ? "报告记录各维度结果和分母；对比报告附带回归清单与晋升门禁。人工评分回填后会生成新修订，历史报告包可继续下载。" : "报告包含 Markdown 正文与 JSON 结果包；对比报告会附带样本级结果。"}
                     {!combination && baselineName ? ` 当前基线：${baselineName}` : ""}
                   </span>
                 </div>
@@ -1315,7 +1583,7 @@ export default function RunDetailModal({
                     {generating === "run" ? <Spinner size={13} /> : <Play size={14} />}
                     {combination && currentReportId ? "查看当前报告" : "生成运行报告"}
                   </button>
-                  {!combination && <button
+                  <button
                     className="btn btn-primary btn-sm"
                     onClick={() => void generateReport("comparison")}
                     disabled={!!generating || run.status !== "completed" || !baselineId}
@@ -1323,7 +1591,7 @@ export default function RunDetailModal({
                   >
                     {generating === "comparison" ? <Spinner size={13} /> : <FileText size={14} />}
                     生成对比报告
-                  </button>}
+                  </button>
                 </div>
               </div>
               {reportListError && <div className="form-stack">
@@ -1356,7 +1624,7 @@ export default function RunDetailModal({
                         aria-pressed={selectedReportId === rep.id}
                         onClick={() => setSelectedReportId(rep.id)}
                       >
-                        <span className={`mini-tag ${rep.id === currentReportId ? "accent" : ""}`}>{rep.id === currentReportId ? "当前" : combination && currentReportId ? "历史" : rep.kind === "comparison" ? "对比" : "运行"}</span>
+                        <span className={`mini-tag ${rep.id === currentReportId ? "accent" : ""}`}>{rep.id === currentReportId ? "当前" : rep.kind === "comparison" ? "对比" : combination && currentReportId ? "历史" : "运行"}</span>
                         <div>
                           <strong>{rep.title}</strong>
                           <em>{fmtShortDate(rep.created_at)}</em>

@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
-TaskType = Literal["classification", "ranking", "generation", "regression", "rag", "agent"]
+TaskType = Literal["classification", "ranking", "generation", "regression", "rag", "agent", "structured"]
 
 
 class ProjectCreate(BaseModel):
@@ -129,3 +129,17 @@ class ReportCreate(BaseModel):
     baseline_run_id: str | None = None
     title: str | None = None
     session_id: str | None = None
+
+
+class PromotionDecision(BaseModel):
+    approved: StrictBool
+    reviewer: str = Field(min_length=1, max_length=120)
+    note: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("reviewer")
+    @classmethod
+    def reviewer_nonempty(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("批准人不能为空")
+        return value

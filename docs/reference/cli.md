@@ -36,6 +36,7 @@ uv run evalctl reports create --run <candidate_run_id> --baseline <baseline_run_
 ```
 
 - `results create` 可通过 `--provider-type command` 或 `--provider-type http` 调用其他[结果来源](../guide/evaluation.md#_2-选择预测结果来源)。`--config` 接受 JSON 对象字符串或 `@文件`。Agent（离线）项目禁止此入口，必须用 `results upload` 导入轨迹；RAG 与 Agent 的结构化格式见[评测指南](../guide/evaluation.md#rag-评测-第一阶段)。
+- `results upload` 支持 `--value-fields`（`{预测字段: 来源字段}` JSON 对象、字段名数组 / 逗号分隔列表，或 `@文件`）把多列拼成对象 prediction，`--metadata-fields`（逗号分隔）把 `elapsed,http_code,retries` 等结果列并入样本 metadata；两者也可放进 command / HTTP 的 `--config`。不设置时保持单字段 `--value-field` 行为。示例见[rfq raw-results 对象导入](../guide/evaluation.md#rfq-raw-results-对象导入)。
 - `runs create` 可用 `--metrics` 覆盖指标配置；不传则使用项目的默认指标。`--slice-fields` 不传则使用项目的默认分桶字段。
 - `results create` 和 `runs create` 默认等待完成；要立即返回资源 ID，使用 `--no-wait`。之后可用 `results show` 或 `runs show` 查询状态。
 - 去掉 `reports create` 的 `--baseline` 会生成单次运行报告；终端会打印下载地址。
@@ -64,6 +65,6 @@ uv run evalctl reports show <report_id> --json
 - `runs create --combination` 接受内联 JSON 或 `@文件`，对象的顶层字段是 `dimensions`。不要与 `--metrics` 同时使用；组合评估不会应用项目默认指标，`--slice-fields` 仍可省略。示例带 Agent 维度，执行 `runs create` 后才可能调用本机 Qoder 并消耗额度。
 - 首次 `reports create` 可保存导入前快照；记录其报告 ID 以便后续查阅。导入命令所需的 `--expected-revision` 从 `runs show --json` 的 `summary.combination.revision` 读取，不是方案版本 `version`。如发生修订冲突，先读取最新运行、核对已有评分，再决定是否重试。
 - `runs import-human-scores` 接受 JSON、JSONL 或 CSV，只能导入到已完成的组合运行。命令返回更新后的运行；要获取完整结果，用 `--json`，并从 `summary.combination.report_id` 读取回填后的当前报告 ID，作为 `reports show` 的 `<report_id>`。同一批次若没有产生变化，不会创建新修订。旧报告 ID 仍可查看；详见[组合评估报告与修订](../guide/reports.md#组合评估报告与修订)。
-- 组合评估不支持 `compare` 或 `reports create --baseline`。
+- `compare` 与 `reports create --baseline` 支持两次已完成的组合评估运行：输出按样本 × 维度的 regression / fix / changed_output / new / removed 清单、逐维度指标差值与晋升门禁状态；组合运行不能与普通评测运行互相对比。门禁批准通过 API 记录：`POST /api/runs/{run_id}/promotion`，body `{"approved": true, "reviewer": "批准人", "note": "可选备注"}`（`approved: false` 撤销）；批准绑定当前修订，回填后需重新批准。判定口径见[组合回归对比与晋升门禁](../guide/evaluation.md#组合回归对比与晋升门禁)。
 
 直接调用 API 时，`POST /api/datasets` 通过 multipart 字段 `reference_policy` 指定策略；`POST /api/runs` 在普通创建参数外传 `"combination": {"dimensions": [...]}`，省略 `metric_specs` 或设为 `[]`。运行接口返回 `summary.combination`，其中 `version` 为方案格式版本（当前为 `1`），`dimensions` 为冻结的维度配置，`revision` 为当前运行修订号；回填后包含 `report_id`。通过 `POST /api/runs/{id}/human-scores` 提交 multipart `file` 和 `expected_revision`，响应为更新后的同一运行。

@@ -236,7 +236,85 @@ def _run_markdown(project: Project, run: EvalRun) -> str:
     return "\n".join(lines)
 
 
+def _combination_comparison_markdown(project: Project, comparison: dict[str, Any], candidate: EvalRun, baseline: EvalRun) -> str:
+    gate = comparison.get("gate") or {}
+    counts = comparison.get("counts") or {}
+    changes = comparison.get("changes") or {}
+    promotion = gate.get("promotion") or {}
+    lines = [f"# 组合评估对比报告 · {baseline.name} → {candidate.name}", "",
+             _md_table(["项目", "内容"], [
+                 ["评测项目", project.name],
+                 ["任务类型", TASK_LABELS.get(candidate.task_type, candidate.task_type)],
+                 ["数据集", f"{candidate.dataset_name} (`{candidate.dataset_id}`)"],
+                 ["基线运行", f"{baseline.name} (`{baseline.id}`)"],
+                 ["候选运行", f"{candidate.name} (`{candidate.id}`) · 修订 {gate.get('revision', '—')}"],
+                 ["生成时间", fmt_time(now_utc())],
+             ]), "",
+             "## 晋升门禁", "",
+             f"**{'通过' if gate.get('passed') else '未通过'}**", ""]
+    lines += [_md_table(["项目", "状态"], [
+        ["回归单元（样本 × 维度）", gate.get("regressions") if gate.get("regressions") is not None else "未知"],
+        ["人工批准", f"{promotion.get('reviewer', '—')} · 修订 {promotion.get('revision', '—')} · {promotion.get('approved_at', '—')}" if gate.get("approved") else ("已失效（修订不一致）" if promotion.get("approved") else "未批准")],
+        ["批准备注", promotion.get("note") or "—"],
+    ]), ""]
+    for reason in gate.get("reasons") or []:
+        lines.append(f"- {reason}")
+    if gate.get("passed"):
+        lines.append("- 零回归且已获得当前修订的人工批准，可晋升为新基线。")
+    lines += ["", "## 变化统计", "",
+              _md_table(["类别", "数量"], [
+                  ["回归（regression）", counts.get("regression", 0)],
+                  ["修复 / 提升（fix）", counts.get("fix", 0)],
+                  ["输出变化（changed_output）", counts.get("changed_output", 0)],
+                  ["新增单元 / 样本（new）", counts.get("new", 0)],
+                  ["移除单元 / 样本（removed）", counts.get("removed", 0)],
+              ]), "", "## 逐维度指标对比", ""]
+    for dim in comparison.get("dimensions") or []:
+        scope_note = "" if dim.get("in_baseline") and dim.get("in_candidate") else "（仅存在于单次运行，单元计入新增 / 移除清单）"
+        lines += [f"### {dim['name']} (`{dim['id']}`){scope_note}", ""]
+        rows = [
+            [metric_label(entry["name"]), fmt_num(entry["baseline"]), fmt_num(entry["candidate"]), _delta_text(entry), VERDICT_CN.get(entry["verdict"], "—")]
+            for entry in dim.get("metrics") or []
+        ]
+        lines += [_md_table(["指标", "基线", "候选", "变化", "结论"], rows) if rows else "无可比较的指标。", ""]
+
+    def cell_table(title: str, items: list[dict]) -> list[str]:
+        if not items:
+            return [f"## {title}", "", "无。", ""]
+        rows = []
+        for item in items:
+            b_scores = "、".join(f"{metric_label(k)}={fmt_num(v)}" for k, v in (item.get("baseline_scores") or {}).items()) or "—"
+            c_scores = "、".join(f"{metric_label(k)}={fmt_num(v)}" for k, v in (item.get("candidate_scores") or {}).items()) or "—"
+            rows.append([item["sample_id"], item.get("dimension_id"), f"{item.get('baseline_status')} → {item.get('candidate_status')}", b_scores, c_scores, item.get("reason") or ""])
+        return [f"## {title}", "", _md_table(["样本", "维度", "状态转移", "基线得分", "候选得分", "原因"], rows), ""]
+
+    lines += cell_table("回归清单", changes.get("regression") or [])
+    lines += cell_table("修复 / 提升清单", changes.get("fix") or [])
+    changed = changes.get("changed_output") or []
+    lines += ["## 输出变化清单（得分未回归 / 未提升）", ""]
+    lines += [_md_table(["样本", "基线预测", "候选预测"], [[item["sample_id"], item.get("baseline_prediction"), item.get("candidate_prediction")] for item in changed]) if changed else "无。", ""]
+    for title, key in (("新增单元 / 样本", "new"), ("移除单元 / 样本", "removed")):
+        items = changes.get(key) or []
+        rows = [
+            [item["sample_id"], item.get("dimension_id") or "（整条样本）",
+             item.get("candidate_status") or item.get("baseline_status") or "—",
+             item.get("candidate_prediction") or item.get("baseline_prediction") or ""]
+            for item in items
+        ]
+        lines += [f"## {title}", ""]
+        lines += [_md_table(["样本", "维度", "状态", "预测"], rows) if rows else "无。", ""]
+    warnings = comparison.get("warnings") or []
+    if warnings:
+        lines += ["## 告警与说明", ""]
+        lines += [f"- {warning}" for warning in warnings]
+        lines.append("")
+    lines += ["门禁口径：回归 = 基线已评分单元在候选中评分失败，或任一共同得分下降（越低越好的指标反向）；修复 = 失败转已评分或得分提升。待评 / 不适用不计为回归。晋升需零回归 + 当前修订的人工批准；人工回填产生新修订后需重新批准。", "", "---", "", f"由 AlgoEval Copilot 生成于 {fmt_time(now_utc())}", ""]
+    return "\n".join(lines)
+
+
 def _comparison_markdown(project: Project, comparison: dict[str, Any], candidate: EvalRun, baseline: EvalRun) -> str:
+    if comparison.get("kind") == "combination":
+        return _combination_comparison_markdown(project, comparison, candidate, baseline)
     lines: list[str] = []
     lines.append(f"# 对比报告 · {baseline.name} → {candidate.name}")
     lines.append("")

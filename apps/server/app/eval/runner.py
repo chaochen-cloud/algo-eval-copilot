@@ -110,10 +110,11 @@ async def execute_run(run_id: str) -> None:
         dataset_rows = read_jsonl(dataset_path)
         result_rows = read_jsonl(results_path)
         result_map: dict[str, Any] = {str(r["sample_id"]): r.get("value") for r in result_rows}
+        result_metadata: dict[str, dict] = {str(r["sample_id"]): r["metadata"] for r in result_rows if isinstance(r.get("metadata"), dict)}
 
         if combination:
             work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.RUNS_DIR / run_id)
-            rows, results, slices, summary = await run_combination(task_type, combination, dataset_rows, result_map, slice_fields, work_dir)
+            rows, results, slices, summary = await run_combination(task_type, combination, dataset_rows, result_map, slice_fields, work_dir, result_metadata=result_metadata)
             samples_path = work_dir / "samples-r1.jsonl"
             write_jsonl(samples_path, rows)
             with SessionLocal() as db:
@@ -157,7 +158,8 @@ async def execute_run(run_id: str) -> None:
             valid_samples.append(
                 Sample(
                     sample_id=sample_id, label=row.get("label"), prediction=value,
-                    metadata=row.get("metadata") or {}, input=inputs if structured else {}, error=reason,
+                    metadata={**(row.get("metadata") or {}), **(result_metadata.get(sample_id) or {})},
+                    input=inputs if structured else {}, error=reason,
                 )
             )
 

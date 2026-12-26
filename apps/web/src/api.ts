@@ -3,6 +3,7 @@ import type {
   AgentDiscovery,
   AgentProfile,
   CombinationDemoResult,
+  CombinationComparison,
   Comparison,
   Dataset,
   DatasetPreview,
@@ -155,7 +156,9 @@ export const api = {
     session_id?: string | null;
   }) => request<EvalRun>("/runs", { method: "POST", body: JSON.stringify(payload) }),
   compare: (runId: string, baselineId?: string) =>
-    request<Comparison>(`/runs/${runId}/compare${qs({ baseline: baselineId })}`),
+    request<Comparison | CombinationComparison>(`/runs/${runId}/compare${qs({ baseline: baselineId })}`),
+  setPromotion: (runId: string, payload: { approved: boolean; reviewer: string; note?: string }) =>
+    request<EvalRun>(`/runs/${runId}/promotion`, { method: "POST", body: JSON.stringify(payload) }),
 
   // reports
   reports: (params: { project_id?: string; run_id?: string } = {}) => request<ReportInfo[]>(`/reports${qs(params)}`),

@@ -220,8 +220,37 @@ def _print_comparison(comp: dict[str, Any], as_json: bool = False) -> None:
     cand = comp["candidate_run"]
     print(f"基线: {base['name']} ({base['id']})")
     print(f"候选: {cand['name']} ({cand['id']})")
-    print("指标对比:")
     verdict_cn = {"better": "提升", "worse": "下降", "same": "持平", "unknown": "—"}
+    if comp.get("kind") == "combination":
+        gate = comp.get("gate") or {}
+        counts = comp.get("counts") or {}
+        print(f"晋升门禁: {'通过' if gate.get('passed') else '未通过'}（回归 {gate.get('regressions') if gate.get('regressions') is not None else '未知'}，人工批准 {'有' if gate.get('approved') else '无'}）")
+        for reason in gate.get("reasons") or []:
+            print(f"  - {reason}")
+        print(
+            f"变化统计: 回归 {counts.get('regression', 0)}，修复/提升 {counts.get('fix', 0)}，"
+            f"输出变化 {counts.get('changed_output', 0)}，新增单元/样本 {counts.get('new', 0)}，移除单元/样本 {counts.get('removed', 0)}"
+        )
+        for dim in comp.get("dimensions") or []:
+            print(f"维度 {dim['name']} ({dim['id']}):")
+            for entry in dim.get("metrics") or []:
+                delta = entry.get("delta")
+                delta_text = "—" if delta is None else f"{'+' if delta >= 0 else ''}{_fmt(delta)}"
+                print(
+                    f"  - {metric_label(entry['name'])} ({entry['name']}): "
+                    f"{_fmt(entry['baseline'])} → {_fmt(entry['candidate'])}，变化 {delta_text}，"
+                    f"结论: {verdict_cn.get(entry['verdict'], '—')}"
+                )
+        for kind, label in (("regression", "回归"), ("fix", "修复/提升")):
+            items = (comp.get("changes") or {}).get(kind) or []
+            if items:
+                print(f"{label}清单（前 10 条）:")
+                for item in items[:10]:
+                    print(f"  - {item['sample_id']} × {item['dimension_id']}: {item['baseline_status']} → {item['candidate_status']} {item.get('reason') or ''}")
+        for warning in comp.get("warnings") or []:
+            print(f"告警: {warning}")
+        return
+    print("指标对比:")
     for entry in comp.get("metrics", []):
         delta = entry.get("delta")
         delta_text = "—" if delta is None else f"{'+' if delta >= 0 else ''}{_fmt(delta)}"
@@ -389,6 +418,10 @@ def cmd_results(args: argparse.Namespace) -> int:
         dataset = _request("GET", f"/api/datasets/{args.dataset}")
         project_id = args.project or _env_project() or dataset["project_id"]
         project = _request("GET", f"/api/projects/{project_id}")
+        value_fields = ""
+        if args.value_fields:
+            parsed = _load_json_arg(args.value_fields, "results upload --value-fields") if args.value_fields.lstrip().startswith(("{", "[", "@")) else [f.strip() for f in args.value_fields.split(",") if f.strip()]
+            value_fields = json.dumps(parsed, ensure_ascii=False)
         rs = _multipart_post(
             "/api/results/upload",
             {
@@ -398,6 +431,8 @@ def cmd_results(args: argparse.Namespace) -> int:
                 "task_type": project["task_type"],
                 "sample_id_field": args.sample_id_field,
                 "value_field": args.value_field,
+                "value_fields": value_fields,
+                "metadata_fields": args.metadata_fields or "",
                 "session_id": _env_session() or "",
             },
             file_path,
@@ -639,6 +674,8 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--name", required=True)
     x.add_argument("--sample-id-field", default="sample_id")
     x.add_argument("--value-field", default="prediction")
+    x.add_argument("--value-fields", help='对象预测映射：JSON 对象 {"title":"title",...}、字段名数组 / 逗号分隔列表，或 @文件；设置后覆盖 --value-field')
+    x.add_argument("--metadata-fields", default="", help="逗号分隔；把这些结果列并入样本 metadata（如 elapsed,http_code,retries）")
     x.add_argument("--project")
     x.set_defaults(func=cmd_results)
 

@@ -97,6 +97,7 @@ export function metricFormFromSpecs(task: TaskType, specs: MetricSpec[] | undefi
 }
 
 export function metricFormToSpecs(task: TaskType, form: MetricFormState): MetricSpec[] {
+  if (task === "structured") return [];
   const specs: MetricSpec[] = [];
   if (task === "classification" && form.classification.enabled) {
     const average = form.classification.average;
@@ -178,7 +179,15 @@ const MAX_DIMENSIONS = 20;
 const SCORE_BOUND = 1e12;
 
 export function newDimension(task: TaskType, specs: MetricSpec[], index: number): DimensionDraft {
-  const [defaultMetric, label] = REFERENCE_METRICS[task][0];
+  const first = (REFERENCE_METRICS[task] as readonly (readonly [ReferenceMetricType, string])[])[0];
+  if (!first) {
+    return {
+      id: `dimension_${index}`, name: DIMENSION_METHOD_LABELS.agent, method: "agent", scope: "all",
+      field: "", value: "", metric: "classification" as ReferenceMetricType, metricForm: defaultMetricForm(task),
+      rubric: "", version: "v1", min: "0", max: "10", threshold: "",
+    };
+  }
+  const [defaultMetric, label] = first;
   return {
     id: `dimension_${index}`, name: label, method: "reference", scope: DEFAULT_SCOPES.reference,
     field: "", value: "", metric: defaultMetric, metricForm: referenceMetricForm(task, defaultMetric, specs),
@@ -231,6 +240,7 @@ export function dimensionsToPayload(task: TaskType, drafts: DimensionDraft[], me
     }
     const base = { id: draft.id, name, method: draft.method, scope };
     if (draft.method === "reference") {
+      if (task === "structured") return fail("结构化任务不支持参考值比对，请选择 Agent 规则或人工评分");
       let metric: MetricSpec | undefined;
       try { metric = metricFormToSpecs(task, draft.metricForm).find((spec) => spec.type === draft.metric); }
       catch (err) { return fail(err instanceof Error ? err.message : "参考指标配置无效"); }
@@ -311,7 +321,7 @@ export function CombinationForm({ task, specs, drafts, onChange, onAdd, metadata
                     name: draft.name === previousName ? (method === "reference" ? referenceName : DIMENSION_METHOD_LABELS[method]) : draft.name,
                   });
                 }}>
-                  {Object.entries(DIMENSION_METHOD_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  {Object.entries(DIMENSION_METHOD_LABELS).filter(([key]) => task !== "structured" || key !== "reference").map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select>
               </Field>
               <Field label="样本范围">
@@ -377,6 +387,7 @@ export const REFERENCE_METRICS = {
   regression: [["regression", "回归指标"]],
   rag: [["rag_retrieval", "检索召回"]],
   agent: [["agent_success", "任务成功校验"], ["agent_tools", "工具调用评测"]],
+  structured: [],
 } as const satisfies Record<TaskType, readonly (readonly [keyof MetricFormState, string])[]>;
 
 export type ReferenceMetricType = (typeof REFERENCE_METRICS)[TaskType][number][0];
@@ -405,6 +416,10 @@ export function MetricFormFields({
       {!referenceOnly && <div className="metric-form-head">
         <span className="metric-form-current">{TASK_DESCRIPTIONS[task]}</span>
       </div>}
+
+      {task === "structured" && (
+        <p className="field-hint">结构化任务没有参考指标插件；评测使用组合评估中的 Agent 规则 / 人工评分维度，逐对象输出打分。</p>
+      )}
 
       {task === "classification" && (
         <div className={`option-card ${referenceOnly ? "single-metric" : ""} ${value.classification.enabled ? "checked" : ""}`}>

@@ -505,7 +505,11 @@ function BusinessTab({
 
           <div className="field">
             <span className="field-label">默认指标</span>
-            <MetricFormFields task={taskType} value={metricForm} onChange={setMetricForm} />
+            {taskType === "structured" ? (
+              <InfoBox>结构化任务没有参考指标插件。评测在「新建评测」中以组合评估进行，仅支持 Agent 规则评分与人工评分维度。</InfoBox>
+            ) : (
+              <MetricFormFields task={taskType} value={metricForm} onChange={setMetricForm} />
+            )}
           </div>
 
           <div className="field">

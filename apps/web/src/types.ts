@@ -1,4 +1,4 @@
-export type TaskType = "classification" | "ranking" | "generation" | "regression" | "rag" | "agent";
+export type TaskType = "classification" | "ranking" | "generation" | "regression" | "rag" | "agent" | "structured";
 
 export interface MetricSpec {
   type: string;
@@ -261,6 +261,7 @@ export interface RunSummary {
   warnings?: string[];
   primary_metric?: string;
   combination?: { version: 1; dimensions: Dimension[]; revision: number; report_id?: string | null };
+  promotion?: PromotionInfo | null;
   invalid_examples?: { sample_id: string; reason: string; label?: any; prediction?: string }[];
 }
 
@@ -349,6 +350,66 @@ export interface Comparison {
     higher_is_better: boolean;
     wins_examples: SampleOutcomeExample[];
     losses_examples: SampleOutcomeExample[];
+  };
+  warnings: string[];
+}
+
+export interface PromotionInfo {
+  approved: boolean;
+  reviewer: string;
+  note: string;
+  revision: number;
+  approved_at: string;
+}
+
+export interface CombinationChangeCell {
+  sample_id: string;
+  dimension_id?: string;
+  dimension_name?: string;
+  baseline_status?: DimensionStatus;
+  candidate_status?: DimensionStatus;
+  baseline_scores?: Record<string, number>;
+  candidate_scores?: Record<string, number>;
+  deltas?: Record<string, number>;
+  reason?: string;
+  baseline_prediction?: string;
+  candidate_prediction?: string;
+}
+
+export interface CombinationDimensionDiff {
+  id: string;
+  name: string;
+  method?: DimensionMethod;
+  in_baseline: boolean;
+  in_candidate: boolean;
+  baseline_counts?: DimensionCounts | null;
+  candidate_counts?: DimensionCounts | null;
+  metrics: ComparisonMetric[];
+}
+
+export interface CombinationComparison {
+  kind: "combination";
+  baseline_run: RunBrief;
+  candidate_run: RunBrief;
+  dataset_id: string;
+  task_type: TaskType;
+  dimensions: CombinationDimensionDiff[];
+  changes: {
+    regression: CombinationChangeCell[];
+    fix: CombinationChangeCell[];
+    changed_output: CombinationChangeCell[];
+    new: CombinationChangeCell[];
+    removed: CombinationChangeCell[];
+  };
+  counts: { regression: number; fix: number; changed_output: number; new: number; removed: number };
+  gate: {
+    passed: boolean;
+    regressions: number | null;
+    approved: boolean;
+    promotion: PromotionInfo | null;
+    revision: number;
+    sample_data_available: boolean;
+    reasons: string[];
   };
   warnings: string[];
 }

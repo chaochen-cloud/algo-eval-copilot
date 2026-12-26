@@ -12,7 +12,7 @@ from typing import Any
 
 from ..acp.judge import QoderJudge
 
-TASK_TYPES = ("classification", "ranking", "generation", "regression", "rag", "agent")
+TASK_TYPES = ("classification", "ranking", "generation", "regression", "rag", "agent", "structured")
 TASK_LABELS = {
     "classification": "分类",
     "ranking": "排序 / 推荐",
@@ -20,6 +20,7 @@ TASK_LABELS = {
     "regression": "回归",
     "rag": "RAG",
     "agent": "Agent（离线）",
+    "structured": "结构化对象",
 }
 
 
@@ -224,6 +225,12 @@ def validate_evaluation_label(task_type: str, label: Any, inputs: Any) -> str | 
 
 def validate_sample_pair(task_type: str, label: Any, prediction: Any) -> str | None:
     """Returns None when valid, otherwise a human-readable reason."""
+    if task_type == "structured":
+        if not isinstance(prediction, dict) or not prediction:
+            return "结构化预测必须是非空 JSON 对象"
+        if not any(value is not None for value in prediction.values()):
+            return "结构化预测缺少有效字段值"
+        return None
     if task_type in ("rag", "agent"):
         if not isinstance(prediction, dict):
             return "预测必须是结构化 JSON 对象"
@@ -951,6 +958,10 @@ REGISTRY: dict[str, Any] = {
 def normalize_metric_specs(task_type: str, specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if task_type not in TASK_TYPES:
         raise MetricError(f"未知任务类型: {task_type}")
+    if task_type == "structured":
+        if specs:
+            raise MetricError("结构化任务没有参考指标插件，请使用组合评估的 Agent 规则 / 人工评分维度")
+        return []
     if not specs:
         raise MetricError("至少需要选择一个指标")
     normalized: list[dict[str, Any]] = []
@@ -977,6 +988,8 @@ def normalize_metric_specs(task_type: str, specs: list[dict[str, Any]]) -> list[
 
 
 def default_metric_specs(task_type: str) -> list[dict[str, Any]]:
+    if task_type == "structured":
+        return []
     if task_type == "classification":
         return [{"type": "classification", "params": {"average": "macro"}}]
     if task_type == "ranking":

@@ -7,6 +7,7 @@ export const TASK_LABELS: Record<TaskType, string> = {
   regression: "回归",
   rag: "RAG",
   agent: "Agent（离线）",
+  structured: "结构化对象",
 };
 
 export const TASK_DESCRIPTIONS: Record<TaskType, string> = {
@@ -16,6 +17,7 @@ export const TASK_DESCRIPTIONS: Record<TaskType, string> = {
   regression: "MAE / RMSE / R²",
   rag: "检索 Recall@K / 回答正确性 / 忠实度",
   agent: "任务成功率 / 工具调用与参数匹配（仅离线）",
+  structured: "对象输出 · 组合评估（Agent 规则 / 人工评分）",
 };
 
 export const TASK_DATASET_HINT: Record<TaskType, string> = {
@@ -25,6 +27,7 @@ export const TASK_DATASET_HINT: Record<TaskType, string> = {
   regression: "label 与 prediction 为数值。",
   rag: "使用 JSONL / JSON：input.question 为问题；label 包含 references、relevant_ids；prediction 包含 answer、retrieved_contexts（按顺序的 id / text 对象数组）。",
   agent: "仅导入 JSONL / JSON 离线轨迹：input.goal 为目标；label 包含 checks（JSON Pointer + eq / exists）和 expected_tool_calls；prediction 包含 status、final_state、tool_calls，不会重放工具。",
+  structured: "prediction 为 JSON 对象（如 RFQ 的 {title, description, quantity, quantityUnit}）。可直接上传嵌套 prediction 字段，或用「对象字段映射」把多列拼成对象；elapsed / http_code / retries 等列可并入 metadata。无参考指标，评测须使用组合评估。",
 };
 
 const METRIC_LABELS: Record<string, string> = {
@@ -167,6 +170,8 @@ export function defaultMetricSelection(task: TaskType): MetricSpec[] {
       return [{ type: "rag_retrieval", params: { k_values: [5, 10] } }, { type: "rag_correctness", params: {} }, { type: "rag_faithfulness", params: {} }];
     case "agent":
       return [{ type: "agent_success", params: {} }, { type: "agent_tools", params: {} }];
+    case "structured":
+      return [];
   }
 }
 
