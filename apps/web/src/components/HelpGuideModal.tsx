@@ -83,7 +83,7 @@ export default function HelpGuideModal({ project, onClose }: { project: Project 
         </section>
 
         <section aria-labelledby="help-demos-title">
-          <h2 id="help-demos-title" className="help-section-title">两个示例入口有什么区别？</h2>
+          <h2 id="help-demos-title" className="help-section-title">三个示例入口有什么区别？</h2>
           <div className="help-links">
             <a href={`${HELP_SITE}guide/getting-started.html#载入示例评测`} target="_blank" rel="noopener noreferrer">
               <span><strong>载入示例评测项目</strong><small>六类任务的入门示例，载入后已有指标、基线/候选对比和报告。默认不调用模型、不执行工具；RAG 示例只算检索召回。</small></span>
@@ -93,8 +93,12 @@ export default function HelpGuideModal({ project, onClose }: { project: Project 
               <span><strong>载入 LLM Judge 示例</strong><small>文本生成的模型评分专项示例，只准备参考答案、两版模拟回答和规则，载入不生成分数或报告。另行点击「开始评测」才调用 Qoder，可能消耗额度。</small></span>
               <ArrowUpRight size={16} aria-hidden="true" />
             </a>
+            <a href={`${HELP_SITE}guide/evaluation.html#组合评估`} target="_blank" rel="noopener noreferrer">
+              <span><strong>载入组合评估示例</strong><small>混合有/无参考值的 8 条问答，完成参考比对 + 模拟 LLM Judge + 人工复核三维运行并回填部分模拟人工评分，载入即有逐维度状态、规则与报告，不调用真实模型。真实 LLM Judge 需新建评测显式开始。</small></span>
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </a>
           </div>
-          <p className="detail-note">LLM Judge 是文本生成的评分方式，不是第七种任务类型。它与六类中的客服文本生成示例使用同一组问答素材，但项目、配置和评测记录互不影响。第一次体验建议先载入六类示例。</p>
+          <p className="detail-note">LLM Judge 是文本生成的评分方式，不是第七种任务类型；组合评估是同一次运行内按样本与维度混合评分方式，也不新增任务类型。三者项目、配置和评测记录互不影响。第一次体验建议先载入六类示例。</p>
         </section>
 
         <section aria-labelledby="help-links-title">

@@ -2,11 +2,14 @@ import type {
   AgentHealth,
   AgentDiscovery,
   AgentProfile,
+  CombinationDemoResult,
   Comparison,
   Dataset,
   DatasetPreview,
   DemoSeedResult,
   EvalRun,
+  Dimension,
+  MetricSpec,
   LLMJudgeDemoResult,
   Project,
   ProjectDeletionPreview,
@@ -20,6 +23,10 @@ import type {
   SessionInfo,
   TaskType,
 } from "./types";
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -38,7 +45,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       // ignore body parse failure
     }
-    throw new Error(detail);
+    throw new ApiError(detail, resp.status);
   }
   if (resp.status === 204) return undefined as T;
   return (await resp.json()) as T;
@@ -127,8 +134,14 @@ export const api = {
   // runs
   runs: (params: { project_id?: string; dataset_id?: string; limit?: number } = {}) => request<EvalRun[]>(`/runs${qs(params)}`),
   run: (id: string) => request<EvalRun>(`/runs/${id}`),
-  runSamples: (id: string, limit = 100) =>
-    request<{ items: SampleRow[]; total: number; limit: number; offset: number }>(`/runs/${id}/samples${qs({ limit })}`),
+  runSamples: (id: string, limit = 100, offset = 0) =>
+    request<{ items: SampleRow[]; total: number; limit: number; offset: number }>(`/runs/${id}/samples${qs({ limit, offset })}`),
+  importHumanScores: (id: string, file: File, expectedRevision: number) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("expected_revision", String(expectedRevision));
+    return request<EvalRun>(`/runs/${id}/human-scores`, { method: "POST", body: form });
+  },
   runBriefs: async (projectId: string, datasetId: string): Promise<EvalRun[]> =>
     request<EvalRun[]>(`/runs${qs({ project_id: projectId, dataset_id: datasetId, limit: 100 })}`),
   createRun: (payload: {
@@ -136,7 +149,8 @@ export const api = {
     dataset_id: string;
     result_set_id: string;
     name?: string;
-    metric_specs: any[];
+    metric_specs: MetricSpec[];
+    combination?: { dimensions: Dimension[] };
     slice_fields: string[];
     session_id?: string | null;
   }) => request<EvalRun>("/runs", { method: "POST", body: JSON.stringify(payload) }),
@@ -158,6 +172,7 @@ export const api = {
   // demo
   seedDemo: () => request<DemoSeedResult>("/demo/seed", { method: "POST" }),
   seedLLMJudgeDemo: () => request<LLMJudgeDemoResult>("/demo/llm-judge", { method: "POST" }),
+  seedCombinationDemo: () => request<CombinationDemoResult>("/demo/combination", { method: "POST" }),
 };
 
 export type { RunBrief };

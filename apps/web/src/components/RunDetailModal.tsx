@@ -12,9 +12,15 @@ import {
   Play,
   RefreshCw,
   Table2,
+  Upload,
+  ClipboardCheck,
 } from "lucide-react";
-import { api } from "../api";
-import type { Comparison, ComparisonMetric, EvalRun, ReportInfo, SampleRow } from "../types";
+import { api, ApiError } from "../api";
+import {
+  DIMENSION_METHOD_LABELS, DIMENSION_SCOPE_LABELS, DIMENSION_STATUS_LABELS,
+  type Comparison, type ComparisonMetric, type Dimension, type DimensionCounts,
+  type EvalRun, type MetricResult, type ReportInfo, type SampleDimension, type SampleRow,
+} from "../types";
 import {
   TASK_LABELS,
   briefValue,
@@ -28,14 +34,16 @@ import {
   runStatusLabel,
 } from "../format";
 import Markdown from "./Markdown";
-import { ErrorBox, InfoBox, Modal, Spinner, StatusPill } from "./ui";
+import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusPill } from "./ui";
 
-type TabKey = "overview" | "samples" | "compare" | "report";
+type TabKey = "overview" | "samples" | "compare" | "review" | "report";
+const SAMPLE_PAGE_SIZE = 50;
 
 const TABS: { key: TabKey; label: string; icon: any }[] = [
   { key: "overview", label: "概览", icon: BarChart3 },
   { key: "samples", label: "样本", icon: Table2 },
   { key: "compare", label: "对比", icon: ArrowLeftRight },
+  { key: "review", label: "人工评分", icon: ClipboardCheck },
   { key: "report", label: "报告", icon: FileText },
 ];
 
@@ -301,6 +309,276 @@ function OverviewTab({ run }: { run: EvalRun }) {
       )}
     </div>
   );
+}
+
+const COUNT_COLUMNS: [keyof DimensionCounts, string][] = [
+  ["total", "总样本"], ["applicable", "适用"],
+  ...Object.entries(DIMENSION_STATUS_LABELS) as [keyof DimensionCounts, string][],
+];
+
+function scopeLabel(dimension: Dimension): string {
+  const scope = dimension.scope;
+  if (!scope) return "—";
+  return scope.kind === "metadata" ? `${scope.field} = ${JSON.stringify(scope.value)}` : DIMENSION_SCOPE_LABELS[scope.kind];
+}
+
+function DimensionMetrics({ result }: { result: MetricResult | undefined }) {
+  const entries = Object.entries(result?.metrics || {});
+  const error = result?.error || result?.details?.error;
+  if (error && !entries.length) return <span className="muted">{error}</span>;
+  if (entries.length === 0) return <span className="muted">暂无指标值</span>;
+  return (
+    <div className="combination-metrics">
+      {error && <span className="muted">{error}</span>}
+      {entries.map(([key, value]) => {
+        const denominator = result?.denominators?.[key];
+        const reason = result?.unavailable_reasons?.[key];
+        return <div key={key}>
+          <span>{metricLabel(key)}</span>
+          <strong className="mono">{fmtNumber(value)}</strong>
+          <span className="muted">{denominator !== undefined ? `分母 ${denominator}` : ""}
+            {value == null ? `${denominator !== undefined ? " · " : ""}${typeof reason === "string" ? reason : denominator === 0 ? "没有可计入的样本" : "无可用值"}` : ""}</span>
+        </div>;
+      })}
+    </div>
+  );
+}
+
+function DimensionTable({ entries, label, showBuckets = false }: {
+  entries: { id: string; dimension?: Dimension; result?: MetricResult; bucket?: string; count?: number }[];
+  label: string;
+  showBuckets?: boolean;
+}) {
+  return <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
+    <table className="data-table combination-table">
+      <thead><tr>
+        {showBuckets && <th scope="col">取值 / 样本数</th>}
+        <th scope="col">维度</th>
+        {COUNT_COLUMNS.map(([key, title]) => <th key={key} scope="col" className="combination-count">{title}</th>)}
+        <th scope="col">指标 / 实际分母</th>
+      </tr></thead>
+      <tbody>{entries.map(({ id, dimension, result, bucket, count }, index) => {
+        const method = dimension?.method ?? result?.method;
+        return <tr key={`${index}:${id}`}>
+          {showBuckets && <td>{bucket}<div className="muted">{count} 条</div></td>}
+          <td>
+            <strong>{result?.name || dimension?.name || id}</strong>
+            <div className="detail-note"><code>{id}</code>{method ? ` · ${DIMENSION_METHOD_LABELS[method]}` : ""}</div>
+            {!showBuckets && dimension && <div className="detail-note">范围：{scopeLabel(dimension)}</div>}
+          </td>
+          {COUNT_COLUMNS.map(([key]) => <td key={key} className="num">{result?.counts?.[key] ?? "—"}</td>)}
+          <td><DimensionMetrics result={result} /></td>
+        </tr>;
+      })}</tbody>
+    </table>
+  </div>;
+}
+
+function dimensionEntries(run: EvalRun, dimensions: Dimension[]) {
+  const results = new Map((run.metric_results || []).map((result) => [result.id, result]));
+  return dimensions.map((dimension) => ({ id: dimension.id, dimension, result: results.get(dimension.id) }));
+}
+
+function CombinationOverview({ run }: { run: EvalRun }) {
+  const dimensions = run.summary?.combination?.dimensions || [];
+  const dimensionsById = new Map(dimensions.map((dimension) => [dimension.id, dimension]));
+  const slices = Object.entries(run.slices || {});
+  return <div className="detail-stack">
+    {run.status === "failed" && <ErrorBox><strong>评测运行失败：</strong>{run.error || "未知错误"}</ErrorBox>}
+    <section className="detail-stack tight">
+      <div className="detail-section-head">
+        <h3 className="detail-section-title">维度结果</h3>
+        <span className="mini-tag">修订 {run.summary?.combination?.revision ?? "—"}</span>
+      </div>
+      <div className="detail-note">各维度独立统计，不计算总分或与基线对比。待评、不适用和无法评分的样本不当作零分；离线任务成功率按原有失败计数口径计算。</div>
+      {dimensions.length > 0 ? <DimensionTable label="维度结果" entries={dimensionEntries(run, dimensions)} /> : <InfoBox>暂无维度配置。</InfoBox>}
+      {dimensions.length > 0 && <details className="detail-details combination-config">
+        <summary>查看维度配置与评分规则</summary>
+        <div className="mini-list">{dimensions.map((item) => <div key={item.id} className="mini-list-row combination-rule">
+          <strong>{item.name} · <code>{item.id}</code> · {DIMENSION_METHOD_LABELS[item.method]}</strong>
+          <span>范围：{scopeLabel(item)}{item.method === "reference" && item.metric ? ` · 指标 ${item.metric.type}` : ""}{item.method !== "reference" ? ` · 规则 ${item.rule_version || "—"} · ${fmtNumber(item.min_score)} 至 ${fmtNumber(item.max_score)}${item.pass_threshold != null ? ` · 通过阈值 ${fmtNumber(item.pass_threshold)}` : ""}` : ""}</span>
+          {item.method !== "reference" && item.rubric ? <p>{item.rubric}</p> : null}
+        </div>)}</div>
+      </details>}
+    </section>
+    {slices.length > 0 && <section className="detail-stack tight">
+      <h3 className="detail-section-title">分桶指标</h3>
+      {slices.map(([field, block]) => {
+        const values = block.values || [];
+        const entries = values.flatMap((bucket) => (bucket.dimensions || []).map((result) => ({
+          id: result.id || result.type, dimension: dimensionsById.get(result.id || ""), result,
+          bucket: typeof bucket.value === "string" ? bucket.value : JSON.stringify(bucket.value), count: bucket.count,
+        })));
+        return <div className="detail-stack tight" key={field}>
+          <div className="detail-card-title">{field}{block.truncated && <span className="muted">（展示前 {values.length} / {block.total_values} 个取值）</span>}</div>
+          {entries.length ? <DimensionTable label={`按 ${field} 分桶的维度结果`} entries={entries} showBuckets /> : <InfoBox>此字段没有分桶维度结果。</InfoBox>}
+        </div>;
+      })}
+    </section>}
+    {!!run.summary?.warnings?.length && <div className="warning-list">{run.summary.warnings.map((warning, i) => <div key={i} className="warning-item"><AlertTriangle size={14} />{warning}</div>)}</div>}
+  </div>;
+}
+
+function SampleDimensionCell({ cell }: { cell: SampleDimension | undefined }) {
+  if (!cell) return <span className="muted">暂无状态</span>;
+  const scores = Object.entries(cell.scores || {});
+  return <div className="combination-sample-cell">
+    <div className="score-chips">
+      <StatusPill status={cell.status === "scored" ? "completed" : cell.status} label={DIMENSION_STATUS_LABELS[cell.status] || cell.status} />
+      {cell.score != null && <span className="score-chip">得分 <strong>{fmtNumber(cell.score)}</strong></span>}
+      {scores.map(([name, value]) => <span className="score-chip" key={name}>{metricLabel(name)} <strong>{fmtNumber(value)}</strong></span>)}
+    </div>
+    {cell.reason ? <div>{cell.reason}</div> : null}
+    <div className="detail-note">
+      {[cell.reason_code, cell.source && `来源 ${DIMENSION_METHOD_LABELS[cell.source as Dimension["method"]] ?? cell.source}`, cell.reviewer && `评审人 ${cell.reviewer}`, cell.rule_version && `规则 ${cell.rule_version}`].filter(Boolean).join(" · ")}
+    </div>
+  </div>;
+}
+
+function CombinationSamples({ run, samples, loading, error, offset, onPage, onRetry }: {
+  run: EvalRun;
+  samples: { items: SampleRow[]; total: number } | null;
+  loading: boolean;
+  error: string | null;
+  offset: number;
+  onPage: (offset: number) => void;
+  onRetry: () => void;
+}) {
+  const dimensions = run.summary?.combination?.dimensions || [];
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const dimension = selectedId === "" ? undefined : dimensions.find((item) => item.id === selectedId) ?? dimensions[0];
+  if (run.status !== "completed") return <InfoBox>评测运行完成后才能查看样本级结果。</InfoBox>;
+  return <div className="detail-stack tight">
+    <div className="combination-toolbar">
+      <label className="compare-baseline"><span>查看维度</span>
+        <select className="select select-sm" value={dimension?.id || ""} onChange={(e) => setSelectedId(e.target.value)}>
+          <option value="">全部维度</option>
+          {dimensions.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.id}</option>)}
+        </select>
+      </label>
+      {samples && samples.total > 0 && <div className="combination-pagination">
+        <span className="detail-note" role="status">{offset + 1}–{offset + samples.items.length} / {samples.total} 条</span>
+        <button type="button" className="btn btn-outline btn-sm" disabled={loading || offset === 0} onClick={() => onPage(Math.max(0, offset - SAMPLE_PAGE_SIZE))}>上一页</button>
+        <button type="button" className="btn btn-outline btn-sm" disabled={loading || offset + SAMPLE_PAGE_SIZE >= samples.total} onClick={() => onPage(offset + SAMPLE_PAGE_SIZE)}>下一页</button>
+      </div>}
+    </div>
+    {error ? <>
+      <ErrorBox>{error}</ErrorBox>
+      <div><button className="btn btn-outline btn-sm" onClick={onRetry}><RefreshCw size={14} /> 重新加载样本</button></div>
+    </> : loading || !samples ? <div className="loading-row"><Spinner size={16} /> 正在加载样本结果…</div>
+      : samples.items.length === 0 ? <InfoBox>没有样本级结果。</InfoBox>
+      : <div className="table-scroll tall" tabIndex={0} role="region" aria-label="组合评估样本">
+        <table className="data-table combination-table combination-samples">
+          <thead><tr><th scope="col">样本 ID</th><th scope="col" className="combination-sample-result">维度结果</th><th scope="col">参考值</th><th scope="col">预测</th></tr></thead>
+          <tbody>{samples.items.map((row) => <tr key={row.sample_id}>
+            <td>
+              <code>{row.sample_id}</code>
+              <details className="combination-sample-data"><summary>样本内容</summary>
+                <pre>{JSON.stringify({ input: row.input, label: row.label, prediction: row.prediction, metadata: row.metadata }, null, 2)}</pre>
+              </details>
+            </td>
+            <td>{dimension ? <SampleDimensionCell cell={row.dimensions?.[dimension.id]} /> : (
+              <div className="combination-sample-list">{dimensions.map((item) => <div key={item.id}>
+                <strong>{item.name}</strong> <code className="muted">{item.id}</code>
+                <SampleDimensionCell cell={row.dimensions?.[item.id]} />
+              </div>)}</div>
+            )}</td>
+            <td>{row.label == null ? <span className="muted">无参考值</span> : briefValue(row.label, 100)}</td>
+            <td>{briefValue(row.prediction, 100)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+  </div>;
+}
+
+function downloadHumanTemplate(runId: string, dimensions: Dimension[]) {
+  const columns = ["sample_id", "dimension_id", "status", "score", "reason", "reviewer"];
+  const quote = (value: string) => `"${value.replaceAll('"', '""')}"`;
+  const rows = dimensions.map((dimension) => ["", quote(dimension.id), "scored", "", "", ""].join(","));
+  const url = URL.createObjectURL(new Blob([[columns.join(","), ...rows, ""].join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${runId}-human-scores.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function ReviewTab({ run, busy, error, success, revisionConflict, onImport, onRefresh, onSamples, onReport }: {
+  run: EvalRun;
+  busy: "upload" | "refresh" | "report" | null;
+  error: string | null;
+  success: string | null;
+  revisionConflict: boolean;
+  onImport: (file: File) => Promise<boolean>;
+  onRefresh: () => void;
+  onSamples: () => void;
+  onReport: () => void;
+}) {
+  const combination = run.summary?.combination;
+  const dimensions = (combination?.dimensions || []).filter((item) => item.method === "human");
+  const [file, setFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  if (run.status !== "completed") return <InfoBox>评测运行完成后才能导入人工评分。</InfoBox>;
+  if (!dimensions.length) return <InfoBox>此运行没有人工评分维度。</InfoBox>;
+  const submit = async () => {
+    if (!file) return;
+    if (!/\.(csv|jsonl|json)$/i.test(file.name) || file.size === 0) {
+      setFileError("请选择非空的 CSV、JSONL 或 JSON 文件。");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setFileError("人工评分文件不能超过 5 MiB。");
+      return;
+    }
+    setFileError(null);
+    if (await onImport(file)) {
+      setFile(null);
+      if (fileInput.current) fileInput.current.value = "";
+    }
+  };
+  return <div className="detail-stack">
+    <section className="detail-stack tight">
+      <div className="detail-section-head">
+        <h3 className="detail-section-title">人工评分维度</h3>
+        <button className="btn btn-outline btn-sm" onClick={onSamples}><Table2 size={14} /> 查看样本 ID</button>
+      </div>
+      <DimensionTable label="人工评分维度" entries={dimensionEntries(run, dimensions)} />
+      <details className="detail-details combination-config">
+        <summary>查看评分规则</summary>
+        <div className="mini-list">{dimensions.map((item) => <div key={item.id} className="mini-list-row combination-rule">
+          <strong>{item.name} · <code>{item.id}</code></strong>
+          <span>规则 {item.rule_version || "—"} · {fmtNumber(item.min_score)} 至 {fmtNumber(item.max_score)}{item.pass_threshold != null ? ` · 通过阈值 ${fmtNumber(item.pass_threshold)}` : ""}</span>
+          <p>{item.rubric}</p>
+        </div>)}</div>
+      </details>
+    </section>
+    <section className="detail-card form-stack">
+      <div className="combination-toolbar">
+        <h3 className="detail-section-title">导入人工评分</h3>
+        <span className="mini-tag">当前修订 {combination?.revision ?? "—"}</span>
+      </div>
+      <div className="detail-note">支持 CSV、JSONL、JSON（不超过 5 MiB）。填写实际 <code>sample_id</code> 和 <code>dimension_id</code>，删除模板中未使用的行。成功评分填 <code>score</code>；失败行填 <code>status=failed</code> 和 <code>reason</code>；<code>reviewer</code> 可选。已有成功评分不会被覆盖，任一行无效会拒绝整批。</div>
+      <Field label="选择人工评分文件">
+        <input ref={fileInput} className="input combination-file" type="file" accept=".csv,.jsonl,.json" disabled={!!busy} onChange={(e) => { setFile(e.target.files?.[0] || null); setFileError(null); }} />
+      </Field>
+      {(fileError || error) && <div role="alert"><ErrorBox>{fileError || error}</ErrorBox></div>}
+      {revisionConflict && <InfoBox>请先刷新当前修订，在样本页核对更新，再重新提交文件。</InfoBox>}
+      {success && <div className="combination-toolbar" role="status">
+        <span className="detail-note">{success}</span>
+        {combination?.report_id && <button className="btn btn-outline btn-sm" onClick={onReport}><FileText size={14} /> 查看当前报告</button>}
+      </div>}
+      <div className="combination-toolbar">
+        <button className="btn btn-outline btn-sm" onClick={() => downloadHumanTemplate(run.id, dimensions)}><Download size={14} /> 下载导入模板（CSV）</button>
+        <div className="report-toolbar-actions">
+          <button className="btn btn-outline btn-sm" disabled={!!busy} onClick={onRefresh}>{busy === "refresh" ? <Spinner size={14} /> : <RefreshCw size={14} />} 刷新修订</button>
+          <button className="btn btn-primary btn-sm" disabled={!file || !!busy || revisionConflict || typeof combination?.revision !== "number"} onClick={() => void submit()}>
+            {busy === "upload" ? <Spinner size={14} /> : <Upload size={14} />} {busy === "upload" ? "正在导入…" : "导入评分"}
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>;
 }
 
 function SamplesTab({
@@ -685,6 +963,8 @@ export default function RunDetailModal({
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [samples, setSamples] = useState<{ items: SampleRow[]; total: number } | null>(null);
+  const [sampleOffset, setSampleOffset] = useState(0);
+  const [sampleReload, setSampleReload] = useState(0);
   const [samplesLoading, setSamplesLoading] = useState(false);
   const [samplesError, setSamplesError] = useState<string | null>(null);
 
@@ -697,9 +977,22 @@ export default function RunDetailModal({
 
   const [reports, setReports] = useState<ReportInfo[]>([]);
   const [selectedReport, setSelectedReport] = useState<ReportInfo | null>(null);
+  const [selectedReportId, setSelectedReportId] = useState<string | null>(initialReportId || null);
+  const [reportReload, setReportReload] = useState(0);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [reportListError, setReportListError] = useState<string | null>(null);
+  const [reportListLoading, setReportListLoading] = useState(false);
   const [reportLoading, setReportLoading] = useState(false);
   const [generating, setGenerating] = useState<"run" | "comparison" | null>(null);
-  const handledInitialReport = useRef<string | null>(null);
+  const [reviewBusy, setReviewBusy] = useState<"upload" | "refresh" | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewSuccess, setReviewSuccess] = useState<string | null>(null);
+  const [revisionConflict, setRevisionConflict] = useState(false);
+  const combination = run?.summary?.combination;
+  const revision = combination?.revision;
+  const reportPointer = combination?.report_id;
+  const currentReportId = reportPointer || (combination ? reports[0]?.id : undefined);
+  const hasHuman = (combination?.dimensions || []).some((item) => item.method === "human");
 
   // load run (poll while queued/running)
   useEffect(() => {
@@ -709,8 +1002,15 @@ export default function RunDetailModal({
     setLoadError(null);
     setRun(null);
     setSamples(null);
+    setSampleOffset(0);
     setCompare(null);
+    setBaselineOptions([]);
     setSelectedReport(null);
+    setSelectedReportId(initialReportId || null);
+    setReviewBusy(null);
+    setReviewError(null);
+    setReviewSuccess(null);
+    setRevisionConflict(false);
     setReports([]);
     setCompareLoadedFor("");
     setTab(initialTab || "overview");
@@ -739,15 +1039,15 @@ export default function RunDetailModal({
     };
   }, [runId]);
 
-  // when run completes: load baselines + reports
+  // Legacy comparisons only consider legacy baseline runs.
   useEffect(() => {
-    if (!run || run.status !== "completed") return;
+    if (!run || run.status !== "completed" || combination) return;
     let cancelled = false;
     api
       .runs({ project_id: run.project_id, dataset_id: run.dataset_id, limit: 100 })
       .then((list) => {
         if (cancelled) return;
-        const options = list.filter((r) => r.id !== run.id && r.status === "completed" && r.task_type === run.task_type);
+        const options = list.filter((r) => r.id !== run.id && r.status === "completed" && r.task_type === run.task_type && !r.summary?.combination);
         setBaselineOptions(options);
         setBaselineId((prev) => {
           if (prev && options.some((o) => o.id === prev)) return prev;
@@ -758,58 +1058,55 @@ export default function RunDetailModal({
       .catch(() => {
         /* baseline options are optional */
       });
-    api
-      .reports({ run_id: run.id })
-      .then((list) => {
-        if (cancelled) return;
-        setReports(list);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [run?.id, run?.status]);
+    return () => { cancelled = true; };
+  }, [run?.id, run?.status, Boolean(combination)]);
 
-  // initial / auto report selection
-  const openReport = async (id: string) => {
+  useEffect(() => {
+    if (!run || run.status !== "completed") return;
+    let cancelled = false;
+    setReportListLoading(true);
+    setReportListError(null);
+    api.reports({ run_id: run.id })
+      .then((list) => { if (!cancelled) setReports(list); })
+      .catch((err) => { if (!cancelled) setReportListError(err?.message || "加载报告列表失败"); })
+      .finally(() => { if (!cancelled) setReportListLoading(false); });
+    return () => { cancelled = true; };
+  }, [run?.id, run?.status, revision, reportPointer, reportReload]);
+
+  useEffect(() => {
+    if (tab === "report" && run?.status === "completed" && !selectedReportId) {
+      setSelectedReportId(currentReportId || reports[0]?.id || null);
+    }
+  }, [tab, run?.status, reports, currentReportId, selectedReportId]);
+
+  useEffect(() => {
+    if (!selectedReportId || run?.status !== "completed") return;
+    let cancelled = false;
     setReportLoading(true);
-    try {
-      const detail = await api.report(id);
-      setSelectedReport(detail);
-    } catch (err: any) {
-      onToast("error", err?.message || "加载报告失败");
-    } finally {
-      setReportLoading(false);
-    }
-  };
+    setReportError(null);
+    api.report(selectedReportId)
+      .then((detail) => { if (!cancelled) setSelectedReport(detail); })
+      .catch((err) => { if (!cancelled) setReportError(err?.message || "加载报告失败"); })
+      .finally(() => { if (!cancelled) setReportLoading(false); });
+    return () => { cancelled = true; };
+  }, [run?.id, run?.status, selectedReportId, reportReload]);
 
+  // Reload the visible page when pagination or the combination revision changes.
   useEffect(() => {
-    if (tab !== "report" || !run || run.status !== "completed") return;
-    if (initialReportId && handledInitialReport.current !== initialReportId) {
-      handledInitialReport.current = initialReportId;
-      void openReport(initialReportId);
-      return;
-    }
-    if (!selectedReport && reports.length > 0 && !reportLoading) {
-      void openReport(reports[0].id);
-    }
-  }, [tab, run?.status, reports, initialReportId]);
-
-  // samples on demand
-  useEffect(() => {
-    if (tab !== "samples" || !run || run.status !== "completed" || samples || samplesLoading) return;
+    if (tab !== "samples" || !run || run.status !== "completed") return;
+    let cancelled = false;
     setSamplesLoading(true);
     setSamplesError(null);
-    api
-      .runSamples(run.id, 100)
-      .then((res) => setSamples({ items: res.items, total: res.total }))
-      .catch((err) => setSamplesError(err?.message || "加载样本失败"))
-      .finally(() => setSamplesLoading(false));
-  }, [tab, run?.status]);
+    api.runSamples(run.id, combination ? SAMPLE_PAGE_SIZE : 100, sampleOffset)
+      .then((res) => { if (!cancelled) setSamples({ items: res.items, total: res.total }); })
+      .catch((err) => { if (!cancelled) setSamplesError(err?.message || "加载样本失败"); })
+      .finally(() => { if (!cancelled) setSamplesLoading(false); });
+    return () => { cancelled = true; };
+  }, [tab, run?.id, run?.status, revision, sampleOffset, sampleReload]);
 
   // compare on demand
   const loadCompare = async (baseId: string) => {
-    if (!baseId) return;
+    if (combination || !baselineOptions.some((option) => option.id === baseId)) return;
     setCompareLoading(true);
     setCompareError(null);
     try {
@@ -825,14 +1122,14 @@ export default function RunDetailModal({
   };
 
   useEffect(() => {
-    if (tab !== "compare" || !run || run.status !== "completed") return;
+    if (tab !== "compare" || !run || run.status !== "completed" || combination) return;
     if (!baselineId) return;
     if (compareLoadedFor === baselineId) return;
     void loadCompare(baselineId);
-  }, [tab, baselineId, run?.status, compareLoadedFor]);
+  }, [tab, baselineId, baselineOptions, run?.status, compareLoadedFor, Boolean(combination)]);
 
   const generateReport = async (kind: "run" | "comparison") => {
-    if (!run) return;
+    if (!run || reviewBusy || (kind === "comparison" && combination)) return;
     if (kind === "comparison" && !baselineId) {
       onToast("error", "请先选择用于对比的基线运行");
       return;
@@ -844,11 +1141,13 @@ export default function RunDetailModal({
         kind,
         run_id: run.id,
         baseline_run_id: kind === "comparison" ? baselineId : null,
+        title: combination ? `组合评估报告 · ${run.name} · 修订 ${revision ?? "—"}` : undefined,
         session_id: sessionId || undefined,
       });
       onToast("success", kind === "comparison" ? "对比报告已生成" : "运行报告已生成");
       setReports((prev) => [rep, ...prev.filter((r) => r.id !== rep.id)]);
       setSelectedReport(rep);
+      setSelectedReportId(rep.id);
       setTab("report");
     } catch (err: any) {
       onToast("error", err?.message || "生成报告失败");
@@ -857,13 +1156,62 @@ export default function RunDetailModal({
     }
   };
 
-  const patchRunsList = (r: EvalRun) => {
-    setBaselineOptions((prev) => prev); // no-op placeholder to keep state stable
-    onRunUpdated?.(r);
+  const updateAfterReview = (updated: EvalRun, followCurrentReport: boolean) => {
+    setRun(updated);
+    onRunUpdated?.(updated);
+    setSamples(null);
+    setSampleReload((prev) => prev + 1);
+    setReportReload((prev) => prev + 1);
+    const nextReportId = updated.summary?.combination?.report_id;
+    if (nextReportId && followCurrentReport) setSelectedReportId(nextReportId);
+  };
+
+  const importScores = async (file: File): Promise<boolean> => {
+    if (!run || typeof revision !== "number" || reviewBusy || generating || revisionConflict) return false;
+    setReviewBusy("upload");
+    setReviewError(null);
+    setReviewSuccess(null);
+    try {
+      const updated = await api.importHumanScores(run.id, file, revision);
+      const nextRevision = updated.summary?.combination?.revision;
+      updateAfterReview(updated, true);
+      setReviewSuccess(nextRevision === revision ? `导入成功，未产生新修订（修订 ${revision}）。` : `导入成功，当前修订 ${nextRevision ?? "—"}。`);
+      return true;
+    } catch (err) {
+      setRevisionConflict(err instanceof ApiError && err.status === 409);
+      setReviewError(err instanceof Error ? err.message : "导入评分失败");
+      return false;
+    } finally {
+      setReviewBusy(null);
+    }
+  };
+
+  const refreshRevision = async () => {
+    if (!run || reviewBusy || generating) return;
+    setReviewBusy("refresh");
+    setReviewError(null);
+    setReviewSuccess(null);
+    try {
+      const updated = await api.run(run.id);
+      updateAfterReview(updated, updated.summary?.combination?.report_id !== currentReportId);
+      setRevisionConflict(false);
+      setReviewSuccess(`已刷新至修订 ${updated.summary?.combination?.revision ?? "—"}。`);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : "刷新修订失败");
+    } finally {
+      setReviewBusy(null);
+    }
   };
 
   const baselineName = useMemo(() => baselineOptions.find((o) => o.id === baselineId)?.name, [baselineOptions, baselineId]);
   const running = Boolean(run && (run.status === "queued" || run.status === "running"));
+
+  const visibleTab = tab === "compare" && combination ? "overview" : tab;
+  const sortedReports = currentReportId ? [...reports].sort((a, b) => Number(b.id === currentReportId) - Number(a.id === currentReportId)) : reports;
+  const reportLabel = (rep: ReportInfo) => {
+    if (rep.id === currentReportId) return `当前报告 · 修订 ${revision ?? "—"}`;
+    return combination && currentReportId ? "历史报告" : rep.kind === "comparison" ? "对比报告" : "运行报告";
+  };
 
   return (
     <Modal
@@ -875,17 +1223,18 @@ export default function RunDetailModal({
       }
       subtitle={
         run
-          ? `${TASK_LABELS[run.task_type]} · ${run.dataset_name} · ${run.result_name} · ${run.id}`
+          ? `${TASK_LABELS[run.task_type]}${combination ? " · 组合评估" : ""} · ${run.dataset_name} · ${run.result_name} · ${run.id}`
           : `运行 ID：${runId}`
       }
       onClose={onClose}
+      ariaLabel="评测运行详情"
       size="xl"
     >
       <div className="detail-tabs">
-        {TABS.map((t) => {
+        {TABS.filter((t) => (t.key !== "compare" || (run && !combination)) && (t.key !== "review" || hasHuman)).map((t) => {
           const Icon = t.icon;
           return (
-            <button key={t.key} className={`detail-tab ${tab === t.key ? "active" : ""}`} onClick={() => setTab(t.key)}>
+            <button key={t.key} className={`detail-tab ${visibleTab === t.key ? "active" : ""}`} aria-pressed={visibleTab === t.key} onClick={() => setTab(t.key)}>
               <Icon size={15} />
               {t.label}
             </button>
@@ -916,11 +1265,18 @@ export default function RunDetailModal({
               <span>评测正在计算中，页面会自动刷新结果…</span>
             </div>
           )}
-          {tab === "overview" && <OverviewTab run={run} />}
-          {tab === "samples" && (
-            <SamplesTab run={run} samples={samples} loading={samplesLoading} error={samplesError} />
-          )}
-          {tab === "compare" && (
+          {visibleTab === "overview" && (combination ? <CombinationOverview run={run} /> : <OverviewTab run={run} />)}
+          {visibleTab === "samples" && (combination ? <CombinationSamples
+            run={run} samples={samples} loading={samplesLoading} error={samplesError} offset={sampleOffset}
+            onPage={(offset) => { setSamples(null); setSampleOffset(offset); }}
+            onRetry={() => setSampleReload((prev) => prev + 1)}
+          /> : <SamplesTab run={run} samples={samples} loading={samplesLoading} error={samplesError} />)}
+          {visibleTab === "review" && hasHuman && <ReviewTab
+            run={run} busy={reviewBusy || (generating ? "report" : null)} error={reviewError} success={reviewSuccess} revisionConflict={revisionConflict}
+            onImport={importScores} onRefresh={() => void refreshRevision()} onSamples={() => setTab("samples")}
+            onReport={() => { if (currentReportId) setSelectedReportId(currentReportId); setTab("report"); }}
+          />}
+          {visibleTab === "compare" && (
             <CompareTab
               run={run}
               baselineOptions={baselineOptions}
@@ -940,26 +1296,26 @@ export default function RunDetailModal({
               generating={generating === "comparison"}
             />
           )}
-          {tab === "report" && (
+          {visibleTab === "report" && (
             <div className="report-tab">
               <div className="report-toolbar">
                 <div className="report-toolbar-info">
                   <FileText size={16} />
                   <span>
-                    报告包含 Markdown 正文与 JSON 结果包；对比报告会附带样本级结果。
-                    {baselineName ? ` 当前基线：${baselineName}` : ""}
+                    {combination ? "报告记录各维度结果和分母。人工评分回填后会生成新修订，历史报告包可继续下载。" : "报告包含 Markdown 正文与 JSON 结果包；对比报告会附带样本级结果。"}
+                    {!combination && baselineName ? ` 当前基线：${baselineName}` : ""}
                   </span>
                 </div>
                 <div className="report-toolbar-actions">
                   <button
-                    className="btn btn-outline btn-sm"
-                    onClick={() => void generateReport("run")}
-                    disabled={!!generating || run.status !== "completed"}
+                    className={`btn ${combination ? "btn-primary" : "btn-outline"} btn-sm`}
+                    onClick={() => combination && currentReportId ? setSelectedReportId(currentReportId) : void generateReport("run")}
+                    disabled={!!generating || !!reviewBusy || run.status !== "completed" || (!!currentReportId && selectedReportId === currentReportId)}
                   >
                     {generating === "run" ? <Spinner size={13} /> : <Play size={14} />}
-                    生成运行报告
+                    {combination && currentReportId ? "查看当前报告" : "生成运行报告"}
                   </button>
-                  <button
+                  {!combination && <button
                     className="btn btn-primary btn-sm"
                     onClick={() => void generateReport("comparison")}
                     disabled={!!generating || run.status !== "completed" || !baselineId}
@@ -967,29 +1323,40 @@ export default function RunDetailModal({
                   >
                     {generating === "comparison" ? <Spinner size={13} /> : <FileText size={14} />}
                     生成对比报告
-                  </button>
+                  </button>}
                 </div>
               </div>
+              {reportListError && <div className="form-stack">
+                <ErrorBox>{reportListError}</ErrorBox>
+                <div><button className="btn btn-outline btn-sm" onClick={() => setReportReload((prev) => prev + 1)}>重新加载报告列表</button></div>
+              </div>}
               {run.status !== "completed" ? (
                 <InfoBox>评测运行完成后才能生成报告。</InfoBox>
-              ) : reports.length === 0 ? (
+              ) : reportListLoading && sortedReports.length === 0 && !selectedReportId ? <div className="loading-row"><Spinner size={16} /> 正在加载报告列表…</div>
+                : sortedReports.length === 0 && !currentReportId && !selectedReportId ? (
                 <div className="empty-card">
                   <FileText size={20} />
                   <div>
                     <strong>还没有报告</strong>
-                    <span>点击上方按钮生成运行报告，或先生成对比报告总结版本差异。</span>
+                    <span>{combination ? "点击上方按钮生成当前修订的运行报告。" : "点击上方按钮生成运行报告，或先生成对比报告总结版本差异。"}</span>
                   </div>
                 </div>
               ) : (
                 <div className="report-layout">
                   <div className="report-sidebar">
-                    {reports.map((rep) => (
+                    {currentReportId && !sortedReports.some((rep) => rep.id === currentReportId) && <button
+                      className={`report-list-btn ${selectedReportId === currentReportId ? "active" : ""}`}
+                      aria-pressed={selectedReportId === currentReportId}
+                      onClick={() => setSelectedReportId(currentReportId)}
+                    ><span className="mini-tag accent">当前</span><strong>修订 {revision ?? "—"} 的报告</strong></button>}
+                    {sortedReports.map((rep) => (
                       <button
                         key={rep.id}
-                        className={`report-list-btn ${selectedReport?.id === rep.id ? "active" : ""}`}
-                        onClick={() => void openReport(rep.id)}
+                        className={`report-list-btn ${selectedReportId === rep.id ? "active" : ""}`}
+                        aria-pressed={selectedReportId === rep.id}
+                        onClick={() => setSelectedReportId(rep.id)}
                       >
-                        <span className="mini-tag">{rep.kind === "comparison" ? "对比" : "运行"}</span>
+                        <span className={`mini-tag ${rep.id === currentReportId ? "accent" : ""}`}>{rep.id === currentReportId ? "当前" : combination && currentReportId ? "历史" : rep.kind === "comparison" ? "对比" : "运行"}</span>
                         <div>
                           <strong>{rep.title}</strong>
                           <em>{fmtShortDate(rep.created_at)}</em>
@@ -1002,13 +1369,16 @@ export default function RunDetailModal({
                       <div className="loading-row">
                         <Spinner size={16} /> 正在加载报告…
                       </div>
-                    ) : selectedReport ? (
+                    ) : reportError ? <div className="form-stack">
+                      <ErrorBox>{reportError}</ErrorBox>
+                      <div><button className="btn btn-outline btn-sm" onClick={() => setReportReload((prev) => prev + 1)}>重新加载报告</button></div>
+                    </div> : selectedReport && selectedReport.id === selectedReportId ? (
                       <>
                         <div className="report-preview-head">
                           <div>
                             <strong>{selectedReport.title}</strong>
                             <span>
-                              {selectedReport.kind === "comparison" ? "对比报告" : "运行报告"} · {fmtShortDate(selectedReport.created_at)}
+                              {reportLabel(selectedReport)} · {fmtShortDate(selectedReport.created_at)}
                             </span>
                           </div>
                           <a className="btn btn-primary btn-sm" href={selectedReport.download_url} download>

@@ -5,11 +5,11 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session as DbSession
 
 from . import config
@@ -18,6 +18,7 @@ from .acp.discovery import check_entry, discover_agents
 from .acp.manager import SessionBusyError, check_agent_health, manager
 from .acp.judge import judge_pool
 from .db import SessionLocal, get_db
+from .eval.combination import finite_json, import_human_scores, missing_reference, normalize_combination, reference_error, refresh_human_summaries
 from .eval.compare import build_comparison
 from .eval.metrics import MetricError, normalize_metric_specs, default_metric_specs, validate_evaluation_label
 from .eval.providers import (
@@ -26,7 +27,7 @@ from .eval.providers import (
     normalize_result_rows,
     parse_tabular,
 )
-from .eval.report import create_report_record
+from .eval.report import create_report_record, emit_report_created, stage_report_record
 from .eval.runner import execute_run
 from .events import bus, emit
 from .models import (
@@ -532,6 +533,7 @@ async def upload_dataset(
     description: str = Form(""),
     sample_id_field: str = Form("sample_id"),
     label_field: str = Form("label"),
+    reference_policy: Literal["required", "optional"] = Form("required"),
     metadata_fields: str = Form(""),
     file: UploadFile = File(...),
     db: DbSession = Depends(get_db),
@@ -553,7 +555,7 @@ async def upload_dataset(
     label_field = label_field.strip() or "label"
     if sample_id_field not in fields:
         raise HTTPException(status_code=400, detail=f"数据集中缺少样本 ID 字段 '{sample_id_field}'，现有字段: {', '.join(fields)}")
-    if label_field not in fields:
+    if reference_policy == "required" and label_field not in fields:
         raise HTTPException(status_code=400, detail=f"数据集中缺少标注字段 '{label_field}'，现有字段: {', '.join(fields)}")
 
     candidates = [f for f in fields if f not in (sample_id_field, label_field)]
@@ -578,14 +580,22 @@ async def upload_dataset(
             duplicates.append(sample_id)
             continue
         seen.add(sample_id)
-        error = validate_evaluation_label(project.task_type, row.get(label_field), row.get("input"))
+        label = row.get(label_field)
+        if reference_policy == "optional":
+            if not finite_json(row):
+                raise HTTPException(status_code=400, detail=f"第 {index} 行包含非有限数值")
+            if missing_reference(label):
+                label = None
+            error = reference_error(project.task_type, label, row.get("input"))
+        else:
+            error = validate_evaluation_label(project.task_type, label, row.get("input"))
         if error:
             raise HTTPException(status_code=400, detail=f"第 {index} 行：{error}")
         normalized.append(
             {
                 "sample_id": sample_id,
-                "label": row.get(label_field),
-                "metadata": {field: row.get(field) for field in meta_names},
+                "label": label,
+                "metadata": {field: row.get(field) for field in meta_names if reference_policy == "required" or field in row},
                 "record": row,
             }
         )
@@ -612,6 +622,7 @@ async def upload_dataset(
         row_count=len(normalized),
         sample_id_field=sample_id_field,
         label_field=label_field,
+        reference_policy=reference_policy,
         metadata_fields=meta_names,
         metadata_available=meta_names,
         fields=fields,
@@ -836,7 +847,16 @@ async def create_run(payload: RunCreate, db: DbSession = Depends(get_db)):
     if project.task_type == "agent" and result_set.provider_type != "upload":
         raise HTTPException(status_code=400, detail="Agent 第一阶段仅支持上传的离线轨迹结果")
     try:
-        specs = normalize_metric_specs(project.task_type, payload.metric_specs)
+        plan = None
+        if payload.combination is not None:
+            if payload.metric_specs:
+                raise MetricError("组合评估和普通指标配置不能同时提交")
+            plan = normalize_combination(project.task_type, payload.combination, dataset.metadata_available or [])
+            specs = []
+        elif dataset.reference_policy == "optional":
+            raise MetricError("允许缺少参考值的数据集需要使用组合评估")
+        else:
+            specs = normalize_metric_specs(project.task_type, payload.metric_specs)
     except MetricError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     session_id = payload.session_id or None
@@ -858,7 +878,7 @@ async def create_run(payload: RunCreate, db: DbSession = Depends(get_db)):
         metrics={},
         metric_results=[],
         slices={},
-        summary={},
+        summary={"combination": plan} if plan is not None else {},
         session_id=session_id,
         created_at=now_utc(),
     )
@@ -907,11 +927,58 @@ def get_run_samples(
     return {"items": rows[offset : offset + limit], "total": len(rows), "limit": limit, "offset": offset}
 
 
+@router.post("/runs/{run_id}/human-scores")
+async def backfill_human_scores(
+    run_id: str, file: UploadFile = File(...), expected_revision: int = Form(..., ge=1), db: DbSession = Depends(get_db),
+):
+    max_upload = 5 * 1024 * 1024
+    data = await file.read(max_upload + 1)
+    if len(data) > max_upload:
+        raise HTTPException(status_code=413, detail="人工评分文件不能超过 5 MiB")
+    try:
+        submitted, _ = parse_tabular(data.decode("utf-8-sig"), file.filename or "scores.jsonl")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"人工评分文件无效：{exc}") from exc
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
+    run = _get_or_404(db, EvalRun, run_id, "评测运行")
+    plan = (run.summary or {}).get("combination")
+    if run.status != "completed" or not plan:
+        raise HTTPException(status_code=409, detail="只能为已完成的组合评估导入人工评分")
+    rows = read_jsonl(Path(run.samples_path))
+    try:
+        changed = import_human_scores(plan, rows, submitted)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if expected_revision > plan["revision"] or changed and expected_revision != plan["revision"]:
+        raise HTTPException(status_code=409, detail="评测已更新，请刷新后重新导入人工评分")
+    if not changed:
+        return run_dict(run)
+    project = _get_or_404(db, Project, run.project_id, "项目")
+    report_id = new_id("rep")
+    plan = {**plan, "revision": plan["revision"] + 1, "report_id": report_id}
+    work_dir = Path(run.samples_path).parent
+    next_path = work_dir / f"samples-r{plan['revision']}-{report_id}.jsonl"
+    write_jsonl(next_path, rows)
+    run.metric_results, run.slices = refresh_human_summaries(plan, rows, run.metric_results, run.slices)
+    run.summary = {**run.summary, "combination": plan}
+    run.samples_path = str(next_path)
+    report = stage_report_record(db, project=project, candidate=run, kind="run", report_id=report_id,
+                                 title=f"组合评估报告 · {run.name} · 修订 {plan['revision']}")
+    response = run_dict(run)
+    db.commit()
+    await emit_report_created(report)
+    await emit(run.session_id, "eval.run", response)
+    return response
+
+
 @router.get("/runs/{run_id}/compare")
 def compare_run(run_id: str, baseline: str | None = None, db: DbSession = Depends(get_db)):
     candidate = _get_or_404(db, EvalRun, run_id, "评测运行")
     if candidate.status != "completed":
         raise HTTPException(status_code=400, detail="评测尚未完成，无法对比")
+    if (candidate.summary or {}).get("combination"):
+        raise HTTPException(status_code=400, detail="组合评估首版不支持基线对比，请查看逐维度报告")
     if baseline:
         baseline_run = _get_or_404(db, EvalRun, baseline, "基线运行")
     else:
@@ -922,6 +989,7 @@ def compare_run(run_id: str, baseline: str | None = None, db: DbSession = Depend
                 EvalRun.dataset_id == candidate.dataset_id,
                 EvalRun.task_type == candidate.task_type,
                 EvalRun.status == "completed",
+                EvalRun.summary["combination"].as_string().is_(None),
                 EvalRun.created_at <= candidate.created_at,
             )
             .order_by(EvalRun.created_at.desc())
@@ -1022,3 +1090,10 @@ async def prepare_llm_judge_demo():
     from .services.demo import seed_llm_judge_demo
 
     return await seed_llm_judge_demo()
+
+
+@router.post("/demo/combination", status_code=201)
+async def prepare_combination_demo():
+    from .services.demo import seed_combination_demo
+
+    return await seed_combination_demo()

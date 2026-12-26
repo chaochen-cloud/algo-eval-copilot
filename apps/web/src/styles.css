@@ -4065,6 +4065,152 @@ code {
   }
 }
 
+/* Combination evaluation shares the run wizard and detail surfaces. */
+.combination-toolbar,
+.combination-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.combination-toolbar {
+  justify-content: space-between;
+}
+
+.combination-toolbar .detail-section-title {
+  margin: 0;
+}
+
+.combination-dimension {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-2);
+}
+
+.combination-dimension button:focus-visible,
+.combination-toolbar button:focus-visible,
+.combination-config summary:focus-visible,
+.combination-table summary:focus-visible,
+.table-scroll[tabindex]:focus-visible,
+button.dropzone:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.combination-dimension legend {
+  padding: 0 5px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.combination-dimension .single-metric {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.combination-score-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.combination-config {
+  margin-top: 0;
+}
+
+.combination-config[open] > summary {
+  margin-bottom: 8px;
+}
+
+.combination-table .combination-count {
+  text-align: right;
+}
+
+.combination-table td:not(.num),
+.combination-rule {
+  overflow-wrap: anywhere;
+}
+
+.combination-metrics,
+.combination-sample-list,
+.combination-sample-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.combination-metrics {
+  min-width: 140px;
+}
+
+.combination-metrics > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+
+.combination-samples {
+  min-width: 620px;
+}
+
+.combination-samples th:nth-child(n+3) {
+  min-width: 105px;
+}
+
+.combination-samples .combination-sample-result {
+  width: 42%;
+}
+
+.combination-samples .combination-sample-cell {
+  min-width: 150px;
+}
+
+.combination-sample-list {
+  gap: 8px;
+}
+
+.combination-sample-list > div + div {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.combination-sample-data {
+  margin-top: 4px;
+  color: var(--muted);
+  min-width: 82px;
+}
+
+.combination-sample-data summary {
+  cursor: pointer;
+}
+
+.combination-sample-data pre {
+  max-width: 24rem;
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.combination-file.input {
+  height: auto;
+}
+
+.combination-rule p {
+  flex: 1 0 100%;
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 640px) {
+  .combination-score-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* ------------------------------------------------------------------ run detail modal */
 
 .detail-modal-title {

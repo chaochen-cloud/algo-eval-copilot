@@ -53,6 +53,8 @@ def _brief_value(value: Any, limit: int = 180) -> Any:
 
 
 def build_comparison(db, candidate: EvalRun, baseline: EvalRun) -> dict[str, Any]:
+    if any((run.summary or {}).get("combination") for run in (candidate, baseline)):
+        raise ValueError("组合评估首版不支持基线对比，请查看各运行的逐维度报告")
     if candidate.status != "completed" or baseline.status != "completed":
         raise ValueError("只有已完成的评测运行才能对比")
     if candidate.dataset_id != baseline.dataset_id:

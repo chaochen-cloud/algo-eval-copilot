@@ -14,9 +14,14 @@ import { api } from "../api";
 import type { Dataset, EvalRun, Project, ResultSet } from "../types";
 import { TASK_DATASET_HINT, TASK_LABELS } from "../format";
 import {
+  CombinationForm,
   MetricFormFields,
+  dimensionsToPayload,
+  draftsFromPlan,
   metricFormFromSpecs,
   metricFormToSpecs,
+  newDimension,
+  type DimensionDraft,
   type MetricFormState,
 } from "./MetricConfig";
 import { ErrorBox, Field, InfoBox, Modal, Spinner } from "./ui";
@@ -72,6 +77,12 @@ export default function RunWizardModal({
   const [metricForm, setMetricForm] = useState<MetricFormState>(() =>
     metricFormFromSpecs(project.task_type, project.metric_specs),
   );
+  const [evaluationMode, setEvaluationMode] = useState<"standard" | "combination">("standard");
+  const requiresCombination = dataset?.reference_policy === "optional";
+  const isCombination = requiresCombination || evaluationMode === "combination";
+  const [dimensions, setDimensions] = useState<DimensionDraft[]>(() => draftsFromPlan(project.task_type, project.combination_defaults) ?? [newDimension(project.task_type, project.metric_specs, 1)]);
+  const nextDimensionId = useRef(2);
+  const availableSlices = dataset?.metadata_available || [];
   const [sliceFields, setSliceFields] = useState<string[]>(project.slice_fields || []);
   const [runName, setRunName] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -239,8 +250,10 @@ export default function RunWizardModal({
     }
     setStepError(null);
     let specs;
+    let combination;
     try {
-      specs = metricFormToSpecs(project.task_type, metricForm);
+      specs = isCombination ? [] : metricFormToSpecs(project.task_type, metricForm);
+      combination = isCombination ? { dimensions: dimensionsToPayload(project.task_type, dimensions, availableSlices) } : undefined;
     } catch (err: any) {
       setStepError(err?.message || "指标配置无效");
       return;
@@ -253,7 +266,8 @@ export default function RunWizardModal({
         result_set_id: preparedResult.id,
         name: runName.trim() || undefined,
         metric_specs: specs,
-        slice_fields: sliceFields,
+        combination,
+        slice_fields: sliceFields.filter((field) => dataset?.metadata_available?.includes(field)),
         session_id: sessionId || undefined,
       });
       onCreated(run);
@@ -263,7 +277,6 @@ export default function RunWizardModal({
     }
   };
 
-  const availableSlices = dataset?.metadata_available || [];
   const toggleSlice = (field: string) => {
     setSliceFields((prev) => (prev.includes(field) ? prev.filter((f) => f !== field) : [...prev, field]));
   };
@@ -273,6 +286,7 @@ export default function RunWizardModal({
       title="新建评测运行"
       subtitle={`${project.name} · ${TASK_LABELS[project.task_type]}任务`}
       onClose={onClose}
+      ariaLabel="新建评测运行"
       size="lg"
     >
       <div className="wizard">
@@ -289,7 +303,7 @@ export default function RunWizardModal({
             <span className="wizard-num">2</span>
             <div>
               <strong>指标与分桶</strong>
-              <em>配置指标并开始评测</em>
+              <em>配置指标或维度并开始评测</em>
             </div>
           </div>
         </div>
@@ -385,14 +399,14 @@ export default function RunWizardModal({
 
                     {providerType === "upload" && (
                       <div className="provider-panel">
-                        <div className="dropzone compact" onClick={() => resultFileRef.current?.click()}>
-                          <input
-                            ref={resultFileRef}
-                            type="file"
-                            accept=".jsonl,.json,.csv"
-                            hidden
-                            onChange={(e) => setResultFile(e.target.files?.[0] || null)}
-                          />
+                        <input
+                          ref={resultFileRef}
+                          type="file"
+                          accept=".jsonl,.json,.csv"
+                          hidden
+                          onChange={(e) => setResultFile(e.target.files?.[0] || null)}
+                        />
+                        <button type="button" className="dropzone compact" disabled={preparing} onClick={() => resultFileRef.current?.click()}>
                           {resultFile ? (
                             <>
                               <FileUp size={20} />
@@ -402,11 +416,11 @@ export default function RunWizardModal({
                           ) : (
                             <>
                               <FileUp size={20} />
-                              <strong>选择预测结果文件（JSONL / CSV）</strong>
+                              <strong>选择预测结果文件（JSONL / CSV / JSON）</strong>
                               <span>每行包含样本 ID 与预测值字段</span>
                             </>
                           )}
-                        </div>
+                        </button>
                         <div className="field-hint standalone">{TASK_DATASET_HINT[project.task_type]}</div>
                       </div>
                     )}
@@ -534,12 +548,31 @@ export default function RunWizardModal({
             </Field>
 
             <div className="field">
+              <span className="field-label">评测模式</span>
+              <div className="segmented" role="group" aria-label="评测模式">
+                <button type="button" className={!isCombination ? "active" : ""} aria-pressed={!isCombination} disabled={requiresCombination || submitting} onClick={() => { setEvaluationMode("standard"); setStepError(null); }}>普通评测</button>
+                <button type="button" className={isCombination ? "active" : ""} aria-pressed={isCombination} disabled={submitting} onClick={() => { setEvaluationMode("combination"); setStepError(null); }}>组合评估</button>
+              </div>
+              {requiresCombination && <span className="field-hint">此数据集允许缺少参考值，须使用组合评估。</span>}
+            </div>
+            {isCombination ? <CombinationForm
+              task={project.task_type}
+              specs={project.metric_specs}
+              drafts={dimensions}
+              onChange={setDimensions}
+              onAdd={() => {
+                const draft = newDimension(project.task_type, project.metric_specs, nextDimensionId.current++);
+                setDimensions((prev) => [...prev, draft]);
+              }}
+              metadataFields={availableSlices}
+              disabled={submitting}
+            /> : <div className="field">
               <span className="field-label">评测指标</span>
               <MetricFormFields task={project.task_type} value={metricForm} onChange={setMetricForm} />
-            </div>
+            </div>}
 
             <div className="field">
-              <span className="field-label">分桶对比字段</span>
+              <span className="field-label">{isCombination ? "分桶字段" : "分桶对比字段"}</span>
               {availableSlices.length > 0 ? (
                 <div className="chip-select">
                   {availableSlices.map((field) => (
@@ -558,7 +591,7 @@ export default function RunWizardModal({
               ) : (
                 <div className="field-hint">该数据集没有可用的 metadata 分桶字段。</div>
               )}
-              <span className="field-hint">不选则只计算整体指标；选择后可按桶查看指标并在对比中定位差异。</span>
+              <span className="field-hint">{isCombination ? "选择后按元数据取值查看各维度结果；组合评估不支持基线对比。" : "不选则只计算整体指标；选择后可按桶查看指标并在对比中定位差异。"}</span>
             </div>
 
             {stepError && <ErrorBox>{stepError}</ErrorBox>}

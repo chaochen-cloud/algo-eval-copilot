@@ -11,17 +11,19 @@
 - **六类任务**：分类、排序 / 推荐、文本生成（含 LLM Judge）、回归、RAG 与离线 Agent；内置指标插件接口。
 - **RAG 第一阶段**：结构化问题、参考答案与检索结果导入，检索 Recall@K、Qoder 回答正确性和忠实度评分；两个模型维度独立配置与缓存，仅开始评测才可能消耗额度。
 - **离线 Agent 第一阶段**：导入状态快照和工具轨迹，受限 JSON Pointer 成功条件校验、工具名称／参数子集一对一匹配；失败与缺失结果纳入成功率分母，不执行或重放工具。
-- **完整评测闭环**：数据集 → 结果集 → 评测运行 → 分桶分析 → 基线对比（指标差、分桶差、样本胜负）→ Markdown + JSON 报告包。
+- **完整评测闭环**：数据集 → 结果集 → 评测运行 → 分桶分析 → 基线对比（普通评测）→ Markdown + JSON 报告包。
+- **组合评估**：同一数据集按样本范围混合参考值比对、固定 Qoder 规则评分和人工评分；允许缺少参考值，支持回填人工评分和导出修订报告。按维度展示，不合成总分、不做基线对比。
 - **Agent 编排**：工作区注入 `evalctl` CLI 与 `AGENTS.md`，Agent 可查看配置、发起评测、对比和生成报告，事件自动写入会话时间线。
 - **示例复用**：首次创建六类示例（含 RAG 与离线 Agent），后续载入复用项目、评测与报告，不重复生成；所有示例默认不调用模型、不执行工具。
 - **LLM Judge 准备示例**：左栏独立入口「载入 LLM Judge 示例」只准备 8 条标注、两份模拟回答和 0–10 分规则（通过阈值 8），不运行评测、不调用模型、不产生分数或报告；实际评分需另行配置并显式开始。
+- **组合评估准备示例**：左栏独立入口「载入组合评估示例」准备 8 条混合有/无参考值问答，完成一次三维组合评估（参考比对 + 模拟 LLM Judge + 人工复核）并回填部分模拟人工评分，生成修订报告；LLM Judge 分数与理由为模拟输出、不调用真实模型，运行详情可查看各维度配置与规则；新建评测预填同一配置、显式开始才调用 Qoder。
 - **确认删除**：按项目 ID 选择删除对象，显示关联数据数量并要求输入完整项目名；运行中任务或过期确认会阻止删除。
 
 ## 帮助站
 
 在线访问：[AlgoEval Copilot 帮助站](https://chaochen-cloud.github.io/algo-eval-copilot/)。帮助站已部署到 GitHub Pages，仅提供静态文档，不包含本地数据或后端服务。
 
-工作台右上角的 **帮助导引** 提供四步评测流程、两个示例入口的区别、当前任务的专属指南与常见问题入口；无会话或侧栏收起时仍可打开。文档在新标签页打开，不会触发评测、调用模型或执行工具。
+工作台右上角的 **帮助导引** 提供四步评测流程、三个示例入口的区别、当前任务的专属指南与常见问题入口；无会话或侧栏收起时仍可打开。文档在新标签页打开，不会触发评测、调用模型或执行工具。
 
 中文帮助站位于 [`docs/`](docs/index.md)，基于 VitePress，独立于评测工作台。安装 npm 依赖后，运行 `npm run docs:dev`，访问 <http://127.0.0.1:4174>；用 `npm run docs:build` 生成静态产物。推送到 `main` 的变更涉及 `docs/**`、根目录 `package.json` / `package-lock.json` 或 `.github/workflows/docs-pages.yml` 时，帮助站会自动构建部署；仅修改普通业务代码或 README 不触发部署，仍支持手动发布。GitHub Pages 配置、子路径预览和发布步骤见 [维护与发布帮助站](docs/reference/publishing.md)。
 
@@ -40,7 +42,7 @@ npm run dev
 
 打开 <http://127.0.0.1:5173>。首次使用可以点击 **「载入示例评测项目」**，一次生成客服分类（30 条）、商品搜索排序（8 条）、客服文本生成（8 条）、商品销量回归（8 条）、RAG 客服知识检索（8 条）与 Agent 离线任务校验（6 条）六类项目。每类都包含数据集、两份模拟预测、基线 / 候选两次运行与对比报告，可以从左侧项目下拉框切换。预测为演示数据，指标由正式引擎计算；文本生成示例只用 Exact Match 和字符级 Token F1，RAG 示例只算检索 Recall@1/3/5，Agent 示例校验模拟状态与工具记录；均不调用模型或执行工具。RAG 已准备参考答案和检索文本，需手动勾选正确性／忠实度并显式开始新的评测，才可能消耗 Qoder 额度。再次点击会复用已有完整示例，只在缺失时创建。旧版本的重复项目不会自动删除；同名选项显示 ID 后缀，可通过左侧垃圾桶入口逐个确认删除。
 
-左下角的 **「载入 LLM Judge 示例」** 是文本生成的专项示例，不是第七种任务类型：只准备参考答案、两版模拟回答和评分规则，另行开始评测才调用 Qoder，可能消耗额度。它与六类中的客服文本生成示例使用同一组问答素材，但项目、配置和记录独立；六类中的生成示例只算 Exact Match 和 Token F1。区别见 [六类示例和 LLM Judge 示例](docs/guide/getting-started.md#六类示例和-llm-judge-示例的区别)。
+左下角的 **「载入 LLM Judge 示例」** 是文本生成的专项示例，不是第七种任务类型：只准备参考答案、两版模拟回答和评分规则，另行开始评测才调用 Qoder，可能消耗额度。它与六类中的客服文本生成示例使用同一组问答素材，但项目、配置和记录独立；六类中的生成示例只算 Exact Match 和 Token F1。**「载入组合评估示例」** 则准备混合有/无参考值的问答，执行一次参考比对+人工复核的组合运行并回填部分模拟人工评分，载入不调用模型。三者区别见 [六类、LLM Judge 与组合评估示例](docs/guide/getting-started.md#六类、llm-judge-与组合评估示例的区别)。
 
 也可以分开启动：
 
@@ -73,6 +75,8 @@ npm run dev:web      # apps/web: Vite dev server, /api 代理到 127.0.0.1:8000
 4. 在运行详情中查看指标、数据质量、分类别指标 / 混淆矩阵 / Judge 理由、分桶指标与样本得分；在「对比」页选择基线运行查看指标差异、分桶差异与样本胜负；在「报告」页生成并下载报告包。
 5. 或者新建会话，让 Agent 通过 `evalctl` 完成同样的操作；运行与报告会实时出现在对话时间线中。
 
+同一数据集有的样本带标注、有的不带时，上传时选择 **允许缺少参考值**，再在 **新建评测** 选择 **组合评估**。配置维度与范围后开始运行；只有启动含 Agent 规则评分的运行才可能调用 Qoder。运行完成后可在详情选择 **导入人工评分**，更新当前样本和报告；之前导出的报告仍是原修订。参见[混合评分示例](docs/guide/evaluation.md#混合评分示例)和[报告修订说明](docs/guide/reports.md#组合评估报告与修订)。
+
 上传后可在 **业务配置 → 历史结果集** 按创建时间倒序查看记录，筛选数据集和来源，预览原始产品输出及附加字段；列表每页 10 条，内容每页最多 50 行。原始文件不可用时显示规范化记录；准备中、失败或文件缺失会明确提示。历史查看不创建评测，不调用 Agent。详细操作见 [查看历史结果集](docs/guide/evaluation.md#查看历史结果集)。
 
 ## 数据契约
@@ -80,8 +84,8 @@ npm run dev:web      # apps/web: Vite dev server, /api 代理到 127.0.0.1:8000
 ### 数据集
 
 - 支持 `.jsonl`、`.json`（对象数组 / 带数组字段的对象）与 `.csv`；每一行一条样本。
-- 必须包含样本 ID 字段（默认 `sample_id`，唯一）与标注字段（默认 `label`）。
-- 分桶字段（metadata）默认为除 ID / 标注外的全部字段，也可在上传时指定。
+- 样本 ID 字段（默认 `sample_id`）必填且唯一；标注字段（默认 `label`）默认必需。使用 **允许缺少参考值** 后可以省略标注列、逐行省略、填 `null` 或留空 CSV 单元格。`0`、`false` 和合法的空相关集不是缺失；已提供的参考值仍须符合任务类型。
+- 允许缺少参考值的数据集只能用于组合评估；要求参考值的数据集可选普通或组合评估。分桶字段（metadata）默认为除 ID / 标注外的全部字段，也可在上传时指定。
 - 不同任务类型的标注格式：
 
 | 任务类型 | `label`（标注） | 结果值（默认 `prediction`） |
@@ -119,12 +123,12 @@ LLM Judge 复用 Agent 页面中的 Qoder 配置和本机 `qoder login` 登录�
 
 - 单个指标失败（例如 Qoder 裁判认证失败或评分超时）不会中断其他指标：运行会完成并在告警中提示；若全部指标失败则运行失败。
 - 分桶字段来自数据集的 metadata；每个桶重新计算全套指标（最多展示样本数最多的 30 个取值）。
-- 对比时校验两次运行必须同数据集、同任务类型且均已完成。样本胜负按任务主指标计算（分类 `accuracy`、排序最大 K 的 `ndcg@K`、生成 `token_f1`、回归 `mae`），样本级翻转基于主指标的逐样本得分。
+- 普通评测对比时校验两次运行必须同数据集、同任务类型且均已完成。样本胜负按任务主指标计算（分类 `accuracy`、排序最大 K 的 `ndcg@K`、生成 `token_f1`、回归 `mae`），样本级翻转基于主指标的逐样本得分。组合评估不参与基线对比。
 - 报告导出为 zip：`report.md`、`report.json`，以及候选 / 基线的样本级 `samples.jsonl`。
 
 ## RAG 与离线 Agent 评测
 
-新建项目可以选择 `rag` 或 `agent`，不改变原四类示例或历史运行。沿用 JSONL／JSON 上传入口：数据集每条包含 `sample_id`、`input` 和结构化 `label`，预测文件每条包含 `sample_id` 和结构化 `prediction`；额外信息应放在 `prediction` 对象内，避免标准化时丢失。
+新建项目可以选择 `rag` 或 `agent`，不改变原四类示例或历史运行。沿用 JSONL／JSON 使用 `sample_id`、`input` 和结构化 `label`；选择 **允许缺少参考值** 时可以不填 `label`，但 RAG 的 `input.question` 和 Agent 的 `input.goal` 仍必填。预测文件每条包含 `sample_id` 和结构化 `prediction`；额外信息应放在 `prediction` 对象内，避免标准化时丢失。
 
 - **RAG**：`input.question`；`label.references`、`label.relevant_ids`；`prediction.answer`、`prediction.retrieved_contexts=[{id,text}]`。检索召回默认 K=5、10；正确性与忠实度默认 0–10 分，分别使用参考答案与实际检索证据，不自动附带 metadata。缺少对应证据不编造评分，缓存包含问题与上下文。
 - **Agent**：`input.goal`；`label.checks=[{path,op,value}]`（JSON Pointer、`eq`／`exists`），`label.expected_tool_calls=[{name,arguments}]`；`prediction.status`、`final_state`、`tool_calls=[{name,arguments,status,result}]`。仅允许上传／复用离线轨迹，不支持 command／HTTP 来源；成功要求完成状态与全部规则满足，缺失、无效、失败、超时均纳入分母。
@@ -208,8 +212,9 @@ evalctl compare <run_id> --baseline <baseline_run_id>
 evalctl reports create --run <run_id> --baseline <baseline_run_id> --title "v1 → v2 对比"
 ```
 
-- `runs create` 默认等待完成并打印指标、数据质量与分桶摘要；支持 `--no-wait`、`--metrics`（缺省用项目默认指标）、`--slice-fields`（缺省用项目默认分桶字段）。
-- 在会话中调用时，运行与报告事件会自动推送到当前会话时间线；需要完整 JSON 时追加 `--json`。
+- `runs create` 默认等待完成，支持 `--no-wait`。普通评测用 `--metrics` 覆盖项目默认指标；`--slice-fields` 缺省用项目默认分桶字段。
+- 组合评估使用 `datasets upload --reference-policy optional`（仅当允许缺少参考值时）和 `runs create --combination @plan.json`（不与 `--metrics` 同传）。用 `runs show <run_id> --json` 获取当前修订，再执行 `runs import-human-scores <run_id> scores.csv --expected-revision <revision>`。详见 [CLI 组合评估示例](docs/reference/cli.md#组合评估和人工评分)。
+- 在会话中调用时，运行与报告事件会自动推送到当前会话时间线；`runs show` 等查询子命令支持 `--json`。
 
 ## 工程结构
 

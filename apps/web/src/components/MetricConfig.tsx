@@ -1,5 +1,8 @@
-import type { MetricSpec, TaskType } from "../types";
+import { useState } from "react";
+import { Copy, Plus, Trash2 } from "lucide-react";
+import { DIMENSION_METHOD_LABELS, DIMENSION_SCOPE_LABELS, type Dimension, type DimensionMethod, type DimensionScope, type MetricSpec, type TaskType } from "../types";
 import { TASK_DESCRIPTIONS } from "../format";
+import { ErrorBox, Field, InfoBox } from "./ui";
 
 export interface MetricFormState {
   classification: { enabled: boolean; average: string; positiveLabel: string };
@@ -154,27 +157,258 @@ export function metricFormToSpecs(task: TaskType, form: MetricFormState): Metric
   return specs;
 }
 
+export interface DimensionDraft {
+  id: string;
+  name: string;
+  method: DimensionMethod;
+  scope: DimensionScope["kind"];
+  field: string;
+  value: string;
+  metric: ReferenceMetricType;
+  metricForm: MetricFormState;
+  rubric: string;
+  version: string;
+  min: string;
+  max: string;
+  threshold: string;
+}
+
+const DEFAULT_SCOPES = { reference: "has_reference", agent: "no_reference", human: "all" } as const;
+const MAX_DIMENSIONS = 20;
+const SCORE_BOUND = 1e12;
+
+export function newDimension(task: TaskType, specs: MetricSpec[], index: number): DimensionDraft {
+  const [defaultMetric, label] = REFERENCE_METRICS[task][0];
+  return {
+    id: `dimension_${index}`, name: label, method: "reference", scope: DEFAULT_SCOPES.reference,
+    field: "", value: "", metric: defaultMetric, metricForm: referenceMetricForm(task, defaultMetric, specs),
+    rubric: "", version: "v1", min: "0", max: "10", threshold: "",
+  };
+}
+
+export function draftsFromPlan(task: TaskType, plan: Dimension[] | null | undefined): DimensionDraft[] | null {
+  if (!plan || !plan.length) return null;
+  return plan.map((dim) => {
+    const base = newDimension(task, [], 1);
+    const scope = dim.scope;
+    return {
+      ...base,
+      id: dim.id,
+      name: dim.name,
+      method: dim.method,
+      scope: scope.kind,
+      field: scope.kind === "metadata" ? scope.field : "",
+      value: scope.kind === "metadata" ? JSON.stringify(scope.value) : "",
+      metric: dim.method === "reference" && dim.metric ? (dim.metric.type as ReferenceMetricType) : base.metric,
+      metricForm: dim.method === "reference" && dim.metric ? metricFormFromSpecs(task, [dim.metric]) : base.metricForm,
+      rubric: dim.rubric ?? "",
+      version: dim.rule_version ?? "v1",
+      min: String(dim.min_score ?? 0),
+      max: String(dim.max_score ?? 10),
+      threshold: dim.pass_threshold === null || dim.pass_threshold === undefined ? "" : String(dim.pass_threshold),
+    };
+  });
+}
+
+export function dimensionsToPayload(task: TaskType, drafts: DimensionDraft[], metadataFields: string[]): Dimension[] {
+  if (!drafts.length || drafts.length > MAX_DIMENSIONS) throw new Error(`请添加 1–${MAX_DIMENSIONS} 个评估维度`);
+  return drafts.map((draft, index) => {
+    const name = draft.name.trim();
+    const fail = (message: string): never => { throw new Error(`维度 ${index + 1}${name ? `「${name}」` : ""}：${message}`); };
+    if (!name || [...name].length > 120) fail("请填写 1–120 字符的名称");
+    let scope: DimensionScope;
+    if (draft.scope === "metadata") {
+      if (!metadataFields.includes(draft.field)) fail("请选择此数据集的元数据字段");
+      let value: unknown;
+      try { value = JSON.parse(draft.value); } catch { fail('匹配值必须是 JSON 标量，例如 "web"、3、true 或 null'); }
+      if (value !== null && typeof value !== "string" && typeof value !== "boolean" && !(typeof value === "number" && Number.isFinite(value))) {
+        return fail("匹配值只支持字符串、有限数值、布尔值或 null");
+      }
+      if (typeof value === "string" && [...value].length > 500) fail("匹配文本最多 500 字符");
+      scope = { kind: "metadata", field: draft.field, value: value as string | number | boolean | null };
+    } else {
+      scope = { kind: draft.scope };
+    }
+    const base = { id: draft.id, name, method: draft.method, scope };
+    if (draft.method === "reference") {
+      let metric: MetricSpec | undefined;
+      try { metric = metricFormToSpecs(task, draft.metricForm).find((spec) => spec.type === draft.metric); }
+      catch (err) { return fail(err instanceof Error ? err.message : "参考指标配置无效"); }
+      if (!metric) return fail("请选择参考指标");
+      return { ...base, metric };
+    }
+    const rubric = draft.rubric.trim();
+    const rule_version = draft.version.trim();
+    if (!rubric || [...rubric].length > 8000) fail("请填写 1–8000 字符的评分规则");
+    if (!rule_version || [...rule_version].length > 80) fail("请填写 1–80 字符的规则版本");
+    const min_score = Number(draft.min);
+    const max_score = Number(draft.max);
+    const pass_threshold = draft.threshold.trim() ? Number(draft.threshold) : null;
+    if (!draft.min.trim() || !draft.max.trim() || !Number.isFinite(min_score) || !Number.isFinite(max_score) || min_score < -SCORE_BOUND || max_score > SCORE_BOUND || min_score >= max_score) {
+      fail("最低分须小于最高分，且两者均须在 ±1e12 内");
+    }
+    if (pass_threshold !== null && (!Number.isFinite(pass_threshold) || pass_threshold < min_score || pass_threshold > max_score)) {
+      fail("通过阈值必须在评分范围内");
+    }
+    return { ...base, rubric, rule_version, min_score, max_score, pass_threshold };
+  });
+}
+
+export function CombinationForm({ task, specs, drafts, onChange, onAdd, metadataFields, disabled }: {
+  task: TaskType;
+  specs: MetricSpec[];
+  drafts: DimensionDraft[];
+  onChange: (drafts: DimensionDraft[]) => void;
+  onAdd: () => void;
+  metadataFields: string[];
+  disabled: boolean;
+}) {
+  const [configOpen, setConfigOpen] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+  let config = "";
+  let configError = "";
+  if (configOpen) {
+    try { config = JSON.stringify({ dimensions: dimensionsToPayload(task, drafts, metadataFields) }, null, 2); }
+    catch (err) { configError = err instanceof Error ? err.message : "配置无效"; }
+  }
+  const copyConfig = async () => {
+    try {
+      await navigator.clipboard.writeText(config);
+      setCopyStatus("配置已复制");
+    } catch {
+      setCopyStatus("无法自动复制，请选中下方配置后手动复制。");
+    }
+  };
+  return (
+    <div className="form-stack">
+      <div className="combination-toolbar">
+        <span className="detail-note">每个维度独立选择评分方式和样本范围；同一样本可匹配多个维度，不计算总分。</span>
+        <button className="btn btn-outline btn-sm" type="button" onClick={onAdd} disabled={disabled || drafts.length >= MAX_DIMENSIONS}><Plus size={14} /> 添加维度</button>
+      </div>
+      {drafts.length === MAX_DIMENSIONS && <div className="detail-note">已达 {MAX_DIMENSIONS} 个维度上限。</div>}
+      {drafts.map((draft, index) => {
+        const patch = (value: Partial<DimensionDraft>) => {
+          setCopyStatus("");
+          onChange(drafts.map((item) => item.id === draft.id ? { ...item, ...value } : item));
+        };
+        return (
+          <fieldset className="combination-dimension form-stack" key={draft.id} disabled={disabled}>
+            <legend>维度 {index + 1}</legend>
+            <div className="combination-toolbar">
+              <span className="detail-note">维度 ID：<code>{draft.id}</code></span>
+              <button className="btn btn-ghost btn-sm btn-danger-text" type="button" aria-label={`删除维度 ${index + 1}`} onClick={() => { setCopyStatus(""); onChange(drafts.filter((item) => item.id !== draft.id)); }}><Trash2 size={14} /> 删除</button>
+            </div>
+            <div className="form-grid three">
+              <Field label="维度名称" required><input className="input" value={draft.name} onChange={(e) => patch({ name: e.target.value })} /></Field>
+              <Field label="评分方式">
+                <select className="select" value={draft.method} onChange={(e) => {
+                  const method = e.target.value as DimensionMethod;
+                  const referenceName = REFERENCE_METRICS[task].find(([type]) => type === draft.metric)?.[1] || DIMENSION_METHOD_LABELS.reference;
+                  const previousName = draft.method === "reference" ? referenceName : DIMENSION_METHOD_LABELS[draft.method];
+                  patch({
+                    method,
+                    scope: draft.scope === DEFAULT_SCOPES[draft.method] ? DEFAULT_SCOPES[method] : draft.scope,
+                    name: draft.name === previousName ? (method === "reference" ? referenceName : DIMENSION_METHOD_LABELS[method]) : draft.name,
+                  });
+                }}>
+                  {Object.entries(DIMENSION_METHOD_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </Field>
+              <Field label="样本范围">
+                <select className="select" value={draft.scope} onChange={(e) => patch({ scope: e.target.value as DimensionScope["kind"] })}>
+                  {Object.entries(DIMENSION_SCOPE_LABELS).map(([key, label]) => <option key={key} value={key} disabled={key === "metadata" && !metadataFields.length}>{label}</option>)}
+                </select>
+              </Field>
+            </div>
+            {draft.scope === "metadata" && <div className="form-grid two">
+              <Field label="元数据字段" required>
+                <select className="select" value={metadataFields.includes(draft.field) ? draft.field : ""} onChange={(e) => patch({ field: e.target.value })}>
+                  <option value="">{metadataFields.length ? "选择字段" : "没有可用字段"}</option>
+                  {metadataFields.map((field) => <option key={field} value={field}>{field}</option>)}
+                </select>
+              </Field>
+              <Field label="匹配值（JSON 标量）" required hint={'区分类型："3" 不等于 3；缺字段不匹配 null。'}><input className="input mono-input" value={draft.value} onChange={(e) => patch({ value: e.target.value })} placeholder={'"web" / 3 / true / null'} /></Field>
+            </div>}
+            {draft.method === "reference" ? <>
+              <Field label="参考指标" hint="缺少此指标所需的参考证据时，不计入该维度。">
+                <select className="select" value={draft.metric} onChange={(e) => {
+                  const metric = e.target.value as ReferenceMetricType;
+                  const previous = REFERENCE_METRICS[task].find(([key]) => key === draft.metric)?.[1];
+                  const next = REFERENCE_METRICS[task].find(([key]) => key === metric)?.[1];
+                  patch({ metric, name: draft.name === previous && next ? next : draft.name, metricForm: referenceMetricForm(task, metric, specs) });
+                }}>
+                  {REFERENCE_METRICS[task].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+              </Field>
+              <MetricFormFields task={task} value={draft.metricForm} onChange={(metricForm) => patch({ metricForm })} referenceOnly={draft.metric} />
+            </> : <>
+              <Field label="评分规则" required><textarea className="textarea" rows={3} value={draft.rubric} onChange={(e) => patch({ rubric: e.target.value })} placeholder="说明如何根据待评输出给分" /></Field>
+              <div className="form-grid combination-score-grid">
+                <Field label="规则版本" required><input className="input mono-input" value={draft.version} onChange={(e) => patch({ version: e.target.value })} /></Field>
+                <Field label="最低分" required><input className="input" type="number" step="any" value={draft.min} onChange={(e) => patch({ min: e.target.value })} /></Field>
+                <Field label="最高分" required><input className="input" type="number" step="any" value={draft.max} onChange={(e) => patch({ max: e.target.value })} /></Field>
+                <Field label="通过阈值（可选）"><input className="input" type="number" step="any" value={draft.threshold} onChange={(e) => patch({ threshold: e.target.value })} /></Field>
+              </div>
+            </>}
+          </fieldset>
+        );
+      })}
+      {drafts.length === 0 && <InfoBox>添加至少一个维度，每个维度可独立配置。</InfoBox>}
+      {drafts.some((draft) => draft.method === "agent") && <InfoBox>只有点击「开始评测」才调用本机 Qoder 裁判，可能消耗 Qoder 额度。裁判接收样本输入、待评预测和评分规则，不自动传入参考值。</InfoBox>}
+      {drafts.some((draft) => draft.method === "human") && <div className="detail-note">人工评分维度会等待回填；运行完成后可在详情的「人工评分」页下载模板并导入。</div>}
+      <details className="detail-details combination-config" onToggle={(e) => { setConfigOpen(e.currentTarget.open); setCopyStatus(""); }}>
+        <summary>查看可复制的组合配置（JSON）</summary>
+        {configError ? <ErrorBox>{configError}</ErrorBox> : config && <div className="form-stack">
+          <div className="combination-toolbar">
+            <span className="detail-note" role="status">{copyStatus || "仅包含组合维度，不修改项目默认指标。"}</span>
+            <button className="btn btn-outline btn-sm" type="button" onClick={() => void copyConfig()}><Copy size={14} /> 复制配置</button>
+          </div>
+          <textarea className="textarea mono-input" aria-label="组合配置 JSON" readOnly rows={8} value={config} spellCheck={false} />
+        </div>}
+      </details>
+    </div>
+  );
+}
+
+export const REFERENCE_METRICS = {
+  classification: [["classification", "分类指标"]],
+  ranking: [["ranking", "排序指标"]],
+  generation: [["generation", "文本匹配指标"]],
+  regression: [["regression", "回归指标"]],
+  rag: [["rag_retrieval", "检索召回"]],
+  agent: [["agent_success", "任务成功校验"], ["agent_tools", "工具调用评测"]],
+} as const satisfies Record<TaskType, readonly (readonly [keyof MetricFormState, string])[]>;
+
+export type ReferenceMetricType = (typeof REFERENCE_METRICS)[TaskType][number][0];
+
+export function referenceMetricForm(task: TaskType, type: ReferenceMetricType, specs: MetricSpec[] = []): MetricFormState {
+  const metric = specs.find((spec) => spec.type === type) ?? { type };
+  return metricFormFromSpecs(task, [metric]);
+}
+
 export function MetricFormFields({
   task,
   value,
   onChange,
+  referenceOnly,
 }: {
   task: TaskType;
   value: MetricFormState;
   onChange: (next: MetricFormState) => void;
+  referenceOnly?: ReferenceMetricType;
 }) {
   const patch = <K extends keyof MetricFormState>(key: K, part: Partial<MetricFormState[K]>) =>
     onChange({ ...value, [key]: { ...value[key], ...part } });
 
   return (
     <div className="metric-form">
-      <div className="metric-form-head">
+      {!referenceOnly && <div className="metric-form-head">
         <span className="metric-form-current">{TASK_DESCRIPTIONS[task]}</span>
-      </div>
+      </div>}
 
       {task === "classification" && (
-        <div className={`option-card ${value.classification.enabled ? "checked" : ""}`}>
-          <label className="check-row">
+        <div className={`option-card ${referenceOnly ? "single-metric" : ""} ${value.classification.enabled ? "checked" : ""}`}>
+          {!referenceOnly && <label className="check-row">
             <input
               type="checkbox"
               checked={value.classification.enabled}
@@ -184,7 +418,7 @@ export function MetricFormFields({
               <strong>分类指标</strong>
               <em>Accuracy、Precision、Recall、F1、混淆矩阵</em>
             </span>
-          </label>
+          </label>}
           {value.classification.enabled && (
             <div className="form-grid two">
               <label className="field">
@@ -215,8 +449,8 @@ export function MetricFormFields({
       )}
 
       {task === "ranking" && (
-        <div className={`option-card ${value.ranking.enabled ? "checked" : ""}`}>
-          <label className="check-row">
+        <div className={`option-card ${referenceOnly ? "single-metric" : ""} ${value.ranking.enabled ? "checked" : ""}`}>
+          {!referenceOnly && <label className="check-row">
             <input
               type="checkbox"
               checked={value.ranking.enabled}
@@ -226,7 +460,7 @@ export function MetricFormFields({
               <strong>排序指标</strong>
               <em>NDCG@K、MRR、Recall@K、HitRate</em>
             </span>
-          </label>
+          </label>}
           {value.ranking.enabled && (
             <div className="form-grid two">
               <label className="field">
@@ -246,8 +480,8 @@ export function MetricFormFields({
 
       {task === "generation" && (
         <>
-          <div className={`option-card ${value.generation.enabled ? "checked" : ""}`}>
-            <label className="check-row">
+          <div className={`option-card ${referenceOnly ? "single-metric" : ""} ${value.generation.enabled ? "checked" : ""}`}>
+            {!referenceOnly && <label className="check-row">
               <input
                 type="checkbox"
                 checked={value.generation.enabled}
@@ -257,7 +491,7 @@ export function MetricFormFields({
                 <strong>文本匹配指标</strong>
                 <em>Exact Match 与 Token F1</em>
               </span>
-            </label>
+            </label>}
             {value.generation.enabled && (
               <div className="form-grid two">
                 <label className="field">
@@ -285,7 +519,7 @@ export function MetricFormFields({
               </div>
             )}
           </div>
-          <div className={`option-card ${value.llm_judge.enabled ? "checked" : ""}`}>
+          {!referenceOnly && <div className={`option-card ${value.llm_judge.enabled ? "checked" : ""}`}>
             <label className="check-row">
               <input
                 type="checkbox"
@@ -330,20 +564,20 @@ export function MetricFormFields({
                 </p>
               </>
             )}
-          </div>
+          </div>}
         </>
       )}
 
       {task === "rag" && (
         <>
-          <div className={`option-card ${value.rag_retrieval.enabled ? "checked" : ""}`}>
-            <label className="check-row">
+          <div className={`option-card ${referenceOnly ? "single-metric" : ""} ${value.rag_retrieval.enabled ? "checked" : ""}`}>
+            {!referenceOnly && <label className="check-row">
               <input type="checkbox" checked={value.rag_retrieval.enabled} onChange={(e) => patch("rag_retrieval", { enabled: e.target.checked })} />
               <span><strong>检索召回</strong><em>按标注 ID 计算 Recall@K，不调用模型</em></span>
-            </label>
+            </label>}
             {value.rag_retrieval.enabled && <label className="field"><span className="field-label">检索 K 值</span><input className="input" value={value.rag_retrieval.kValues} onChange={(e) => patch("rag_retrieval", { kValues: e.target.value })} /></label>}
           </div>
-          {([["rag_correctness", "回答正确性", "根据问题与参考答案判断"], ["rag_faithfulness", "忠实度", "仅根据实际检索文本判断证据支持"]] as const).map(([key, label, hint]) => (
+          {!referenceOnly && ([["rag_correctness", "回答正确性", "根据问题与参考答案判断"], ["rag_faithfulness", "忠实度", "仅根据实际检索文本判断证据支持"]] as const).map(([key, label, hint]) => (
             <div key={key} className={`option-card ${value[key].enabled ? "checked" : ""}`}>
               <label className="check-row">
                 <input type="checkbox" checked={value[key].enabled} onChange={(e) => patch(key, { enabled: e.target.checked })} />
@@ -352,20 +586,20 @@ export function MetricFormFields({
               {value[key].enabled && <label className="field"><span className="field-label">{label}评分标准（Rubric）</span><textarea className="textarea" rows={2} value={value[key].rubric} onChange={(e) => patch(key, { rubric: e.target.value })} placeholder="留空使用该维度的默认标准" /></label>}
             </div>
           ))}
-          <p className="field-hint">只有开始评测才调用裁判，每个启用的评分维度可能消耗 Qoder 额度；缺少参考答案或检索文本时不编造分数，不自动重发评分。</p>
+          {!referenceOnly && <p className="field-hint">只有开始评测才调用裁判，每个启用的评分维度可能消耗 Qoder 额度；缺少参考答案或检索文本时不编造分数，不自动重发评分。</p>}
         </>
       )}
       {task === "agent" && (
         <>
-          {([["agent_success", "任务成功校验", "完成状态与全部 JSON Pointer 成功条件同时满足"], ["agent_tools", "工具调用评测", "名称与参数子集一对一匹配，不要求相同执行顺序"]] as const).map(([key, label, hint]) => (
+          {!referenceOnly && ([["agent_success", "任务成功校验", "完成状态与全部 JSON Pointer 成功条件同时满足"], ["agent_tools", "工具调用评测", "名称与参数子集一对一匹配，不要求相同执行顺序"]] as const).map(([key, label, hint]) => (
             <div key={key} className={`option-card ${value[key].enabled ? "checked" : ""}`}>
               <label className="check-row"><input type="checkbox" checked={value[key].enabled} onChange={(e) => patch(key, { enabled: e.target.checked })} /><span><strong>{label}</strong><em>{hint}</em></span></label>
             </div>
           ))}
-          <p className="field-hint">只校验上传的最终状态快照和离线轨迹，不重放工具，也不访问真实业务系统；缺失、无效、失败、超时计入任务成功率分母。工具评测需提供 expected_tool_calls。</p>
+          <p className="field-hint">{referenceOnly === "agent_tools" ? "工具调用按离线轨迹匹配，需提供 expected_tool_calls；不会重放工具。" : referenceOnly === "agent_success" ? "只校验上传的离线状态快照；适用样本的缺失、无效、失败和超时计入任务成功率分母。" : "只校验上传的最终状态快照和离线轨迹，不重放工具，也不访问真实业务系统；缺失、无效、失败、超时计入任务成功率分母。工具评测需提供 expected_tool_calls。"}</p>
         </>
       )}
-      {task === "regression" && (
+      {task === "regression" && !referenceOnly && (
         <div className={`option-card ${value.regression.enabled ? "checked" : ""}`}>
           <label className="check-row">
             <input

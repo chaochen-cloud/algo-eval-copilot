@@ -116,7 +116,8 @@ class RunCreate(BaseModel):
     dataset_id: str
     result_set_id: str
     name: str | None = None
-    metric_specs: list[dict[str, Any]]
+    metric_specs: list[dict[str, Any]] = Field(default_factory=list)
+    combination: dict[str, Any] | None = None
     slice_fields: list[str] = Field(default_factory=list)
     session_id: str | None = None
 

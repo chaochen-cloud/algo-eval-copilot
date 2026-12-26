@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   FlaskConical,
+  Layers,
   MessageSquareText,
   PanelLeftClose,
   Plus,
@@ -26,6 +27,8 @@ interface Props {
   seedingDemo: boolean;
   onSeedLLMJudgeDemo: () => void;
   preparingLLMJudge: boolean;
+  onSeedCombinationDemo: () => void;
+  preparingCombination: boolean;
   onToggleLeft: () => void;
 }
 
@@ -43,6 +46,8 @@ export default function Sidebar({
   seedingDemo,
   onSeedLLMJudgeDemo,
   preparingLLMJudge,
+  onSeedCombinationDemo,
+  preparingCombination,
   onToggleLeft,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -84,7 +89,7 @@ export default function Sidebar({
               onClick={onDeleteProject}
               title="删除当前项目"
               aria-label="删除当前项目"
-              disabled={!project || seedingDemo || preparingLLMJudge}
+              disabled={!project || seedingDemo || preparingLLMJudge || preparingCombination}
             >
               <Trash2 size={14} />
             </button>
@@ -166,18 +171,27 @@ export default function Sidebar({
       </div>
 
       <div className="sidebar-footer">
-        <button className="demo-btn" onClick={onSeedDemo} disabled={seedingDemo || preparingLLMJudge}>
+        <button className="demo-btn" onClick={onSeedDemo} disabled={seedingDemo || preparingLLMJudge || preparingCombination}>
           {seedingDemo ? <Spinner size={14} /> : <Sparkles size={14} />}
           {seedingDemo ? "正在生成示例…" : "载入示例评测项目"}
         </button>
         <button
           className="demo-btn"
           onClick={onSeedLLMJudgeDemo}
-          disabled={preparingLLMJudge || seedingDemo}
+          disabled={preparingLLMJudge || seedingDemo || preparingCombination}
           title="仅准备示例数据与评分规则，不调用模型"
         >
           {preparingLLMJudge ? <Spinner size={14} /> : <FlaskConical size={14} />}
           {preparingLLMJudge ? "正在准备 Judge 示例…" : "载入 LLM Judge 示例"}
+        </button>
+        <button
+          className="demo-btn"
+          onClick={onSeedCombinationDemo}
+          disabled={preparingCombination || seedingDemo || preparingLLMJudge}
+          title="混合有/无参考值数据，预置参考比对与人工复核，不调用模型"
+        >
+          {preparingCombination ? <Spinner size={14} /> : <Layers size={14} />}
+          {preparingCombination ? "正在准备组合示例…" : "载入组合评估示例"}
         </button>
         <div className="sidebar-foot-note">
           <span className="local-dot" />

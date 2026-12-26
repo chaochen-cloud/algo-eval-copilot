@@ -126,7 +126,7 @@ def _load_json_arg(text: str, label: str) -> Any:
         path = Path(raw[1:]).expanduser()
         try:
             raw = path.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             raise CliError(f"无法读取 {label} 文件 {path}: {exc}")
     try:
         return json.loads(raw)
@@ -162,15 +162,39 @@ def _print_run(run: dict[str, Any], as_json: bool = False) -> None:
     print(f"结果集: {run.get('result_name')} ({run.get('result_set_id')})")
     if run.get("error"):
         print(f"错误: {run['error']}")
-    print("指标:")
-    _print_metrics(run.get("metrics") or {})
     summary = run.get("summary") or {}
-    if summary:
+    combination = summary.get("combination")
+    if combination is not None:
+        print(f"组合评估（修订 {combination.get('revision', '—')}）:")
+        if report_id := combination.get("report_id"):
+            print(f"  当前报告 ID: {report_id}")
+        results = {result["id"]: result for result in run.get("metric_results") or []}
+        for dimension in combination.get("dimensions") or []:
+            dimension_id = dimension["id"]
+            print(f"  - {dimension['name']} ({dimension_id}, {dimension['method']})")
+            result = results.get(dimension_id) or {}
+            if counts := result.get("counts"):
+                print(
+                    f"    总样本 {counts['total']}，适用 {counts['applicable']}，已评分 {counts['scored']}，"
+                    f"待评 {counts['pending']}，失败 {counts['failed']}，不适用 {counts['not_applicable']}"
+                )
+            denominators = result.get("denominators") or {}
+            unavailable = result.get("unavailable_reasons") or {}
+            for name, value in (result.get("metrics") or {}).items():
+                count = f" (n={denominators[name]})" if name in denominators else ""
+                reason = f"：{unavailable[name]}" if value is None and name in unavailable else ""
+                print(f"    {name}: {_fmt(value)}{count}{reason}")
+        print("  完整运行结果（含分桶）请使用 runs show <运行 ID> --json")
+    else:
+        print("指标:")
+        _print_metrics(run.get("metrics") or {})
+    if summary and (combination is None or "total_samples" in summary):
         print(
             f"数据质量: 总样本 {summary.get('total_samples', 0)}，有效配对 {summary.get('paired', 0)}，"
             f"缺失 {summary.get('missing', 0)}，无效 {summary.get('invalid', 0)}，多余 {summary.get('extra', 0)}"
         )
-    for field, block in (run.get("slices") or {}).items():
+    slices = (run.get("slices") or {}) if combination is None else {}
+    for field, block in slices.items():
         values = block.get("values") or []
         if not values:
             continue
@@ -308,6 +332,8 @@ def cmd_datasets(args: argparse.Namespace) -> int:
             print(f"数据集: {dataset['name']} ({dataset['id']})  rows={dataset['row_count']}")
             print(f"字段: {', '.join(dataset['fields'])}")
             print(f"标注字段: {dataset['label_field']}，可分桶字段: {', '.join(dataset.get('metadata_available') or [])}")
+            if dataset.get("reference_policy") == "optional":
+                print("允许缺少参考值（需使用组合评估）")
             print("预览:")
             for row in dataset.get("preview_rows", []):
                 print(json.dumps(row.get("record", row), ensure_ascii=False))
@@ -327,6 +353,7 @@ def cmd_datasets(args: argparse.Namespace) -> int:
             "description": args.description or "",
             "sample_id_field": args.sample_id_field,
             "label_field": args.label_field,
+            "reference_policy": args.reference_policy,
             "metadata_fields": args.metadata_fields or "",
         },
         file_path,
@@ -424,21 +451,46 @@ def cmd_runs(args: argparse.Namespace) -> int:
             _print_json(runs)
         else:
             for r in runs:
-                primary = r.get("summary", {}).get("primary_metric")
-                metric_text = f"{primary}={_fmt((r.get('metrics') or {}).get(primary))}" if primary else ""
+                summary = r.get("summary") or {}
+                combination = summary.get("combination")
+                if combination is not None:
+                    metric_text = f"组合评估 revision={combination.get('revision', '—')}"
+                else:
+                    primary = summary.get("primary_metric")
+                    metric_text = f"{primary}={_fmt((r.get('metrics') or {}).get(primary))}" if primary else ""
                 print(f"{r['id']}  {r['name']}  status={r['status']}  {metric_text}  dataset={r['dataset_id']}")
         return 0
     if args.runs_cmd == "show":
         run = _request("GET", f"/api/runs/{args.run_id}")
         _print_run(run, as_json=args.json)
         return 0
+    if args.runs_cmd == "import-human-scores":
+        file_path = Path(args.file).expanduser()
+        if not file_path.is_file():
+            raise CliError(f"文件不存在: {file_path}")
+        run = _multipart_post(
+            f"/api/runs/{urllib.parse.quote(args.run_id, safe='')}/human-scores",
+            {"expected_revision": str(args.expected_revision)},
+            file_path,
+        )
+        _print_run(run, as_json=args.json)
+        return 0
     # create
+    combination = None
+    if args.combination is not None:
+        combination = _load_json_arg(args.combination, "组合评估 --combination")
+        if not isinstance(combination, dict) or not isinstance(combination.get("dimensions"), list):
+            raise CliError('--combination 必须是包含 "dimensions" 数组的 JSON 对象')
     dataset = _request("GET", f"/api/datasets/{args.dataset}")
     project_id = args.project or _env_project() or dataset["project_id"]
     project = _request("GET", f"/api/projects/{project_id}")
-    metric_specs = _load_json_arg(args.metrics, "指标 --metrics") if args.metrics else project.get("metric_specs")
-    if not isinstance(metric_specs, list):
-        raise CliError("--metrics 必须是 JSON 数组，例如 '[{\"type\":\"classification\",\"params\":{}}]'")
+    if combination is not None:
+        scoring = {"combination": combination}
+    else:
+        metric_specs = _load_json_arg(args.metrics, "指标 --metrics") if args.metrics else project.get("metric_specs")
+        if not isinstance(metric_specs, list):
+            raise CliError("--metrics 必须是 JSON 数组，例如 '[{\"type\":\"classification\",\"params\":{}}]'")
+        scoring = {"metric_specs": metric_specs}
     if args.slice_fields is not None:
         slice_fields = [s.strip() for s in args.slice_fields.replace("，", ",").split(",") if s.strip()]
     else:
@@ -448,9 +500,9 @@ def cmd_runs(args: argparse.Namespace) -> int:
         "dataset_id": args.dataset,
         "result_set_id": args.result_set,
         "name": args.name,
-        "metric_specs": metric_specs,
         "slice_fields": slice_fields,
         "session_id": args.session or _env_session(),
+        **scoring,
     }
     run = _request("POST", "/api/runs", payload=payload)
     print(f"评测运行已创建: {run['id']}，状态: {run['status']}")
@@ -551,6 +603,12 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--project")
     x.add_argument("--sample-id-field", default="sample_id")
     x.add_argument("--label-field", default="label")
+    x.add_argument(
+        "--reference-policy",
+        choices=["required", "optional"],
+        default="required",
+        help="参考值策略：required（默认）或 optional（允许缺少参考值，需使用组合评估）",
+    )
     x.add_argument("--metadata-fields", default="", help="逗号分隔，留空则使用除 ID/标注外的全部字段")
     x.set_defaults(func=cmd_datasets)
 
@@ -600,12 +658,20 @@ def build_parser() -> argparse.ArgumentParser:
     x = nsub.add_parser("create", help="发起一次评测运行（默认等待完成）")
     x.add_argument("--dataset", required=True)
     x.add_argument("--result-set", required=True)
-    x.add_argument("--metrics", help="指标数组 JSON 或 @文件；缺省使用项目默认指标")
+    mode = x.add_mutually_exclusive_group()
+    mode.add_argument("--metrics", help="普通评测指标数组 JSON 或 @文件；缺省使用项目默认指标")
+    mode.add_argument("--combination", help='组合评估配置 JSON 或 @文件，格式为 {"dimensions":[...]}')
     x.add_argument("--name")
     x.add_argument("--slice-fields", help="逗号分隔；缺省使用项目默认分桶字段")
     x.add_argument("--project")
     x.add_argument("--session")
     x.add_argument("--no-wait", action="store_true")
+    x.set_defaults(func=cmd_runs)
+    x = nsub.add_parser("import-human-scores", help="为已完成的组合评估导入人工评分")
+    x.add_argument("run_id")
+    x.add_argument("file", help="JSON、JSONL 或 CSV 评分文件")
+    x.add_argument("--expected-revision", type=int, required=True, help="从 runs show --json 读取当前组合评估修订号")
+    x.add_argument("--json", action="store_true")
     x.set_defaults(func=cmd_runs)
 
     # compare

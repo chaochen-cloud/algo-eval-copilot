@@ -2,7 +2,32 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { DatasetPreview } from "../types";
 import { briefValue, fmtDate } from "../format";
-import { ErrorBox, Modal, Spinner } from "./ui";
+import { ErrorBox, InfoBox, Modal, Spinner } from "./ui";
+
+function PreviewTable({ data }: { data: DatasetPreview }) {
+  const { dataset, rows } = data;
+  const optional = dataset.reference_policy === "optional";
+  const fields = optional && !dataset.fields.includes(dataset.label_field)
+    ? [...dataset.fields, dataset.label_field]
+    : dataset.fields;
+  return (
+    <table className="data-table">
+      <thead><tr>{fields.map((field) => <th key={field} scope="col">{field}</th>)}</tr></thead>
+      <tbody>
+        {rows.map((row, index) => (
+          <tr key={row.sample_id || index}>
+            {fields.map((field) => {
+              const isLabel = field === dataset.label_field;
+              const value = isLabel ? row.label : field === dataset.sample_id_field ? row.sample_id : row.record?.[field];
+              const missing = isLabel && optional && (value == null || (dataset.format === "csv" && value === ""));
+              return <td key={field} title={missing ? undefined : briefValue(value, 400)}>{missing ? <span className="muted">无参考值</span> : briefValue(value, 120) || "—"}</td>;
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 export default function DatasetPreviewModal({ datasetId, onClose }: { datasetId: string; onClose: () => void }) {
   const [data, setData] = useState<DatasetPreview | null>(null);
@@ -28,6 +53,7 @@ export default function DatasetPreviewModal({ datasetId, onClose }: { datasetId:
           : undefined
       }
       onClose={onClose}
+      ariaLabel="数据集预览"
       size="xl"
     >
       {error && <ErrorBox>{error}</ErrorBox>}
@@ -37,31 +63,13 @@ export default function DatasetPreviewModal({ datasetId, onClose }: { datasetId:
         </div>
       )}
       {data && (
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead>
-              <tr>
-                {data.dataset.fields.map((field) => (
-                  <th key={field}>{field}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.rows.map((row, index) => (
-                <tr key={row.sample_id || index}>
-                  {data.dataset.fields.map((field) => {
-                    const value = row.record?.[field] ?? (field === "label" ? row.label : undefined);
-                    const text = field === "sample_id" ? row.sample_id : briefValue(value, 120);
-                    return (
-                      <td key={field} title={typeof value === "string" ? value : briefValue(value, 400)}>
-                        {text || "—"}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="detail-stack tight">
+          <InfoBox>{data.dataset.reference_policy === "optional"
+            ? "允许缺少参考值。无参考值的样本显示为「无参考值」；此数据集须使用组合评估。"
+            : "此数据集要求每条样本提供参考值。"}</InfoBox>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="数据集样本">
+            <PreviewTable data={data} />
+          </div>
         </div>
       )}
     </Modal>

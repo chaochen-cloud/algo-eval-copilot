@@ -383,8 +383,9 @@ function RunCard({
 }) {
   const running = run.status === "queued" || run.status === "running";
   const failed = run.status === "failed";
-  const primary = primaryMetricName(run.task_type, run.metrics || {});
-  const entries = Object.entries(run.metrics || {});
+  const combination = run.summary?.combination;
+  const primary = combination ? null : primaryMetricName(run.task_type, run.metrics || {});
+  const entries = combination ? [] : Object.entries(run.metrics || {});
   const ordered = primary ? [...entries.filter(([k]) => k === primary), ...entries.filter(([k]) => k !== primary)] : entries;
   return (
     <div className={`run-card status-${run.status}`}>
@@ -427,7 +428,8 @@ function RunCard({
         </div>
       )}
 
-      {!running && !failed && run.summary && (
+      {!running && !failed && combination && <div className="run-quality">组合评估 · {(combination.dimensions || []).length} 个维度</div>}
+      {!running && !failed && run.summary && !combination && (
         <div className="run-quality">
           有效样本 {run.summary.paired ?? "—"} / {run.summary.total_samples ?? "—"}
           {(run.summary.missing ?? 0) > 0 ? ` · 缺失 ${run.summary.missing}` : ""}
@@ -439,7 +441,7 @@ function RunCard({
       <div className="run-card-foot">
         <span className="run-time">{fmtShortDate(run.finished_at || run.created_at)}</span>
         <button className="btn btn-outline btn-sm" onClick={() => onOpen(run.id)}>
-          查看详情与对比
+          {combination ? "查看评估详情" : "查看详情与对比"}
           <ArrowUpRight size={14} />
         </button>
       </div>

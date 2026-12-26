@@ -5,12 +5,70 @@ export interface MetricSpec {
   params?: Record<string, any>;
 }
 
+export type ReferencePolicy = "required" | "optional";
+export type DimensionMethod = "reference" | "agent" | "human";
+export type DimensionScope =
+  | { kind: "all" | "has_reference" | "no_reference" }
+  | { kind: "metadata"; field: string; value: string | number | boolean | null };
+
+export interface Dimension {
+  id: string;
+  name: string;
+  method: DimensionMethod;
+  scope: DimensionScope;
+  metric?: MetricSpec;
+  rubric?: string;
+  rule_version?: string;
+  min_score?: number;
+  max_score?: number;
+  pass_threshold?: number | null;
+}
+
+export type DimensionStatus = "scored" | "pending" | "failed" | "not_applicable";
+
+export interface DimensionCounts extends Record<DimensionStatus, number> {
+  total: number;
+  applicable: number;
+}
+
+export interface SampleDimension {
+  status: DimensionStatus;
+  reason?: string;
+  reason_code?: string;
+  score?: number;
+  scores?: Record<string, number>;
+  reviewer?: string;
+  rule_version?: string;
+  source?: string;
+}
+
+export const DIMENSION_METHOD_LABELS: Record<DimensionMethod, string> = {
+  reference: "参考值比对",
+  agent: "Agent 规则评分",
+  human: "人工评分",
+};
+
+export const DIMENSION_SCOPE_LABELS: Record<DimensionScope["kind"], string> = {
+  all: "全部样本",
+  has_reference: "有参考值",
+  no_reference: "无参考值",
+  metadata: "元数据字段等于",
+};
+
+export const DIMENSION_STATUS_LABELS: Record<DimensionStatus, string> = {
+  scored: "已评分",
+  pending: "待评",
+  failed: "失败",
+  not_applicable: "不适用",
+};
+
 export interface Project {
   id: string;
   name: string;
   description: string;
   task_type: TaskType;
   metric_specs: MetricSpec[];
+  combination_defaults?: Dimension[] | null;
   slice_fields: string[];
   created_at: string;
   updated_at: string;
@@ -121,6 +179,7 @@ export interface Dataset {
   row_count: number;
   sample_id_field: string;
   label_field: string;
+  reference_policy?: ReferencePolicy;
   metadata_fields: string[];
   fields: string[];
   metadata_available: string[];
@@ -165,17 +224,24 @@ export interface ResultSetPreview {
 
 export interface MetricResult {
   type: string;
-  task_type: string;
-  params: Record<string, any>;
+  task_type?: string;
+  params?: Record<string, any>;
   metrics: Record<string, number | null>;
-  details: Record<string, any>;
-  error: string | null;
+  details?: Record<string, any>;
+  error?: string | null;
+  id?: string;
+  name?: string;
+  method?: DimensionMethod;
+  counts?: DimensionCounts;
+  denominators?: Record<string, number>;
+  unavailable_reasons?: Record<string, string>;
 }
 
 export interface SliceValue {
   value: string;
   count: number;
-  metrics: Record<string, number | null>;
+  metrics?: Record<string, number | null>;
+  dimensions?: MetricResult[];
   error?: string | null;
 }
 
@@ -194,6 +260,7 @@ export interface RunSummary {
   extra?: number;
   warnings?: string[];
   primary_metric?: string;
+  combination?: { version: 1; dimensions: Dimension[]; revision: number; report_id?: string | null };
   invalid_examples?: { sample_id: string; reason: string; label?: any; prediction?: string }[];
 }
 
@@ -227,6 +294,7 @@ export interface SampleRow {
   prediction: any;
   metadata: Record<string, any>;
   scores: Record<string, number>;
+  dimensions?: Record<string, SampleDimension>;
   input?: Record<string, any>;
   error?: string | null;
   details?: Record<string, any>;
@@ -302,6 +370,15 @@ export interface LLMJudgeDemoResult {
   project: Project;
   dataset: Dataset;
   results: ResultSet[];
+  created: boolean;
+}
+
+export interface CombinationDemoResult {
+  project: Project;
+  dataset: Dataset;
+  results: ResultSet[];
+  run: EvalRun;
+  report_id: string | null;
   created: boolean;
 }
 

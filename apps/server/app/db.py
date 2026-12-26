@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from . import config
@@ -22,6 +22,13 @@ def init_db() -> None:
     from . import models  # noqa: F401  (register mappings)
 
     Base.metadata.create_all(bind=engine)
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as conn:
+            conn.execute(text("BEGIN IMMEDIATE"))
+            if not any(col["name"] == "reference_policy" for col in inspect(conn).get_columns("datasets")):
+                conn.execute(text("ALTER TABLE datasets ADD COLUMN reference_policy VARCHAR(16) NOT NULL DEFAULT 'required'"))
+            if not any(col["name"] == "combination_defaults" for col in inspect(conn).get_columns("projects")):
+                conn.execute(text("ALTER TABLE projects ADD COLUMN combination_defaults JSON NOT NULL DEFAULT '[]'"))
 
 
 def get_db():

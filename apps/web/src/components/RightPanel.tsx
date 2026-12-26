@@ -561,7 +561,7 @@ function BusinessTab({
             <Database size={20} />
             <div>
               <strong>还没有数据集</strong>
-              <span>上传带标注的 JSONL / CSV 文件，或载入示例项目查看完整流程。</span>
+              <span>上传 JSONL、JSON 或 CSV 文件。组合评估允许导入缺少参考值的样本。</span>
             </div>
           </div>
         ) : (
@@ -576,6 +576,7 @@ function BusinessTab({
                   <div className="list-card-sub">
                     {d.row_count} 条样本 <span className="dot-sep">·</span> {d.metadata_available.length} 个可用分桶字段{" "}
                     <span className="dot-sep">·</span> {fmtShortDate(d.created_at)}
+                    {d.reference_policy === "optional" && <><span className="dot-sep">·</span> 参考值可选</>}
                   </div>
                 </div>
                 <button className="mini-btn" onClick={() => onPreviewDataset(d.id)} title="预览数据集">
@@ -618,7 +619,8 @@ function BusinessTab({
         ) : (
           <div className="run-list">
             {runs.map((run) => {
-              const primary = primaryMetricName(run.task_type, run.metrics || {});
+              const combination = run.summary?.combination;
+              const primary = combination ? null : primaryMetricName(run.task_type, run.metrics || {});
               const running = run.status === "queued" || run.status === "running";
               const extraMetrics = Object.entries(run.metrics || {})
                 .filter(([k]) => k !== primary)
@@ -637,6 +639,7 @@ function BusinessTab({
                     </div>
                     <div className="run-list-sub">
                       {run.result_name} <span className="dot-sep">·</span> {fmtShortDate(run.created_at)}
+                      {combination && <><span className="dot-sep">·</span> 组合评估 · {(combination.dimensions || []).length} 个维度</>}
                     </div>
                     {run.status === "completed" && primary && (
                       <div className="run-list-metrics">

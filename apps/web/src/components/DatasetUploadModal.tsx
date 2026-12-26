@@ -19,6 +19,7 @@ export default function DatasetUploadModal({
   const [description, setDescription] = useState("");
   const [sampleIdField, setSampleIdField] = useState("sample_id");
   const [labelField, setLabelField] = useState("label");
+  const [referencePolicy, setReferencePolicy] = useState<"required" | "optional">("required");
   const [metadataFields, setMetadataFields] = useState("");
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -51,6 +52,7 @@ export default function DatasetUploadModal({
       form.append("description", description);
       form.append("sample_id_field", sampleIdField.trim() || "sample_id");
       form.append("label_field", labelField.trim() || "label");
+      form.append("reference_policy", referencePolicy);
       form.append("metadata_fields", metadataFields.trim());
       form.append("file", file);
       const dataset = await api.uploadDataset(form);
@@ -66,11 +68,21 @@ export default function DatasetUploadModal({
       title="上传数据集"
       subtitle={`项目：${project.name} · 任务类型：${TASK_LABELS[project.task_type]}`}
       onClose={onClose}
+      ariaLabel="上传数据集"
       size="md"
     >
       <div className="form-stack">
-        <div
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".jsonl,.json,.csv"
+          hidden
+          onChange={(e) => chooseFile(e.target.files?.[0] || null)}
+        />
+        <button
+          type="button"
           className={`dropzone ${dragging ? "dragging" : ""} ${file ? "has-file" : ""}`}
+          disabled={submitting}
           onDragOver={(e) => {
             e.preventDefault();
             setDragging(true);
@@ -79,17 +91,10 @@ export default function DatasetUploadModal({
           onDrop={(e) => {
             e.preventDefault();
             setDragging(false);
-            chooseFile(e.dataTransfer.files?.[0] || null);
+            if (!submitting) chooseFile(e.dataTransfer.files?.[0] || null);
           }}
           onClick={() => inputRef.current?.click()}
         >
-          <input
-            ref={inputRef}
-            type="file"
-            accept=".jsonl,.json,.csv"
-            hidden
-            onChange={(e) => chooseFile(e.target.files?.[0] || null)}
-          />
           {file ? (
             <>
               <FileUp size={24} />
@@ -103,7 +108,7 @@ export default function DatasetUploadModal({
               <span>支持 .jsonl / .json（对象数组或 JSONL）/ .csv</span>
             </>
           )}
-        </div>
+        </button>
 
         <div className="form-grid two">
           <Field label="数据集名称" required>
@@ -113,6 +118,13 @@ export default function DatasetUploadModal({
             <input className="input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="数据来源、用途等" />
           </Field>
         </div>
+
+        <Field label="参考值策略" hint={referencePolicy === "optional" ? "允许逐行省略参考值；此数据集须使用组合评估。已提供的参考值仍须满足任务格式。" : "每条样本都必须提供标注（默认）。"}>
+          <select className="select" value={referencePolicy} disabled={submitting} onChange={(e) => setReferencePolicy(e.target.value === "optional" ? "optional" : "required")}>
+            <option value="required">每条样本都需要参考值（默认）</option>
+            <option value="optional">允许缺少参考值</option>
+          </select>
+        </Field>
 
         <div className="form-grid three">
           <Field label="样本 ID 字段" hint="唯一标识，用于对齐预测结果">
@@ -137,7 +149,8 @@ export default function DatasetUploadModal({
             <strong>{TASK_LABELS[project.task_type]}数据格式：</strong>
             {TASK_DATASET_HINT[project.task_type]}
             <br />
-            {project.task_type === "rag" || project.task_type === "agent" ? "结构化任务请使用 JSONL / JSON，保留嵌套 input、label 与 prediction；导入不会启动评分或执行轨迹。" : "每一行是一条 JSON 对象（JSONL）或一行 CSV；样本 ID 不可重复，标注字段不能为空缺席。"}
+            样本 ID 不可重复。{referencePolicy === "optional" ? "允许省略标注字段、使用 null，或将 CSV 标注单元格留空。" : "每条样本都需要标注。"}
+            {(project.task_type === "rag" || project.task_type === "agent") && " 结构化任务保持嵌套 input（必需）及已提供的 label；导入不启动评分，也不执行轨迹。"}
           </div>
         </div>
         {error && <ErrorBox>{error}</ErrorBox>}

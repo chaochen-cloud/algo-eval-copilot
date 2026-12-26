@@ -39,6 +39,8 @@ const METRIC_LABELS: Record<string, string> = {
   token_f1: "Token F1",
   llm_judge: "LLM Judge",
   llm_judge_pass_rate: "Judge 通过率",
+  mean_score: "平均分",
+  pass_rate: "通过率",
   mae: "MAE",
   rmse: "RMSE",
   r2: "R²",

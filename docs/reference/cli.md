@@ -40,3 +40,30 @@ uv run evalctl reports create --run <candidate_run_id> --baseline <baseline_run_
 - `results create` 和 `runs create` 默认等待完成；要立即返回资源 ID，使用 `--no-wait`。之后可用 `results show` 或 `runs show` 查询状态。
 - 去掉 `reports create` 的 `--baseline` 会生成单次运行报告；终端会打印下载地址。
 - 查看具体子命令的选项，例如 `uv run evalctl runs create --help`。
+
+## 组合评估和人工评分
+
+先选一个 **文本生成** 项目，用[混合评分示例](../guide/evaluation.md#混合评分示例)保存以下四个文件。在 `apps/server/` 下执行，把 `<...>` 替换为真实项目 ID、上一步返回的资源 ID 或当前修订号：
+
+```bash
+uv run evalctl datasets upload /path/to/mixed-data.jsonl --project <project_id> \
+  --name '混合标注' --reference-policy optional --metadata-fields topic,review_queue
+uv run evalctl results upload /path/to/mixed-results.jsonl --project <project_id> \
+  --dataset <dataset_id> --name '客服回答'
+uv run evalctl runs create --project <project_id> --dataset <dataset_id> \
+  --result-set <result_set_id> --name '客服组合评估' \
+  --combination @/path/to/mixed-plan.json --slice-fields topic
+uv run evalctl runs show <run_id> --json
+uv run evalctl reports create --run <run_id>
+uv run evalctl runs import-human-scores <run_id> /path/to/mixed-human.csv \
+  --expected-revision <revision> --json
+uv run evalctl reports show <report_id> --json
+```
+
+- `datasets upload --reference-policy` 接受 `required`（默认）或 `optional`（允许缺少参考值）；后者只能用组合评估。
+- `runs create --combination` 接受内联 JSON 或 `@文件`，对象的顶层字段是 `dimensions`。不要与 `--metrics` 同时使用；组合评估不会应用项目默认指标，`--slice-fields` 仍可省略。示例带 Agent 维度，执行 `runs create` 后才可能调用本机 Qoder 并消耗额度。
+- 首次 `reports create` 可保存导入前快照；记录其报告 ID 以便后续查阅。导入命令所需的 `--expected-revision` 从 `runs show --json` 的 `summary.combination.revision` 读取，不是方案版本 `version`。如发生修订冲突，先读取最新运行、核对已有评分，再决定是否重试。
+- `runs import-human-scores` 接受 JSON、JSONL 或 CSV，只能导入到已完成的组合运行。命令返回更新后的运行；要获取完整结果，用 `--json`，并从 `summary.combination.report_id` 读取回填后的当前报告 ID，作为 `reports show` 的 `<report_id>`。同一批次若没有产生变化，不会创建新修订。旧报告 ID 仍可查看；详见[组合评估报告与修订](../guide/reports.md#组合评估报告与修订)。
+- 组合评估不支持 `compare` 或 `reports create --baseline`。
+
+直接调用 API 时，`POST /api/datasets` 通过 multipart 字段 `reference_policy` 指定策略；`POST /api/runs` 在普通创建参数外传 `"combination": {"dimensions": [...]}`，省略 `metric_specs` 或设为 `[]`。运行接口返回 `summary.combination`，其中 `version` 为方案格式版本（当前为 `1`），`dimensions` 为冻结的维度配置，`revision` 为当前运行修订号；回填后包含 `report_id`。通过 `POST /api/runs/{id}/human-scores` 提交 multipart `file` 和 `expected_revision`，响应为更新后的同一运行。

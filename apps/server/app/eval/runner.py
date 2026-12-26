@@ -12,6 +12,7 @@ from ..events import emit
 from ..models import Dataset, EvalRun, ResultSet
 from ..serializers import run_dict
 from ..utils import now_utc, read_jsonl, truncate, write_jsonl
+from .combination import run_combination
 from .metrics import (
     LOWER_BETTER,
     MetricContext,
@@ -100,7 +101,8 @@ async def execute_run(run_id: str) -> None:
             if result_set.status != "ready":
                 raise RuntimeError(f"结果集尚未就绪（当前状态: {result_set.status}）")
             task_type = run.task_type
-            specs = normalize_metric_specs(task_type, run.metric_specs or [])
+            combination = (run.summary or {}).get("combination")
+            specs = [] if combination else normalize_metric_specs(task_type, run.metric_specs or [])
             dataset_path = Path(dataset.artifact_path)
             results_path = Path(result_set.artifact_path)
             slice_fields = list(run.slice_fields or [])
@@ -108,6 +110,20 @@ async def execute_run(run_id: str) -> None:
         dataset_rows = read_jsonl(dataset_path)
         result_rows = read_jsonl(results_path)
         result_map: dict[str, Any] = {str(r["sample_id"]): r.get("value") for r in result_rows}
+
+        if combination:
+            work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.RUNS_DIR / run_id)
+            rows, results, slices, summary = await run_combination(task_type, combination, dataset_rows, result_map, slice_fields, work_dir)
+            samples_path = work_dir / "samples-r1.jsonl"
+            write_jsonl(samples_path, rows)
+            with SessionLocal() as db:
+                run = db.get(EvalRun, run_id)
+                run.status, run.progress = "completed", 1.0
+                run.metric_results, run.slices, run.summary = results, slices, summary
+                run.samples_path, run.finished_at = str(samples_path), now_utc()
+                db.commit()
+            await _emit_run(run_id)
+            return
 
         valid_samples: list[Sample] = []
         missing_examples: list[str] = []

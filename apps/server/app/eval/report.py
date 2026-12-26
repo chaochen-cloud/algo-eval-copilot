@@ -73,7 +73,40 @@ def _quality_rows(run: EvalRun) -> list[list[Any]]:
     ]
 
 
+def _combination_markdown(project: Project, run: EvalRun, plan: dict) -> str:
+    methods = {"reference": "参考值比对", "agent": "Agent 规则评分", "human": "人工评分"}
+    lines = [f"# 组合评估报告 · {run.name}", "", f"项目：{project.name} · 运行 `{run.id}` · 修订 **{plan['revision']}**", "",
+             "各维度独立统计，不合成总分。待评、失败和不适用不计为零分；分数仅基于有效评分，离线任务成功率按确定性规则计入任务失败。", "", "## 数据质量", "",
+             _md_table(["项目", "数量"], _quality_rows(run)), "", "## 评分状态", ""]
+
+    def status_table(dimensions: list[dict]) -> str:
+        return _md_table(["维度", "方式", "适用", "已评分", "待评", "失败", "不适用"], [
+            [f"{dim['name']} (`{dim['id']}`)", methods[dim["method"]], *(dim["counts"][key] for key in ("applicable", "scored", "pending", "failed", "not_applicable"))]
+            for dim in dimensions
+        ])
+
+    def numeric_table(dimensions: list[dict]) -> str:
+        return _md_table(["维度", "指标", "数值", "计算样本数", "无值原因"], [
+            [dim["name"], metric_label(name), fmt_num(value), dim["denominators"][name], dim.get("unavailable_reasons", {}).get(name, "")]
+            for dim in dimensions for name, value in dim["metrics"].items()
+        ])
+
+    lines += [status_table(run.metric_results), "", "## 逐维度指标", "", numeric_table(run.metric_results), "", "## 评分配置", ""]
+    for dim in plan["dimensions"]:
+        lines += [f"### {dim['name']} (`{dim['id']}`)", "", f"方式：{methods[dim['method']]}；范围：`{json.dumps(dim['scope'], ensure_ascii=False)}`", ""]
+        if dim.get("rubric"):
+            lines += [f"规则版本：{dim['rule_version']}；分数范围：{dim['min_score']}–{dim['max_score']}；通过阈值：{fmt_num(dim['pass_threshold'])}", "", dim["rubric"], ""]
+    for field, block in (run.slices or {}).items():
+        lines += [f"## 分桶 · {field}", ""]
+        for value in block["values"]:
+            lines += [f"### {value['value']}（{value['count']} 条）", "", status_table(value["dimensions"]), "", numeric_table(value["dimensions"]), ""]
+    lines += ["逐样本状态、评分来源、版本及原因见导出包的 `candidate_samples.jsonl`。", ""]
+    return "\n".join(lines)
+
+
 def _run_markdown(project: Project, run: EvalRun) -> str:
+    if plan := (run.summary or {}).get("combination"):
+        return _combination_markdown(project, run, plan)
     lines: list[str] = []
     lines.append(f"# 评测报告 · {run.name}")
     lines.append("")
@@ -323,7 +356,7 @@ def _comparison_markdown(project: Project, comparison: dict[str, Any], candidate
     return "\n".join(lines)
 
 
-async def create_report_record(
+def stage_report_record(
     db,
     *,
     project: Project,
@@ -333,6 +366,7 @@ async def create_report_record(
     comparison: dict[str, Any] | None = None,
     title: str | None = None,
     session_id: str | None = None,
+    report_id: str | None = None,
 ) -> Report:
     if kind not in ("run", "comparison"):
         raise ValueError("报告类型仅支持 run / comparison")
@@ -341,7 +375,7 @@ async def create_report_record(
     if kind == "comparison" and baseline is None:
         raise ValueError("对比报告需要指定基线运行")
 
-    report_id = new_id("rep")
+    report_id = report_id or new_id("rep")
     work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.REPORTS_DIR / report_id)
     if kind == "comparison":
         assert baseline is not None
@@ -403,8 +437,10 @@ async def create_report_record(
         created_at=now_utc(),
     )
     db.add(report)
-    db.commit()
-    db.refresh(report)
+    return report
+
+
+async def emit_report_created(report: Report) -> None:
     await emit(
         report.session_id,
         "report.created",
@@ -418,4 +454,11 @@ async def create_report_record(
             "created_at": iso(report.created_at),
         },
     )
+
+
+async def create_report_record(db, **kwargs) -> Report:
+    report = stage_report_record(db, **kwargs)
+    db.commit()
+    db.refresh(report)
+    await emit_report_created(report)
     return report

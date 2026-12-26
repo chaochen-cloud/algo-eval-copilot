@@ -43,6 +43,7 @@ export default function App() {
   const [bootLoading, setBootLoading] = useState(true);
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [preparingLLMJudge, setPreparingLLMJudge] = useState(false);
+  const [preparingCombination, setPreparingCombination] = useState(false);
   const [resolvingPermissionId, setResolvingPermissionId] = useState<string | null>(null);
 
   const [helpGuideOpen, setHelpGuideOpen] = useState(false);
@@ -527,6 +528,33 @@ export default function App() {
     }
   };
 
+  const handleSeedCombinationDemo = async () => {
+    setPreparingCombination(true);
+    try {
+      const demo = await api.seedCombinationDemo();
+      const [ps, ds, rn, ss] = await Promise.all([
+        api.projects(), api.datasets(demo.project.id),
+        api.runs({ project_id: demo.project.id, limit: 50 }), api.sessions(demo.project.id),
+      ]);
+      setProjects(ps);
+      setProjectId(demo.project.id);
+      setSessionId(null);
+      setSessionDetail(null);
+      setEvents([]);
+      setDatasets(ds);
+      setRuns(rn);
+      setSessions(ss);
+      setRightTab("business");
+      setRightOpen(true);
+      setRunDetail({ runId: demo.run.id, tab: "overview", key: Date.now() });
+      toast("success", `组合评估示例已${demo.created ? "准备" : "复用"}：参考比对与人工复核已就绪，未调用模型；可在「人工评分」页继续回填`);
+    } catch (err: any) {
+      toast("error", `准备组合评估示例失败：${err?.message || err}`);
+    } finally {
+      setPreparingCombination(false);
+    }
+  };
+
   const handleAgentsChange = (next: AgentProfile[]) => {
     setAgents(next);
     if (!next.some((a) => a.id === selectedAgentId) && next[0]) {
@@ -563,6 +591,8 @@ export default function App() {
           seedingDemo={seedingDemo}
           onSeedLLMJudgeDemo={() => void handleSeedLLMJudgeDemo()}
           preparingLLMJudge={preparingLLMJudge}
+          onSeedCombinationDemo={() => void handleSeedCombinationDemo()}
+          preparingCombination={preparingCombination}
           onToggleLeft={() => setLeftOpen(false)}
         />
       )}
