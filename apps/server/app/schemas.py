@@ -143,3 +143,35 @@ class PromotionDecision(BaseModel):
         if not value:
             raise ValueError("批准人不能为空")
         return value
+
+
+class AssetCreateHttp(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = ""
+    source_type: Literal["http"] = "http"
+    source_config: dict[str, Any] = Field(default_factory=dict)
+    field_mapping: dict[str, Any] = Field(default_factory=dict)
+
+
+class DatasetFromAsset(BaseModel):
+    project_id: str
+    asset_id: str
+    name: str = Field(min_length=1, max_length=200)
+    description: str = ""
+    reference_policy: Literal["required", "optional"] = "required"
+    metadata_fields: list[str] | None = None
+
+
+class AnnotationJobCreate(BaseModel):
+    project_id: str
+    dataset_id: str
+    name: str = Field(min_length=1, max_length=200)
+    annotator_type: Literal["agent", "human"] = "agent"
+    rubric: str = ""
+    rule_version: str = "v1"
+    min_score: float = 0
+    max_score: float = 10
+    pass_threshold: float | None = None
+    output_schema: dict[str, Any] = Field(default_factory=dict)
+    source_result_set_id: str | None = None
+    session_id: str | None = None

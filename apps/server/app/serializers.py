@@ -2,8 +2,52 @@ from __future__ import annotations
 
 from typing import Any
 
-from .models import AgentProfile, Dataset, EvalRun, Project, Report, ResultSet, Session
+from .models import AgentProfile, AnnotationJob, DataAsset, Dataset, EvalRun, Project, Report, ResultSet, Session
 from .utils import iso
+
+
+def asset_dict(a: DataAsset) -> dict[str, Any]:
+    return {
+        "id": a.id,
+        "name": a.name,
+        "description": a.description,
+        "source_type": a.source_type,
+        "source_config": a.source_config or {},
+        "field_mapping": a.field_mapping or {},
+        "fields": a.fields or [],
+        "row_count": a.row_count,
+        "format": a.format,
+        "checksum": a.checksum,
+        "status": a.status,
+        "error": a.error,
+        "created_at": iso(a.created_at),
+        "updated_at": iso(a.updated_at),
+    }
+
+
+def annotation_job_dict(j: AnnotationJob) -> dict[str, Any]:
+    return {
+        "id": j.id,
+        "project_id": j.project_id,
+        "dataset_id": j.dataset_id,
+        "name": j.name,
+        "annotator_type": j.annotator_type,
+        "rubric": j.rubric,
+        "rule_version": j.rule_version,
+        "min_score": j.min_score,
+        "max_score": j.max_score,
+        "pass_threshold": j.pass_threshold,
+        "output_schema": j.output_schema or {},
+        "source_result_set_id": j.source_result_set_id,
+        "agent_profile_id": j.agent_profile_id,
+        "status": j.status,
+        "revision": j.revision,
+        "revisions": j.revisions or [],
+        "error": j.error,
+        "session_id": j.session_id,
+        "created_at": iso(j.created_at),
+        "updated_at": iso(j.updated_at),
+    }
 
 
 def project_dict(p: Project, counts: dict[str, int] | None = None) -> dict[str, Any]:
@@ -69,6 +113,7 @@ def dataset_dict(d: Dataset) -> dict[str, Any]:
     return {
         "id": d.id,
         "project_id": d.project_id,
+        "asset_id": d.asset_id,
         "name": d.name,
         "description": d.description,
         "filename": d.filename,
@@ -96,6 +141,8 @@ def result_set_dict(r: ResultSet) -> dict[str, Any]:
         "provider_config": r.provider_config or {},
         "sample_id_field": r.sample_id_field,
         "value_field": r.value_field,
+        "annotation_job_id": r.annotation_job_id,
+        "annotation_revision": r.annotation_revision,
         "status": r.status,
         "row_count": r.row_count,
         "summary": r.summary or {},

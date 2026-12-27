@@ -42,6 +42,39 @@ uv run evalctl reports create --run <candidate_run_id> --baseline <baseline_run_
 - 去掉 `reports create` 的 `--baseline` 会生成单次运行报告；终端会打印下载地址。
 - 查看具体子命令的选项，例如 `uv run evalctl runs create --help`。
 
+## 数据资产与标注作业
+
+先导入原始数据为工作区级资产，再由项目引用；标注作业把 agent / human 评分落地为可复用的派生结果集。
+
+```bash
+cd apps/server
+# 预览字段（不落库）：本地表格或 HTTP
+uv run evalctl assets preview --file /path/to/raw.xlsx
+uv run evalctl assets preview --config '{"url":"http://127.0.0.1:9000/rows","method":"GET","response_field":"results"}'
+# 导入资产（csv/xlsx/json/jsonl 或 HTTP）
+uv run evalctl assets import-upload /path/to/raw.xlsx --name '原始询价表' \
+  --field-mapping '{"sample_id_field":"id","label_field":"label","metadata_fields":["channel"]}'
+uv run evalctl assets import-http --name 'HTTP 表' --config @http.json
+uv run evalctl assets list
+uv run evalctl assets show <asset_id>
+# 项目引用资产生成数据集（此时做任务级标注校验）
+uv run evalctl datasets create-from-asset --asset <asset_id> --project <project_id> \
+  --name '询价数据集' --reference-policy optional --metadata-fields channel
+# 标注作业：agent 运行 / human 导入
+uv run evalctl annotations create --dataset <dataset_id> --name '清晰性标注' \
+  --annotator-type agent --rubric '按清晰性 0–10 分' --source-result-set <预测结果集_id>
+uv run evalctl annotations run <job_id>
+uv run evalctl annotations create --dataset <dataset_id> --name '人工复核' --annotator-type human --rubric '…'
+uv run evalctl annotations import <job_id> /path/to/scores.csv
+uv run evalctl annotations list --project <project_id>
+uv run evalctl annotations show <job_id>
+```
+
+- `assets preview` 用 `--file`（本地表格）或 `--config`（http JSON / @文件）二选一；返回字段、前 20 行与行数。`import-upload` / `import-http` 默认等待就绪，`--no-wait` 立即返回。`--field-mapping` 接受 `{sample_id_field,label_field,metadata_fields}` JSON 或 @文件。
+- `datasets create-from-asset` 复制资产行为新数据集并置 `asset_id`；`--reference-policy` / `--metadata-fields` 语义同 `datasets upload`。原 `datasets upload` 直传保留。
+- `annotations create` 的 `--source-result-set` 为 agent 标注提供待评预测上下文；`run` 仅适用于 agent 作业（默认等待就绪并打印新修订派生集 ID），`import` 仅适用于 human 作业。每次 run / import 产生新修订新派生集（`provider_type=annotation`，带 provenance），旧集不可变可读。
+- 派生结果集 ID 用作组合维度的 `annotation_source`（agent 必需）或 `prediction_source` / `reference_source`。
+
 ## 组合评估和人工评分
 
 先选一个 **文本生成** 项目，用[混合评分示例](../guide/evaluation.md#混合评分示例)保存以下四个文件。在 `apps/server/` 下执行，把 `<...>` 替换为真实项目 ID、上一步返回的资源 ID 或当前修订号：
@@ -62,7 +95,7 @@ uv run evalctl reports show <report_id> --json
 ```
 
 - `datasets upload --reference-policy` 接受 `required`（默认）或 `optional`（允许缺少参考值）；后者只能用组合评估。
-- `runs create --combination` 接受内联 JSON 或 `@文件`，对象的顶层字段是 `dimensions`。不要与 `--metrics` 同时使用；组合评估不会应用项目默认指标，`--slice-fields` 仍可省略。示例带 Agent 维度，执行 `runs create` 后才可能调用本机 Qoder 并消耗额度。
+- `runs create --combination` 接受内联 JSON 或 `@文件`，对象的顶层字段是 `dimensions`。不要与 `--metrics` 同时使用；组合评估不会应用项目默认指标，`--slice-fields` 仍可省略。每个维度可选 `prediction_source` / `reference_source` / `annotation_source`（结果集 ID）。**Agent 规则维度必须带 `annotation_source`**（标注派生集）：运行内 inline 评分已移除，旧 payload 返回 400 迁移错误；请先 `annotations create` + `annotations run` 产生派生集再引用。模型调用发生在标注作业 run 时，`runs create` 本身只读取已落地数据、不调用 Qoder。human 维度不带 `annotation_source` 时保持待评，运行后用 `runs import-human-scores` 回填。
 - 首次 `reports create` 可保存导入前快照；记录其报告 ID 以便后续查阅。导入命令所需的 `--expected-revision` 从 `runs show --json` 的 `summary.combination.revision` 读取，不是方案版本 `version`。如发生修订冲突，先读取最新运行、核对已有评分，再决定是否重试。
 - `runs import-human-scores` 接受 JSON、JSONL 或 CSV，只能导入到已完成的组合运行。命令返回更新后的运行；要获取完整结果，用 `--json`，并从 `summary.combination.report_id` 读取回填后的当前报告 ID，作为 `reports show` 的 `<report_id>`。同一批次若没有产生变化，不会创建新修订。旧报告 ID 仍可查看；详见[组合评估报告与修订](../guide/reports.md#组合评估报告与修订)。
 - `compare` 与 `reports create --baseline` 支持两次已完成的组合评估运行：输出按样本 × 维度的 regression / fix / changed_output / new / removed 清单、逐维度指标差值与晋升门禁状态；组合运行不能与普通评测运行互相对比。门禁批准通过 API 记录：`POST /api/runs/{run_id}/promotion`，body `{"approved": true, "reviewer": "批准人", "note": "可选备注"}`（`approved: false` 撤销）；批准绑定当前修订，回填后需重新批准。判定口径见[组合回归对比与晋升门禁](../guide/evaluation.md#组合回归对比与晋升门禁)。

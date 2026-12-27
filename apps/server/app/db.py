@@ -29,6 +29,13 @@ def init_db() -> None:
                 conn.execute(text("ALTER TABLE datasets ADD COLUMN reference_policy VARCHAR(16) NOT NULL DEFAULT 'required'"))
             if not any(col["name"] == "combination_defaults" for col in inspect(conn).get_columns("projects")):
                 conn.execute(text("ALTER TABLE projects ADD COLUMN combination_defaults JSON NOT NULL DEFAULT '[]'"))
+            if not any(col["name"] == "asset_id" for col in inspect(conn).get_columns("datasets")):
+                conn.execute(text("ALTER TABLE datasets ADD COLUMN asset_id VARCHAR(40)"))
+            result_columns = inspect(conn).get_columns("result_sets")
+            if not any(col["name"] == "annotation_job_id" for col in result_columns):
+                conn.execute(text("ALTER TABLE result_sets ADD COLUMN annotation_job_id VARCHAR(40)"))
+            if not any(col["name"] == "annotation_revision" for col in result_columns):
+                conn.execute(text("ALTER TABLE result_sets ADD COLUMN annotation_revision INTEGER"))
 
 
 def get_db():

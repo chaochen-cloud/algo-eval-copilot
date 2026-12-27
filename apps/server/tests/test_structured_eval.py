@@ -9,6 +9,7 @@ import pytest
 from .test_api_flow import (
     create_project,
     rule_dimension,
+    run_agent_annotation,
     upload_mixed_dataset,
     upload_structured_result,
     wait_run,
@@ -99,8 +100,9 @@ async def test_structured_rfq_object_import_combination_run(client, monkeypatch)
     response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": [reference_dim]}})
     assert response.status_code == 400 and "结构化" in response.json()["detail"]
 
+    _, annotation_source = await run_agent_annotation(client, project, dataset, result["id"], name="质量标注", rubric="按字段完整性评分")
     dimensions = [
-        rule_dimension("quality", "agent", {"kind": "all"}),
+        {**rule_dimension("quality", "agent", {"kind": "all"}), "annotation_source": annotation_source},
         rule_dimension("review", "human", {"kind": "metadata", "field": "http_code", "value": 200}),
     ]
     response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": dimensions}, "slice_fields": ["channel", "http_code"]})

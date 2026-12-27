@@ -18,13 +18,22 @@ from .acp.discovery import check_entry, discover_agents
 from .acp.manager import SessionBusyError, check_agent_health, manager
 from .acp.judge import judge_pool
 from .db import SessionLocal, get_db
-from .eval.combination import finite_json, import_human_scores, missing_reference, normalize_combination, reference_error, refresh_human_summaries
+from .eval.annotation import (
+    execute_annotation_job,
+    import_annotation_scores,
+    materialize_annotation_result,
+    record_annotation_revision,
+    validate_annotation_params,
+)
+from .eval.assets import materialize_asset, normalize_dataset_rows, parse_field_mapping
+from .eval.combination import import_human_scores, normalize_combination, refresh_human_summaries
 from .eval.compare import build_comparison
-from .eval.metrics import MetricError, normalize_metric_specs, default_metric_specs, validate_evaluation_label
+from .eval.metrics import MetricError, normalize_metric_specs, default_metric_specs
 from .eval.providers import (
+    ProviderError,
+    fetch_http_rows,
     finalize_result_rows,
     materialize_result_set,
-    normalize_result_rows,
     parse_tabular,
     validate_metadata_fields,
     validate_value_fields,
@@ -34,6 +43,8 @@ from .eval.runner import execute_run
 from .events import bus, emit
 from .models import (
     AgentProfile,
+    AnnotationJob,
+    DataAsset,
     Dataset,
     EvalRun,
     PermissionRequest,
@@ -46,6 +57,9 @@ from .models import (
 from .schemas import (
     AgentProfileCreate,
     AgentProfileUpdate,
+    AnnotationJobCreate,
+    AssetCreateHttp,
+    DatasetFromAsset,
     MessageCreate,
     ModeSet,
     PermissionDecision,
@@ -62,6 +76,8 @@ from .schemas import (
 )
 from .serializers import (
     agent_dict,
+    annotation_job_dict,
+    asset_dict,
     dataset_dict,
     project_dict,
     report_dict,
@@ -566,63 +582,19 @@ async def upload_dataset(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"数据集解析失败: {exc}")
 
-    fields: list[str] = []
-    for row in raw_rows:
-        for key in row.keys():
-            if key not in fields:
-                fields.append(key)
+    try:
+        normalized, fields, meta_names = normalize_dataset_rows(
+            raw_rows,
+            sample_id_field=sample_id_field,
+            label_field=label_field,
+            metadata_fields=_parse_field_list(metadata_fields),
+            task_type=project.task_type,
+            reference_policy=reference_policy,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     sample_id_field = sample_id_field.strip() or "sample_id"
     label_field = label_field.strip() or "label"
-    if sample_id_field not in fields:
-        raise HTTPException(status_code=400, detail=f"数据集中缺少样本 ID 字段 '{sample_id_field}'，现有字段: {', '.join(fields)}")
-    if reference_policy == "required" and label_field not in fields:
-        raise HTTPException(status_code=400, detail=f"数据集中缺少标注字段 '{label_field}'，现有字段: {', '.join(fields)}")
-
-    candidates = [f for f in fields if f not in (sample_id_field, label_field)]
-    requested_meta = _parse_field_list(metadata_fields)
-    if requested_meta:
-        missing = [f for f in requested_meta if f not in fields]
-        if missing:
-            raise HTTPException(status_code=400, detail=f"metadata_fields 包含不存在的字段: {', '.join(missing)}")
-        meta_names = [f for f in requested_meta if f != sample_id_field]
-    else:
-        meta_names = candidates
-
-    normalized: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    duplicates: list[str] = []
-    for index, row in enumerate(raw_rows, start=1):
-        raw_id = row.get(sample_id_field)
-        if raw_id is None or str(raw_id).strip() == "":
-            raise HTTPException(status_code=400, detail=f"第 {index} 行缺少样本 ID 字段 '{sample_id_field}'")
-        sample_id = str(raw_id).strip()
-        if sample_id in seen:
-            duplicates.append(sample_id)
-            continue
-        seen.add(sample_id)
-        label = row.get(label_field)
-        if reference_policy == "optional":
-            if not finite_json(row):
-                raise HTTPException(status_code=400, detail=f"第 {index} 行包含非有限数值")
-            if missing_reference(label):
-                label = None
-            error = reference_error(project.task_type, label, row.get("input"))
-        else:
-            error = validate_evaluation_label(project.task_type, label, row.get("input"))
-        if error:
-            raise HTTPException(status_code=400, detail=f"第 {index} 行：{error}")
-        normalized.append(
-            {
-                "sample_id": sample_id,
-                "label": label,
-                "metadata": {field: row.get(field) for field in meta_names if reference_policy == "required" or field in row},
-                "record": row,
-            }
-        )
-    if duplicates:
-        raise HTTPException(status_code=400, detail=f"数据集存在重复样本 ID（{len(set(duplicates))} 个）: {sorted(set(duplicates))[:10]}")
-    if not normalized:
-        raise HTTPException(status_code=400, detail="数据集没有有效样本")
 
     dataset_id = new_id("ds")
     work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.DATASETS_DIR / dataset_id)
@@ -676,6 +648,184 @@ def preview_dataset(dataset_id: str, limit: int = Query(default=20, ge=1, le=100
     except OSError:
         rows = []
     return {"dataset": dataset_dict(dataset), "rows": rows}
+
+
+# ---------------------------------------------------------------------------
+# Data assets (workspace-level raw imports) + project references
+# ---------------------------------------------------------------------------
+
+async def _read_asset_input(request: Request) -> tuple[str, dict[str, Any], dict[str, Any], bytes | None, str, str]:
+    """Returns (source_type, source_config, field_mapping, raw_bytes, filename, name/description handled by caller)."""
+    content_type = request.headers.get("content-type", "")
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="上传资产需要文件字段 file")
+        raw = await upload.read()
+        filename = getattr(upload, "filename", "") or "asset.jsonl"
+        try:
+            mapping = parse_field_mapping(form.get("field_mapping") or "")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        suffix = Path(filename).suffix.lower() or ".jsonl"
+        return "upload", {"filename": filename, "suffix": suffix}, mapping, raw, filename, str(form.get("name") or "").strip()
+    try:
+        payload = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="资产请求需要 multipart 文件或 JSON http 配置")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="资产 JSON 必须是对象")
+    cfg = payload.get("source_config") or {}
+    if not isinstance(cfg, dict) or not str(cfg.get("url") or "").strip():
+        raise HTTPException(status_code=400, detail="http 资产必须配置 source_config.url")
+    try:
+        mapping = parse_field_mapping(payload.get("field_mapping"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return "http", cfg, mapping, None, "", str(payload.get("name") or "").strip()
+
+
+@router.post("/assets/preview")
+async def preview_asset(request: Request):
+    content_type = request.headers.get("content-type", "")
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="预览需要上传文件或 http JSON 配置")
+        raw = await upload.read()
+        filename = getattr(upload, "filename", "") or "asset.jsonl"
+        try:
+            rows, fmt = parse_tabular(raw, filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"资产解析失败: {exc}")
+    else:
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="预览需要 multipart 文件或 JSON http 配置")
+        cfg = (payload or {}).get("source_config") or payload or {}
+        try:
+            rows = await fetch_http_rows(cfg)
+        except (ProviderError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        fmt = "jsonl"
+    fields = list(dict.fromkeys(key for row in rows for key in row))
+    return {"fields": fields, "sample_rows": rows[:20], "row_count": len(rows), "format": fmt}
+
+
+@router.post("/assets", status_code=201)
+async def create_asset(request: Request, db: DbSession = Depends(get_db)):
+    source_type, cfg, mapping, raw, filename, name = await _read_asset_input(request)
+    if not name:
+        raise HTTPException(status_code=400, detail="资产名称不能为空")
+    description = ""
+    fmt = "jsonl"
+    checksum = ""
+    if source_type == "upload":
+        try:
+            _, fmt = parse_tabular(raw, filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"资产解析失败: {exc}")
+        checksum = hashlib.sha256(raw).hexdigest()
+        content_type = request.headers.get("content-type", "")
+        if content_type.startswith("multipart/form-data"):
+            form = await request.form()
+            description = str(form.get("description") or "")
+    else:
+        try:
+            payload = await request.json()
+            description = str(payload.get("description") or "")
+        except ValueError:
+            description = ""
+    asset = DataAsset(
+        id=new_id("ast"), name=name, description=description, source_type=source_type,
+        source_config=cfg, field_mapping=mapping, format=fmt, checksum=checksum,
+        status="pending", created_at=now_utc(), updated_at=now_utc(),
+    )
+    db.add(asset)
+    db.commit()
+    db.refresh(asset)
+    if source_type == "upload":
+        work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.ASSETS_DIR / asset.id)
+        (work_dir / f"source{cfg.get('suffix') or '.jsonl'}").write_bytes(raw)
+    snapshot = asset_dict(asset)
+    asyncio.create_task(materialize_asset(asset.id))
+    return snapshot
+
+
+@router.get("/assets")
+def list_assets(limit: int = Query(default=100, ge=1, le=300), db: DbSession = Depends(get_db)):
+    assets = db.scalars(select(DataAsset).order_by(DataAsset.created_at.desc()).limit(limit)).all()
+    return [asset_dict(a) for a in assets]
+
+
+@router.get("/assets/{asset_id}")
+def get_asset(asset_id: str, db: DbSession = Depends(get_db)):
+    return asset_dict(_get_or_404(db, DataAsset, asset_id, "数据资产"))
+
+
+@router.get("/assets/{asset_id}/preview")
+def preview_asset_rows(
+    asset_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: DbSession = Depends(get_db),
+):
+    asset = _get_or_404(db, DataAsset, asset_id, "数据资产")
+    if asset.status != "ready":
+        raise HTTPException(status_code=409, detail="数据资产尚未就绪，无法预览")
+    root = config.WORKSPACE_DIR.resolve() / config.ASSETS_DIR
+    directory = config.WORKSPACE_DIR / config.ASSETS_DIR / asset.id
+    if directory.resolve() != root / asset.id or directory.parent.resolve() != root:
+        raise HTTPException(status_code=409, detail="数据资产文件不在所属工作区内，拒绝读取")
+    try:
+        rows = read_jsonl(Path(asset.artifact_path))
+    except OSError:
+        raise HTTPException(status_code=404, detail="数据资产文件不存在")
+    return {"asset": asset_dict(asset), "rows": rows[offset:offset + limit], "total": len(rows), "offset": offset, "limit": limit}
+
+
+@router.post("/datasets/from-asset", status_code=201)
+def create_dataset_from_asset(payload: DatasetFromAsset, db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, payload.project_id, "项目")
+    asset = _get_or_404(db, DataAsset, payload.asset_id, "数据资产")
+    if asset.status != "ready":
+        raise HTTPException(status_code=409, detail=f"数据资产尚未就绪（状态: {asset.status}）")
+    try:
+        records = [row["record"] for row in read_jsonl(Path(asset.artifact_path))]
+    except OSError:
+        raise HTTPException(status_code=409, detail="数据资产文件不存在")
+    mapping = asset.field_mapping or {}
+    sample_id_field = mapping.get("sample_id_field", "sample_id")
+    label_field = mapping.get("label_field", "label")
+    try:
+        normalized, fields, meta_names = normalize_dataset_rows(
+            records,
+            sample_id_field=sample_id_field,
+            label_field=label_field,
+            metadata_fields=payload.metadata_fields,
+            task_type=project.task_type,
+            reference_policy=payload.reference_policy,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    dataset_id = new_id("ds")
+    work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.DATASETS_DIR / dataset_id)
+    write_jsonl(work_dir / "source.jsonl", records)
+    artifact = work_dir / "rows.jsonl"
+    write_jsonl(artifact, normalized)
+    dataset = Dataset(
+        id=dataset_id, project_id=project.id, asset_id=asset.id, name=payload.name.strip(),
+        description=payload.description, filename=(asset.source_config or {}).get("filename") or asset.name,
+        format=asset.format, row_count=len(normalized), sample_id_field=sample_id_field, label_field=label_field,
+        reference_policy=payload.reference_policy, metadata_fields=meta_names, metadata_available=meta_names,
+        fields=fields, checksum=asset.checksum, artifact_path=str(artifact), created_at=now_utc(),
+    )
+    db.add(dataset)
+    db.commit()
+    return dataset_dict(dataset)
 
 
 # ---------------------------------------------------------------------------
@@ -866,6 +1016,105 @@ def preview_result(
 
 
 # ---------------------------------------------------------------------------
+# Annotation jobs (agent / human derived result sets)
+# ---------------------------------------------------------------------------
+
+@router.post("/annotations", status_code=201)
+def create_annotation_job(payload: AnnotationJobCreate, db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, payload.project_id, "项目")
+    dataset = _get_or_404(db, Dataset, payload.dataset_id, "数据集")
+    if dataset.project_id != project.id:
+        raise HTTPException(status_code=400, detail="数据集不属于当前项目")
+    try:
+        params = validate_annotation_params(payload.rubric, payload.rule_version, payload.min_score, payload.max_score, payload.pass_threshold)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if payload.source_result_set_id:
+        src = _get_or_404(db, ResultSet, payload.source_result_set_id, "标注上下文结果集")
+        if src.project_id != project.id or src.dataset_id != dataset.id:
+            raise HTTPException(status_code=400, detail="标注上下文结果集必须属于当前项目且使用同一数据集")
+        if src.status != "ready":
+            raise HTTPException(status_code=400, detail="标注上下文结果集尚未就绪")
+    if payload.session_id:
+        _get_or_404(db, SessionModel, payload.session_id, "会话")
+    job = AnnotationJob(
+        id=new_id("ann"), project_id=project.id, dataset_id=dataset.id, name=payload.name.strip(),
+        annotator_type=payload.annotator_type, rubric=params["rubric"], rule_version=params["rule_version"],
+        min_score=params["min_score"], max_score=params["max_score"], pass_threshold=params["pass_threshold"],
+        output_schema=payload.output_schema, source_result_set_id=payload.source_result_set_id,
+        agent_profile_id="qoder", status="pending", revision=0, revisions=[],
+        session_id=payload.session_id, created_at=now_utc(), updated_at=now_utc(),
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    return annotation_job_dict(job)
+
+
+@router.get("/annotations")
+def list_annotation_jobs(project_id: str | None = None, dataset_id: str | None = None, db: DbSession = Depends(get_db)):
+    stmt = select(AnnotationJob).order_by(AnnotationJob.created_at.desc())
+    if project_id:
+        stmt = stmt.where(AnnotationJob.project_id == project_id)
+    if dataset_id:
+        stmt = stmt.where(AnnotationJob.dataset_id == dataset_id)
+    return [annotation_job_dict(j) for j in db.scalars(stmt).all()]
+
+
+@router.get("/annotations/{job_id}")
+def get_annotation_job(job_id: str, db: DbSession = Depends(get_db)):
+    return annotation_job_dict(_get_or_404(db, AnnotationJob, job_id, "标注作业"))
+
+
+@router.post("/annotations/{job_id}/run")
+async def run_annotation_job(job_id: str, db: DbSession = Depends(get_db)):
+    job = _get_or_404(db, AnnotationJob, job_id, "标注作业")
+    if job.annotator_type != "agent":
+        raise HTTPException(status_code=400, detail="人工标注作业请使用导入入口")
+    if job.status == "running":
+        raise HTTPException(status_code=409, detail="标注作业正在运行")
+    snapshot = annotation_job_dict(job)
+    asyncio.create_task(execute_annotation_job(job.id))
+    return snapshot
+
+
+@router.post("/annotations/{job_id}/import", status_code=201)
+async def import_annotation_job_scores(job_id: str, file: UploadFile = File(...), db: DbSession = Depends(get_db)):
+    job = _get_or_404(db, AnnotationJob, job_id, "标注作业")
+    if job.annotator_type != "human":
+        raise HTTPException(status_code=400, detail="Agent 标注作业请使用运行入口")
+    if job.status == "running":
+        raise HTTPException(status_code=409, detail="标注作业正在运行")
+    max_upload = 5 * 1024 * 1024
+    data = await file.read(max_upload + 1)
+    if len(data) > max_upload:
+        raise HTTPException(status_code=413, detail="标注文件不能超过 5 MiB")
+    try:
+        submitted, _ = parse_tabular(data, file.filename or "annotations.jsonl")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"标注文件无效：{exc}") from exc
+    project = _get_or_404(db, Project, job.project_id, "项目")
+    dataset = _get_or_404(db, Dataset, job.dataset_id, "数据集")
+    dataset_rows = read_jsonl(Path(dataset.artifact_path))
+    try:
+        raw_rows = import_annotation_scores(job, dataset_rows, submitted)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    rs, revision, provenance = materialize_annotation_result(job, project, dataset_rows, raw_rows, annotator="human")
+    db.add(rs)
+    record_annotation_revision(job, rs, revision, provenance)
+    db.commit()
+    db.refresh(rs)
+    await emit(job.session_id, "result_set.status", {
+        "result_set_id": rs.id, "name": rs.name, "status": rs.status,
+        "row_count": rs.row_count, "summary": rs.summary or {}, "error": None,
+    })
+    response = annotation_job_dict(job)
+    await emit(job.session_id, "annotation_job.status", response)
+    return {"job": response, "result_set": result_set_dict(rs)}
+
+
+# ---------------------------------------------------------------------------
 # Runs
 # ---------------------------------------------------------------------------
 
@@ -901,6 +1150,21 @@ async def create_run(payload: RunCreate, db: DbSession = Depends(get_db)):
             specs = normalize_metric_specs(project.task_type, payload.metric_specs)
     except MetricError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    if plan is not None:
+        for dim in plan["dimensions"]:
+            for key in ("prediction_source", "reference_source", "annotation_source"):
+                rs_id = dim.get(key)
+                if not rs_id:
+                    continue
+                src = db.get(ResultSet, rs_id)
+                if src is None:
+                    raise HTTPException(status_code=400, detail=f"维度 {dim['id']} 的 {key} 结果集不存在: {rs_id}")
+                if src.project_id != project.id or src.dataset_id != dataset.id:
+                    raise HTTPException(status_code=400, detail=f"维度 {dim['id']} 的 {key} 必须属于当前项目且使用同一数据集")
+                if src.status != "ready":
+                    raise HTTPException(status_code=400, detail=f"维度 {dim['id']} 的 {key} 结果集尚未就绪")
+                if key == "annotation_source" and src.provider_type != "annotation":
+                    raise HTTPException(status_code=400, detail=f"维度 {dim['id']} 的 annotation_source 必须是标注作业派生的结果集")
     session_id = payload.session_id or None
     if session_id:
         _get_or_404(db, SessionModel, session_id, "会话")

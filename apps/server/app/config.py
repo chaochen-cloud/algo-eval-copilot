@@ -21,6 +21,8 @@ SERVER_DIR: Path = Path(__file__).resolve().parents[1]
 
 PROJECTS_DIR = "projects"
 DATASETS_DIR = "datasets"
+ASSETS_DIR = "assets"
+ANNOTATIONS_DIR = "annotations"
 RESULTS_DIR = "results"
 RUNS_DIR = "runs"
 REPORTS_DIR = "reports"

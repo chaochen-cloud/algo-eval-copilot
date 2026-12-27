@@ -21,6 +21,32 @@ def rule_dimension(ident, method, scope):
     return {"id": ident, "name": ident, "method": method, "scope": scope, "rubric": "按清晰度评分", "rule_version": "v1", "min_score": 0, "max_score": 10, "pass_threshold": 7}
 
 
+async def wait_annotation(client, job_id, timeout=10.0):
+    async def done():
+        data = (await client.get(f"/api/annotations/{job_id}")).json()
+        return data if data["status"] in ("ready", "failed") else None
+
+    return await wait_until(done, timeout=timeout)
+
+
+async def create_annotation_job(client, project, dataset, result_set_id=None, *, annotator="agent", name="标注作业", rubric="按清晰度评分"):
+    response = await client.post("/api/annotations", json={
+        "project_id": project["id"], "dataset_id": dataset["id"], "name": name,
+        "annotator_type": annotator, "rubric": rubric, "rule_version": "v1",
+        "min_score": 0, "max_score": 10, "pass_threshold": 7, "source_result_set_id": result_set_id,
+    })
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def run_agent_annotation(client, project, dataset, result_set_id, **kwargs):
+    job = await create_annotation_job(client, project, dataset, result_set_id, annotator="agent", **kwargs)
+    assert (await client.post(f"/api/annotations/{job['id']}/run")).status_code == 200
+    job = await wait_annotation(client, job["id"])
+    assert job["status"] == "ready", job
+    return job, job["revisions"][-1]["result_set_id"]
+
+
 async def test_combination_workflow_revision_and_atomic_human_import(client, monkeypatch):
     import asyncio
     from unittest.mock import AsyncMock
@@ -41,9 +67,10 @@ async def test_combination_workflow_revision_and_atomic_human_import(client, mon
     result = await upload_structured_result(client, project, dataset, [{"sample_id": key, "prediction": value} for key, value in (("labeled", "ok"), ("unlabeled", "yes"), ("other", "no"), ("outside", "skip"))])
     payload = {"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "slice_fields": ["topic"]}
     assert (await client.post("/api/runs", json={**payload, "metric_specs": [{"type": "generation"}]})).status_code == 400
+    _, annotation_source = await run_agent_annotation(client, project, dataset, result["id"], name="Judge 标注")
     dimensions = [
         {"id": "reference", "name": "参考值", "method": "reference", "scope": {"kind": "all"}, "metric": {"type": "generation"}},
-        rule_dimension("judge", "agent", {"kind": "no_reference"}),
+        {**rule_dimension("judge", "agent", {"kind": "no_reference"}), "annotation_source": annotation_source},
         rule_dimension("review", "human", {"kind": "metadata", "field": "topic", "value": "web"}),
     ]
     response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": dimensions}})
@@ -58,7 +85,8 @@ async def test_combination_workflow_revision_and_atomic_human_import(client, mon
     assert agent["counts"]["failed"] == 1 and human["counts"]["pending"] == 3
     score.assert_awaited_once()
     sent = score.await_args.args[0]
-    assert sent[0] == {"key": "unlabeled", "rule_only": True, "input": {"question": "解释一下"}, "prediction": "yes"}
+    unlabeled_payload = next(item for item in sent if item["key"] == "unlabeled")
+    assert unlabeled_payload == {"key": "unlabeled", "rule_only": True, "input": {"question": "解释一下"}, "prediction": "yes"}
     assert "NO_JUDGE" not in str(sent) and all("references" not in item for item in sent)
     assert (await client.get(f"/api/runs/{run['id']}/compare")).status_code == 400
     old_report = (await client.post("/api/reports", json={"project_id": project["id"], "run_id": run["id"]})).json()

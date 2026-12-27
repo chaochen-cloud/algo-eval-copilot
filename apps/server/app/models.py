@@ -93,11 +93,57 @@ class PermissionRequest(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class DataAsset(Base):
+    __tablename__ = "data_assets"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ast"))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    source_type: Mapped[str] = mapped_column(String(16), default="upload")
+    source_config: Mapped[dict] = mapped_column(JSON, default=dict)
+    field_mapping: Mapped[dict] = mapped_column(JSON, default=dict)
+    fields: Mapped[list] = mapped_column(JSON, default=list)
+    row_count: Mapped[int] = mapped_column(Integer, default=0)
+    format: Mapped[str] = mapped_column(String(16), default="jsonl")
+    checksum: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(24), default="pending")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artifact_path: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class AnnotationJob(Base):
+    __tablename__ = "annotation_jobs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ann"))
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("datasets.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    annotator_type: Mapped[str] = mapped_column(String(16), default="agent")
+    rubric: Mapped[str] = mapped_column(Text, default="")
+    rule_version: Mapped[str] = mapped_column(String(80), default="v1")
+    min_score: Mapped[float] = mapped_column(Float, default=0.0)
+    max_score: Mapped[float] = mapped_column(Float, default=10.0)
+    pass_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    output_schema: Mapped[dict] = mapped_column(JSON, default=dict)
+    source_result_set_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    agent_profile_id: Mapped[str] = mapped_column(String(60), default="qoder")
+    status: Mapped[str] = mapped_column(String(24), default="pending")
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    revisions: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    session_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ds"))
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    asset_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     filename: Mapped[str] = mapped_column(String(260), default="")
@@ -126,6 +172,8 @@ class ResultSet(Base):
     provider_config: Mapped[dict] = mapped_column(JSON, default=dict)
     sample_id_field: Mapped[str] = mapped_column(String(80), default="sample_id")
     value_field: Mapped[str] = mapped_column(String(80), default="prediction")
+    annotation_job_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    annotation_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(24), default="pending")
     row_count: Mapped[int] = mapped_column(Integer, default=0)
     summary: Mapped[dict] = mapped_column(JSON, default=dict)

@@ -31,7 +31,44 @@ class ProviderError(Exception):
 # Tabular parsing
 # ---------------------------------------------------------------------------
 
+def _parse_xlsx(data: bytes | str) -> tuple[list[dict[str, Any]], str]:
+    if isinstance(data, str):
+        raise ValueError("xlsx 文件需要二进制内容")
+    from openpyxl import load_workbook
+
+    try:
+        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as exc:
+        raise ValueError(f"xlsx 文件无法解析: {exc}") from exc
+    try:
+        sheet = workbook.worksheets[0] if workbook.worksheets else None
+        if sheet is None:
+            raise ValueError("xlsx 没有工作表")
+        headers: list[str] | None = None
+        rows: list[dict[str, Any]] = []
+        for raw in sheet.iter_rows(values_only=True):
+            if headers is None:
+                if all(cell is None or str(cell).strip() == "" for cell in raw):
+                    continue
+                headers = [str(cell).strip() if cell is not None else "" for cell in raw]
+                if not any(headers):
+                    raise ValueError("xlsx 缺少表头")
+                continue
+            if all(cell is None for cell in raw):
+                continue
+            row = {headers[i]: raw[i] if i < len(raw) else None for i in range(len(headers)) if headers[i]}
+            if any(value is not None for value in row.values()):
+                rows.append(row)
+        if not rows:
+            raise ValueError("xlsx 没有有效数据行")
+        return rows, "xlsx"
+    finally:
+        workbook.close()
+
+
 def parse_tabular(data: bytes | str, filename: str = "") -> tuple[list[dict[str, Any]], str]:
+    if filename.lower().endswith(".xlsx"):
+        return _parse_xlsx(data)
     text = data.decode("utf-8-sig", errors="replace") if isinstance(data, bytes) else data
     if not text.strip():
         raise ValueError("文件内容为空")
@@ -293,6 +330,74 @@ def _resolve_headers(cfg: dict[str, Any]) -> dict[str, str]:
     return headers
 
 
+async def _http_request_with_retry(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str],
+    timeout: float,
+    retries: int,
+    json_body: Any = None,
+) -> httpx.Response:
+    last_exc: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            response = await client.request(method, url, json=json_body, headers=headers, timeout=timeout)
+            if response.status_code >= 500:
+                last_exc = ProviderError(f"HTTP {response.status_code}: {truncate(response.text, 200)}")
+            elif response.status_code >= 400:
+                raise ProviderError(f"HTTP {response.status_code}: {truncate(response.text, 300)}")
+            else:
+                return response
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = ProviderError(f"HTTP 请求失败: {exc}")
+        if attempt < retries:
+            await asyncio.sleep(min(0.4 * (2 ** attempt), 3.0))
+    raise last_exc or ProviderError("HTTP 请求失败")
+
+
+async def fetch_http_rows(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """Pull tabular rows from an HTTP endpoint (asset import); GET by default."""
+    url = str(cfg.get("url") or "").strip()
+    if not url:
+        raise ProviderError("http 数据来源缺少 url 配置")
+    method = str(cfg.get("method") or "GET").upper()
+    if method not in ("GET", "POST"):
+        raise ProviderError("http.method 仅支持 GET / POST")
+    timeout = float(cfg.get("timeout_seconds") or 60)
+    retries = max(0, int(cfg.get("retries", 1)))
+    headers = _resolve_headers(cfg)
+    body = cfg.get("body") if method == "POST" else None
+    response_field = str(cfg.get("response_field") or "").strip()
+    async with httpx.AsyncClient() as client:
+        response = await _http_request_with_retry(client, method, url, headers=headers, timeout=timeout, retries=retries, json_body=body)
+    if response_field:
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise ProviderError(f"响应不是合法 JSON: {exc}") from exc
+        rows = data.get(response_field) if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            raise ProviderError(f"响应字段 {response_field} 必须是数组")
+    else:
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            rows = next((data[key] for key in ("results", "rows", "data", "samples") if isinstance(data.get(key), list)), None)
+            if rows is None:
+                raise ProviderError("JSON 响应必须是数组或包含 results/rows/data/samples 数组的对象")
+        elif isinstance(data, list):
+            rows = data
+        else:
+            rows, _ = parse_tabular(response.text, "response.jsonl")
+    if not rows or any(not isinstance(item, dict) for item in rows):
+        raise ProviderError("HTTP 数据来源没有有效的对象行")
+    return rows
+
+
 async def run_http_provider(rs: ResultSet, dataset: Dataset, dataset_rows: list[dict[str, Any]], work_dir: Path) -> list[dict[str, Any]]:
     cfg = rs.provider_config or {}
     url = str(cfg.get("url") or "").strip()
@@ -310,21 +415,7 @@ async def run_http_provider(rs: ResultSet, dataset: Dataset, dataset_rows: list[
     log_lines: list[str] = []
 
     async def request_with_retry(client: httpx.AsyncClient, payload: dict[str, Any]) -> httpx.Response:
-        last_exc: Exception | None = None
-        for attempt in range(retries + 1):
-            try:
-                response = await client.post(url, json=payload, headers=headers, timeout=timeout)
-                if response.status_code >= 500:
-                    last_exc = ProviderError(f"HTTP {response.status_code}: {truncate(response.text, 200)}")
-                elif response.status_code >= 400:
-                    raise ProviderError(f"HTTP {response.status_code}: {truncate(response.text, 300)}")
-                else:
-                    return response
-            except (httpx.TimeoutException, httpx.TransportError) as exc:
-                last_exc = ProviderError(f"HTTP 请求失败: {exc}")
-            if attempt < retries:
-                await asyncio.sleep(min(0.4 * (2 ** attempt), 3.0))
-        raise last_exc or ProviderError("HTTP 请求失败")
+        return await _http_request_with_retry(client, "POST", url, headers=headers, timeout=timeout, retries=retries, json_body=payload)
 
     def sample_payload(row: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -415,6 +506,8 @@ async def materialize_result_set(result_set_id: str) -> None:
             raw_rows = await run_command_provider(rs, dataset, dataset_rows, work_dir)
         elif provider_type == "http":
             raw_rows = await run_http_provider(rs, dataset, dataset_rows, work_dir)
+        elif provider_type == "annotation":
+            raise ProviderError("标注派生结果集由标注作业物化，不走 command / HTTP 入口")
         else:
             raise ProviderError(f"不支持的结果来源类型: {provider_type}")
     except Exception as exc:

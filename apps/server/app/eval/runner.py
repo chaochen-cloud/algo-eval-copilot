@@ -106,6 +106,16 @@ async def execute_run(run_id: str) -> None:
             dataset_path = Path(dataset.artifact_path)
             results_path = Path(result_set.artifact_path)
             slice_fields = list(run.slice_fields or [])
+            source_artifacts: dict[str, str] = {}
+            source_provenance: dict[str, dict] = {}
+            if combination:
+                source_ids = {dim[key] for dim in combination.get("dimensions", []) for key in ("prediction_source", "reference_source", "annotation_source") if dim.get(key)}
+                for rs_id in source_ids:
+                    src = db.get(ResultSet, rs_id)
+                    if src is None or src.status != "ready":
+                        raise RuntimeError(f"维度来源结果集不可用: {rs_id}")
+                    source_artifacts[rs_id] = src.artifact_path
+                    source_provenance[rs_id] = (src.provider_config or {}).get("provenance") or {}
 
         dataset_rows = read_jsonl(dataset_path)
         result_rows = read_jsonl(results_path)
@@ -113,8 +123,12 @@ async def execute_run(run_id: str) -> None:
         result_metadata: dict[str, dict] = {str(r["sample_id"]): r["metadata"] for r in result_rows if isinstance(r.get("metadata"), dict)}
 
         if combination:
+            source_maps = {rs_id: {str(r["sample_id"]): r.get("value") for r in read_jsonl(Path(path))} for rs_id, path in source_artifacts.items()}
             work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.RUNS_DIR / run_id)
-            rows, results, slices, summary = await run_combination(task_type, combination, dataset_rows, result_map, slice_fields, work_dir, result_metadata=result_metadata)
+            rows, results, slices, summary = await run_combination(
+                task_type, combination, dataset_rows, result_map, slice_fields, work_dir,
+                source_maps=source_maps, source_provenance=source_provenance, result_metadata=result_metadata,
+            )
             samples_path = work_dir / "samples-r1.jsonl"
             write_jsonl(samples_path, rows)
             with SessionLocal() as db:

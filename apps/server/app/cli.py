@@ -172,6 +172,9 @@ def _print_run(run: dict[str, Any], as_json: bool = False) -> None:
         for dimension in combination.get("dimensions") or []:
             dimension_id = dimension["id"]
             print(f"  - {dimension['name']} ({dimension_id}, {dimension['method']})")
+            sources = [f"{key}={dimension[key]}" for key in ("prediction_source", "reference_source", "annotation_source") if dimension.get(key)]
+            if sources:
+                print("    来源: " + ", ".join(sources))
             result = results.get(dimension_id) or {}
             if counts := result.get("counts"):
                 print(
@@ -341,6 +344,122 @@ def cmd_projects(args: argparse.Namespace) -> int:
     return 0
 
 
+def _wait_asset(asset_id: str, timeout: float = 300.0) -> dict[str, Any]:
+    import time
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        asset = _request("GET", f"/api/assets/{asset_id}")
+        if asset["status"] in ("ready", "failed"):
+            return asset
+        time.sleep(0.5)
+    raise CliError(f"数据资产准备超时: {asset_id}")
+
+
+def cmd_assets(args: argparse.Namespace) -> int:
+    if args.assets_cmd == "list":
+        assets = _request("GET", "/api/assets")
+        if args.json:
+            _print_json(assets)
+        else:
+            for a in assets:
+                print(f"{a['id']}  {a['name']}  status={a['status']}  source={a['source_type']}  rows={a['row_count']}  format={a['format']}")
+        return 0
+    if args.assets_cmd == "show":
+        _print_json(_request("GET", f"/api/assets/{args.asset_id}"))
+        return 0
+    if args.assets_cmd == "preview":
+        if args.file:
+            file_path = Path(args.file).expanduser()
+            if not file_path.is_file():
+                raise CliError(f"文件不存在: {file_path}")
+            preview = _multipart_post("/api/assets/preview", {}, file_path)
+        else:
+            config = _load_json_arg(args.config, "assets preview --config")
+            preview = _request("POST", "/api/assets/preview", payload={"source_config": config})
+        _print_json(preview)
+        return 0
+    if args.assets_cmd == "import-upload":
+        file_path = Path(args.file).expanduser()
+        if not file_path.is_file():
+            raise CliError(f"文件不存在: {file_path}")
+        fields = {"name": args.name, "description": args.description or ""}
+        if args.field_mapping:
+            fields["field_mapping"] = json.dumps(_load_json_arg(args.field_mapping, "assets --field-mapping"), ensure_ascii=False)
+        asset = _multipart_post("/api/assets", fields, file_path)
+    else:  # import-http
+        config = _load_json_arg(args.config, "assets import-http --config")
+        payload = {"name": args.name, "description": args.description or "", "source_type": "http", "source_config": config}
+        if args.field_mapping:
+            payload["field_mapping"] = _load_json_arg(args.field_mapping, "assets --field-mapping")
+        asset = _request("POST", "/api/assets", payload=payload)
+    print(f"已创建数据资产: {asset['id']}  {asset['name']}  status={asset['status']}")
+    if args.no_wait:
+        return 0
+    asset = _wait_asset(asset["id"])
+    if asset["status"] != "ready":
+        raise CliError(f"数据资产准备失败: {asset.get('error')}")
+    print(f"数据资产就绪: {asset['id']}  rows={asset['row_count']}  fields={', '.join(asset['fields'])}")
+    return 0
+
+
+def cmd_annotations(args: argparse.Namespace) -> int:
+    if args.annotations_cmd == "list":
+        jobs = _request("GET", "/api/annotations", params={"project_id": args.project or _env_project(), "dataset_id": args.dataset})
+        if args.json:
+            _print_json(jobs)
+        else:
+            for j in jobs:
+                print(f"{j['id']}  {j['name']}  type={j['annotator_type']}  status={j['status']}  revision={j['revision']}  dataset={j['dataset_id']}")
+        return 0
+    if args.annotations_cmd == "show":
+        _print_json(_request("GET", f"/api/annotations/{args.job_id}"))
+        return 0
+    if args.annotations_cmd == "create":
+        dataset = _request("GET", f"/api/datasets/{args.dataset}")
+        project_id = args.project or _env_project() or dataset["project_id"]
+        payload = {
+            "project_id": project_id, "dataset_id": args.dataset, "name": args.name,
+            "annotator_type": args.annotator_type, "rubric": args.rubric, "rule_version": args.rule_version,
+            "min_score": args.min_score, "max_score": args.max_score,
+            "pass_threshold": args.pass_threshold, "source_result_set_id": args.source_result_set,
+            "session_id": _env_session(),
+        }
+        job = _request("POST", "/api/annotations", payload=payload)
+        print(f"已创建标注作业: {job['id']}  {job['name']}  type={job['annotator_type']}  status={job['status']}")
+        if args.json:
+            _print_json(job)
+        return 0
+    if args.annotations_cmd == "run":
+        job = _request("POST", f"/api/annotations/{args.job_id}/run")
+        print(f"标注作业已发起: {job['id']}  status={job['status']}")
+        if args.no_wait:
+            return 0
+        import time
+
+        deadline = time.time() + 900
+        while time.time() < deadline:
+            job = _request("GET", f"/api/annotations/{job['id']}")
+            if job["status"] in ("ready", "failed"):
+                break
+            time.sleep(0.5)
+        if job["status"] != "ready":
+            raise CliError(f"标注作业失败: {job.get('error')}")
+        print(f"标注作业就绪: revision={job['revision']}  派生结果集={job['revisions'][-1]['result_set_id']}")
+        if args.json:
+            _print_json(job)
+        return 0
+    # import
+    file_path = Path(args.file).expanduser()
+    if not file_path.is_file():
+        raise CliError(f"文件不存在: {file_path}")
+    result = _multipart_post(f"/api/annotations/{args.job_id}/import", {}, file_path)
+    print(f"人工标注已导入: revision={result['job']['revision']}  派生结果集={result['result_set']['id']}")
+    if args.json:
+        _print_json(result)
+    return 0
+
+
 def cmd_datasets(args: argparse.Namespace) -> int:
     if args.datasets_cmd == "list":
         datasets = _request("GET", "/api/datasets", params={"project_id": args.project or _env_project()})
@@ -366,6 +485,21 @@ def cmd_datasets(args: argparse.Namespace) -> int:
             print("预览:")
             for row in dataset.get("preview_rows", []):
                 print(json.dumps(row.get("record", row), ensure_ascii=False))
+        return 0
+    if args.datasets_cmd == "create-from-asset":
+        project = args.project or _env_project()
+        if not project:
+            raise CliError("从资产创建数据集需要 --project 或环境变量 EVAL_PROJECT_ID")
+        payload = {
+            "project_id": project, "asset_id": args.asset, "name": args.name,
+            "description": args.description or "", "reference_policy": args.reference_policy,
+        }
+        if args.metadata_fields:
+            payload["metadata_fields"] = [f.strip() for f in args.metadata_fields.split(",") if f.strip()]
+        dataset = _request("POST", "/api/datasets/from-asset", payload=payload)
+        print(f"已从资产创建数据集: {dataset['id']}  {dataset['name']}  rows={dataset['row_count']}  asset={dataset['asset_id']}")
+        if args.json:
+            _print_json(dataset)
         return 0
     # upload
     file_path = Path(args.file).expanduser()
@@ -646,6 +780,78 @@ def build_parser() -> argparse.ArgumentParser:
     )
     x.add_argument("--metadata-fields", default="", help="逗号分隔，留空则使用除 ID/标注外的全部字段")
     x.set_defaults(func=cmd_datasets)
+    x = dsub.add_parser("create-from-asset", help="从已就绪的数据资产创建项目数据集（做任务级标注校验）")
+    x.add_argument("--asset", required=True)
+    x.add_argument("--name", required=True)
+    x.add_argument("--description", default="")
+    x.add_argument("--project")
+    x.add_argument("--reference-policy", choices=["required", "optional"], default="required")
+    x.add_argument("--metadata-fields", default="", help="逗号分隔，留空则使用除 ID/标注外的全部字段")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_datasets)
+
+    # assets
+    p = sub.add_parser("assets", help="管理工作区级数据资产（原始导入）")
+    asub = p.add_subparsers(dest="assets_cmd", required=True)
+    x = asub.add_parser("list", help="列出数据资产")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_assets)
+    x = asub.add_parser("show", help="查看数据资产详情")
+    x.add_argument("asset_id")
+    x.set_defaults(func=cmd_assets)
+    x = asub.add_parser("preview", help="预览文件字段（不落库）")
+    x.add_argument("--file", help="本地表格文件（csv/xlsx/json/jsonl）")
+    x.add_argument("--config", help="http 拉取配置 JSON 或 @文件（与 --file 二选一）")
+    x.set_defaults(func=cmd_assets)
+    x = asub.add_parser("import-upload", help="上传本地表格创建数据资产")
+    x.add_argument("file")
+    x.add_argument("--name", required=True)
+    x.add_argument("--description", default="")
+    x.add_argument("--field-mapping", help='字段映射 JSON 或 @文件，如 {"sample_id_field":"id","label_field":"label","metadata_fields":["channel"]}')
+    x.add_argument("--no-wait", action="store_true")
+    x.set_defaults(func=cmd_assets)
+    x = asub.add_parser("import-http", help="从 HTTP 接口拉取创建数据资产")
+    x.add_argument("--name", required=True)
+    x.add_argument("--description", default="")
+    x.add_argument("--config", required=True, help='http 配置 JSON 或 @文件，如 {"url":"http://…","method":"GET","response_field":"results"}')
+    x.add_argument("--field-mapping", help="字段映射 JSON 或 @文件")
+    x.add_argument("--no-wait", action="store_true")
+    x.set_defaults(func=cmd_assets)
+
+    # annotations
+    p = sub.add_parser("annotations", help="管理标注作业（agent / human 派生结果集）")
+    nsub = p.add_subparsers(dest="annotations_cmd", required=True)
+    x = nsub.add_parser("list", help="列出标注作业")
+    x.add_argument("--project")
+    x.add_argument("--dataset")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_annotations)
+    x = nsub.add_parser("show", help="查看标注作业详情")
+    x.add_argument("job_id")
+    x.set_defaults(func=cmd_annotations)
+    x = nsub.add_parser("create", help="创建标注作业")
+    x.add_argument("--dataset", required=True)
+    x.add_argument("--name", required=True)
+    x.add_argument("--annotator-type", choices=["agent", "human"], default="agent")
+    x.add_argument("--rubric", required=True)
+    x.add_argument("--rule-version", default="v1")
+    x.add_argument("--min-score", type=float, default=0)
+    x.add_argument("--max-score", type=float, default=10)
+    x.add_argument("--pass-threshold", type=float)
+    x.add_argument("--source-result-set", help="agent 标注的预测上下文结果集 ID")
+    x.add_argument("--project")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_annotations)
+    x = nsub.add_parser("run", help="运行 agent 标注作业（产生新修订派生集）")
+    x.add_argument("job_id")
+    x.add_argument("--no-wait", action="store_true")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_annotations)
+    x = nsub.add_parser("import", help="为 human 标注作业导入评分文件")
+    x.add_argument("job_id")
+    x.add_argument("file", help="csv/xlsx/json/jsonl 评分文件")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_annotations)
 
     # results
     p = sub.add_parser("results", help="管理评估结果集（预测输出）")

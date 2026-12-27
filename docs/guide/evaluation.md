@@ -200,13 +200,44 @@ uv run evalctl results upload /path/to/raw-results.json --dataset <dataset_id> -
 
 ### 开始结构化组合评测
 
-上传结果后进入第二步，向导会强制组合模式。典型配置：一个 Agent 规则维度（范围「全部样本」，Rubric 描述字段完整性、数量与单位一致性等）加一个人工复核维度（范围可按 `http_code` 等元数据筛选）。只有显式开始含 Agent 维度的运行才调用本机 Qoder 并可能消耗额度；运行详情、人工回填与修订报告与其他组合评估一致。
+上传结果后进入第二步，向导会强制组合模式。典型配置：一个 Agent 规则维度（范围「全部样本」，Rubric 描述字段完整性、数量与单位一致性等，引用一个 agent 标注作业派生集）加一个人工复核维度（范围可按 `http_code` 等元数据筛选）。Agent 维度的评分在标注作业中完成——只有显式运行该 agent 标注作业才调用本机 Qoder 并可能消耗额度；组合运行本身只读取派生集。运行详情、人工回填与修订报告与其他组合评估一致。
 
 本档能力已通过后端测试（Agent 维度使用模拟裁判）与前端构建验证；尚未用真实 Qoder 验证 structured 任务的评分质量。
 
 ## 4. 先检查覆盖率，再看分数
 
 详情页的 **数据质量** 分别显示有效配对、缺失预测、无效预测和多余预测。原四类任务的指标只基于有效配对；RAG 和 Agent 按上文各自口径处理缺失和失败样本。不同运行的覆盖率相差较大时，不宜直接把指标高低当成算法优劣。分桶由你选择的元数据字段决定，每个字段最多保留样本最多的 30 个取值。
+
+## 数据资产与标注作业（P1）
+
+推荐流程是「先导入原始数据 → 建项目引用数据 → 选评测方式（模板任务，或 LLM/Agent 像人一样再标注产出新结果数据）→ 对最终数据做组合评测」。
+
+### 数据资产：先导入原始数据
+
+数据资产是**工作区级**的原始数据快照，不挂在项目下，可被多个项目引用。支持本地表格（`.csv` / `.xlsx` / `.json` / `.jsonl`）与 HTTP 拉取（GET/POST，支持鉴权头、`api_key_env`、超时与重试）。
+
+1. 预览字段（不落库）：`evalctl assets preview --file raw.xlsx`，或 HTTP `evalctl assets preview --config '{"url":"http://…","method":"GET","response_field":"results"}'`。返回 `fields`、前 20 行样例与行数，供字段映射。
+2. 导入资产：`evalctl assets import-upload raw.xlsx --name '原始询价表' --field-mapping '{"sample_id_field":"id","label_field":"label","metadata_fields":["channel"]}'`；HTTP 用 `assets import-http --name … --config @http.json`。资产异步归一化为 `{sample_id,label,metadata,record}` 行，状态 pending → running → ready / failed；**资产阶段不做任务级标注校验**，保留原始 record。
+3. 项目引用：`evalctl datasets create-from-asset --asset <asset_id> --project <project_id> --name '询价数据集' --reference-policy optional --metadata-fields channel`。此时按项目任务类型做标注校验，生成独立数据集并记录 `asset_id`。原 `datasets upload` 直传仍可用（兼容）。
+
+xlsx 由后端 openpyxl 解析（首个工作表、首行表头）；HTTP 响应可为数组、`{"results":[…]}` 等数组字段对象，或 JSONL/CSV 文本。
+
+### 标注作业：把评分落地为可复用数据
+
+标注作业（`AnnotationJob`）把「像人一样再标注」产出的评分物化为**派生结果集**（`provider_type=annotation`），而不是在评测运行内临时打分。
+
+- **agent 作业**：`evalctl annotations create --dataset <ds> --name '清晰性标注' --annotator-type agent --rubric '…' --source-result-set <预测结果集>`（`--source-result-set` 提供待评预测上下文），再 `annotations run <job_id>`。作业用本机 Qoder 裁判逐样本评分，失败逐样本隔离为 `{score:null,status:failed,reason}`；只有显式 run 才调用模型并可能消耗额度。
+- **human 作业**：`annotations create --annotator-type human …`，再 `annotations import <job_id> scores.csv`（csv/xlsx/json/jsonl）。校验规则与运行级人工回填一致：样本须存在、分数在范围内、failed 须填理由且不填分数、重复键拒绝。
+- 每次 run / import 产生**新修订**与新派生结果集，`provider_config.provenance` 记录 `annotator`、job id、`rubric_sha256`、`rule_version`、裁判 `judge_identity` 与 `agent_info`（human 无裁判信息）；旧修订结果集不可变、仍可读。`annotations show <job_id>` 查看 `revisions` 列表。
+
+派生结果集随后作为组合维度的 `annotation_source`（agent 维度必需，human 维度可选），也可作为 `prediction_source` / `reference_source`。组合运行只读取这些已落地数据，不再在运行内调用裁判。
+
+### 迁移与兼容
+
+- 运行内 inline Agent 评分已移除：旧 agent 维度 payload（无 `annotation_source`）返回 400 迁移错误，需先建标注作业再引用派生集。
+- 历史运行的已存方案 / 样本不改写，仍可读取、生成报告、参与对比与门禁。
+- 数据库仅新增可空列（`datasets.asset_id`、`result_sets.annotation_job_id` / `annotation_revision`）与 `data_assets` / `annotation_jobs` 新表；六类任务、structured 与晋升门禁行为不变。
+- 本档后端已验证（资产 xlsx/HTTP 导入、标注修订与 provenance、per-source、缺失标注失败态、legacy 拒绝、旧运行可读）；前端资产 / 标注 UI 留待下一步。
 
 ## 组合评估
 
@@ -223,10 +254,12 @@ uv run evalctl results upload /path/to/raw-results.json --dataset <dataset_id> -
 | 方法 | 配置与适用方式 |
 | --- | --- |
 | 参考值比对（`reference`） | `metric` 提供 `type` 和 `params`。按项目任务使用原有确定性插件：`classification`、`ranking`、`generation`、`regression`、RAG 的 `rag_retrieval`，或离线 Agent 的 `agent_success` / `agent_tools`。一个维度可保留该插件的多个原生指标。是否可算还取决于该指标所需证据，例如 RAG 的回答参考不能代替 `label.relevant_ids`；缺少检索标注不算零召回。 |
-| Agent 规则评分（`agent`） | 填评分规则 `rubric`、规则版本 `rule_version`、分数范围 `min_score` / `max_score`；可设置 `pass_threshold`，不设阈值可用 `null`。固定用本机 Qoder CLI 的独立 ACP 裁判会话，仅发送显式 `input`、`prediction` 和规则，不默认附带参考值、元数据或业务对话。待评文本始终是数据，裁判禁用工具、MCP、文件及终端。 |
-| 人工评分（`human`） | 同样记录规则、版本、分数范围与可选通过阈值。运行结束后，用 **导入人工评分** 将人工结论填到对应样本和维度，不会启动模型。 |
+| Agent 规则评分（`agent`） | 填评分规则 `rubric`、规则版本 `rule_version`、分数范围 `min_score` / `max_score` 与可选 `pass_threshold`，并**必须**提供 `annotation_source`（一个 agent 标注作业派生的结果集 ID）。评分本身在标注作业中完成：作业用本机 Qoder CLI 的独立 ACP 裁判会话逐样本打分，仅发送显式 `input`、`prediction` 和规则，落地为带 provenance 的派生结果集；组合运行只读取该派生集，不再在运行内调用裁判。待评文本始终是数据，裁判禁用工具、MCP、文件及终端。 |
+| 人工评分（`human`） | 同样记录规则、版本、分数范围与可选通过阈值。两种落地方式：① 不带 `annotation_source` 时保持待评（pending），运行结束后用 **导入人工评分** 回填到对应样本和维度；② 带 `annotation_source` 时引用一个 human 标注作业导入的派生结果集，运行直接读取其评分。两种方式都不会启动模型。 |
 
-Agent 规则评分不同于普通评测的 LLM Judge 或 RAG 正确性／忠实度。只有显式开始含 Agent 维度的组合运行才可能调用 Qoder 并消耗额度；上传文件、编辑配置、查看报告、分桶或导入人工评分不会发起模型请求。单条评分异常不自动重试，也不清空其他成功结果。Agent（离线）项目仍只上传或复用已有轨迹，不执行、不重放工具。
+**逐维来源（per-source）**：每个维度还可可选填 `prediction_source` / `reference_source`（结果集 ID）。`prediction_source` 指定该维度待评预测取自哪个结果集（缺省=运行主结果集）；`reference_source` 指定参考值取自哪个结果集的值（缺省=数据集 label）。`annotation_source` 指定 agent / human 维度的标注派生集。来源必须存在、已就绪、属于同一项目且使用同一数据集；`annotation_source` 还必须是 `provider_type=annotation` 的派生集。范围（scope）仍按数据集 base label / metadata 判定。
+
+**inline judge 迁移说明**：运行内 inline Agent 评分已统一移除。旧的 agent 维度 payload（不带 `annotation_source`）会被拒绝并返回迁移错误（HTTP 400）；请先创建并运行 agent 标注作业，再把派生结果集 ID 填入 `annotation_source`。历史运行的已存方案与样本不改写，仍可读取、生成报告并参与对比。只有显式运行 agent 标注作业才可能调用 Qoder 并消耗额度；上传文件、编辑配置、创建组合运行、查看报告、分桶或导入人工评分不会发起模型请求。单条评分异常在作业内逐样本隔离为失败，不自动重试，也不清空其他成功结果。Agent（离线）项目仍只上传或复用已有轨迹，不执行、不重放工具。
 
 ### 混合评分示例
 
@@ -248,7 +281,7 @@ Agent 规则评分不同于普通评测的 LLM Judge 或 RAG 正确性／忠实�
 {"sample_id":"s3","prediction":"请在开票记录中查看处理方式。"}
 ```
 
-`mixed-plan.json`：在 **组合评估** 中按下列方案配置维度，或将文件交给 `evalctl runs create --combination @mixed-plan.json`。可用 `topic` 分桶。准备好 Qoder 配置和登录态后，再显式开始含规则维度的运行。
+`mixed-plan.json`：在 **组合评估** 中按下列方案配置维度，或将文件交给 `evalctl runs create --combination @mixed-plan.json`。可用 `topic` 分桶。`answer-quality` 是 Agent 规则维度，必须先创建并运行一个 agent 标注作业（`evalctl annotations create --annotator-type agent …` 然后 `annotations run <job_id>`，准备好 Qoder 配置和登录态后才调用模型），把得到的派生结果集 ID 填入下面的 `annotation_source` 占位符；`review` 人工维度不带来源，保持运行后回填。
 
 ```json
 {
@@ -265,6 +298,7 @@ Agent 规则评分不同于普通评测的 LLM Judge 或 RAG 正确性／忠实�
       "name": "无参考回答质量",
       "method": "agent",
       "scope": {"kind": "no_reference"},
+      "annotation_source": "<agent 标注派生结果集 ID>",
       "rubric": "按是否回应问题、是否给出可操作的下一步各给 0 到 5 分。不要凭空推断商家政策。",
       "rule_version": "v1",
       "min_score": 0,
