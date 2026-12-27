@@ -11,8 +11,9 @@ import {
   Terminal,
 } from "lucide-react";
 import { api } from "../api";
-import type { Dataset, EvalRun, Project, ResultSet } from "../types";
+import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet } from "../types";
 import { TASK_DATASET_HINT, TASK_LABELS } from "../format";
+import AnnotationJobModal from "./AnnotationJobModal";
 import {
   CombinationForm,
   MetricFormFields,
@@ -75,6 +76,10 @@ export default function RunWizardModal({
   const [preparing, setPreparing] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
   const [preparedResult, setPreparedResult] = useState<ResultSet | null>(null);
+  const [allResults, setAllResults] = useState<ResultSet[]>([]);
+  const [annotationJobs, setAnnotationJobs] = useState<AnnotationJob[]>([]);
+  const [showAnnotationModal, setShowAnnotationModal] = useState(false);
+  const [sourceReload, setSourceReload] = useState(0);
 
   const [metricForm, setMetricForm] = useState<MetricFormState>(() =>
     metricFormFromSpecs(project.task_type, project.metric_specs),
@@ -121,6 +126,26 @@ export default function RunWizardModal({
       cancelled = true;
     };
   }, [datasetId, project.id, project.task_type]);
+
+  useEffect(() => {
+    if (!datasetId) {
+      setAllResults([]);
+      setAnnotationJobs([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([
+      api.results({ project_id: project.id, dataset_id: datasetId }),
+      api.annotations({ project_id: project.id, dataset_id: datasetId }),
+    ])
+      .then(([results, jobs]) => {
+        if (cancelled) return;
+        setAllResults(results.filter((r) => r.status === "ready"));
+        setAnnotationJobs(jobs);
+      })
+      .catch(() => { /* source options are optional */ });
+    return () => { cancelled = true; };
+  }, [datasetId, project.id, sourceReload]);
 
   const ensureResult = async (): Promise<ResultSet> => {
     if (resultMode === "existing") {
@@ -298,6 +323,7 @@ export default function RunWizardModal({
   };
 
   return (
+    <>
     <Modal
       title="新建评测运行"
       subtitle={`${project.name} · ${TASK_LABELS[project.task_type]}任务`}
@@ -593,6 +619,9 @@ export default function RunWizardModal({
               }}
               metadataFields={availableSlices}
               disabled={submitting}
+              sourceOptions={allResults}
+              annotationJobs={annotationJobs}
+              onCreateJob={() => setShowAnnotationModal(true)}
             /> : <div className="field">
               <span className="field-label">评测指标</span>
               <MetricFormFields task={project.task_type} value={metricForm} onChange={setMetricForm} />
@@ -641,5 +670,15 @@ export default function RunWizardModal({
         )}
       </div>
     </Modal>
+    {showAnnotationModal && dataset && (
+      <AnnotationJobModal
+        project={project}
+        dataset={dataset}
+        resultSets={allResults}
+        onClose={() => setShowAnnotationModal(false)}
+        onChanged={() => setSourceReload((prev) => prev + 1)}
+      />
+    )}
+    </>
   );
 }

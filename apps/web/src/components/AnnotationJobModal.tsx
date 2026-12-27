@@ -1,0 +1,204 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Play, Plus, RefreshCw, Upload } from "lucide-react";
+import { api } from "../api";
+import type { AnnotationJob, Dataset, Project, ResultSet } from "../types";
+import { fmtShortDate, runStatusLabel } from "../format";
+import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusPill } from "./ui";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export default function AnnotationJobModal({ project, dataset, resultSets, onClose, onChanged }: {
+  project: Project;
+  dataset: Dataset;
+  resultSets: ResultSet[];
+  onClose: () => void;
+  onChanged?: () => void;
+}) {
+  const [jobs, setJobs] = useState<AnnotationJob[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [annotator, setAnnotator] = useState<"agent" | "human">("agent");
+  const [rubric, setRubric] = useState("");
+  const [version, setVersion] = useState("v1");
+  const [min, setMin] = useState("0");
+  const [max, setMax] = useState("10");
+  const [threshold, setThreshold] = useState("");
+  const [sourceRs, setSourceRs] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [busyJob, setBusyJob] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const importRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setJobs(await api.annotations({ project_id: project.id, dataset_id: dataset.id }));
+    } catch (err: any) {
+      setError(err?.message || "加载标注作业失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [project.id, dataset.id]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const createJob = async () => {
+    if (!name.trim()) { setError("请填写作业名称"); return; }
+    if (!rubric.trim()) { setError("请填写评分规则"); return; }
+    setError(null);
+    setCreating(true);
+    try {
+      await api.createAnnotation({
+        project_id: project.id, dataset_id: dataset.id, name: name.trim(), annotator_type: annotator,
+        rubric: rubric.trim(), rule_version: version.trim() || "v1",
+        min_score: Number(min) || 0, max_score: Number(max) || 10,
+        pass_threshold: threshold.trim() ? Number(threshold) : null,
+        source_result_set_id: annotator === "agent" && sourceRs ? sourceRs : null,
+      });
+      setName(""); setRubric(""); setSuccess("标注作业已创建");
+      await load();
+      onChanged?.();
+    } catch (err: any) {
+      setError(err?.message || "创建标注作业失败");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const runJob = async (job: AnnotationJob) => {
+    setBusyJob(job.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      await api.runAnnotation(job.id);
+      let current = await api.annotation(job.id);
+      while (current.status === "running" || current.status === "pending") {
+        await sleep(700);
+        current = await api.annotation(job.id);
+      }
+      if (current.status !== "ready") throw new Error(current.error || "标注作业运行失败");
+      setSuccess(`作业「${job.name}」就绪，修订 ${current.revision}，派生结果集 ${current.revisions[current.revisions.length - 1]?.result_set_id}`);
+      await load();
+      onChanged?.();
+    } catch (err: any) {
+      setError(err?.message || "运行标注作业失败");
+    } finally {
+      setBusyJob(null);
+    }
+  };
+
+  const importJob = async (job: AnnotationJob, file: File) => {
+    setBusyJob(job.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      const result = await api.importAnnotation(job.id, file);
+      setSuccess(`人工标注已导入「${job.name}」，修订 ${result.job.revision}，派生结果集 ${result.result_set.id}`);
+      await load();
+      onChanged?.();
+    } catch (err: any) {
+      setError(err?.message || "导入人工标注失败");
+    } finally {
+      setBusyJob(null);
+      const ref = importRefs.current[job.id];
+      if (ref) ref.value = "";
+    }
+  };
+
+  return (
+    <Modal title="标注作业" subtitle={`${project.name} · 数据集 ${dataset.name} · 把 agent / human 评分落地为可复用派生结果集`} onClose={onClose} size="lg" ariaLabel="标注作业">
+      <div className="form-stack">
+        <section className="detail-card form-stack">
+          <div className="detail-section-title">新建标注作业</div>
+          <div className="form-grid two">
+            <Field label="作业名称" required><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：清晰性标注" disabled={creating} /></Field>
+            <Field label="标注者">
+              <div className="segmented">
+                <button type="button" className={annotator === "agent" ? "active" : ""} onClick={() => setAnnotator("agent")} disabled={creating}>Agent（Qoder）</button>
+                <button type="button" className={annotator === "human" ? "active" : ""} onClick={() => setAnnotator("human")} disabled={creating}>Human（导入）</button>
+              </div>
+            </Field>
+          </div>
+          <Field label="评分规则（Rubric）" required hint={annotator === "agent" ? "运行作业时发送给本机 Qoder 裁判；只接收样本输入、待评预测和规则。" : "用于人工导入评分时的口径说明。"}>
+            <textarea className="textarea" rows={3} value={rubric} onChange={(e) => setRubric(e.target.value)} placeholder="说明如何根据待评输出给分" disabled={creating} />
+          </Field>
+          <div className="form-grid combination-score-grid">
+            <Field label="规则版本" required><input className="input mono-input" value={version} onChange={(e) => setVersion(e.target.value)} disabled={creating} /></Field>
+            <Field label="最低分" required><input className="input" type="number" step="any" value={min} onChange={(e) => setMin(e.target.value)} disabled={creating} /></Field>
+            <Field label="最高分" required><input className="input" type="number" step="any" value={max} onChange={(e) => setMax(e.target.value)} disabled={creating} /></Field>
+            <Field label="通过阈值（可选）"><input className="input" type="number" step="any" value={threshold} onChange={(e) => setThreshold(e.target.value)} disabled={creating} /></Field>
+          </div>
+          {annotator === "agent" && (
+            <Field label="预测上下文结果集（可选）" hint="提供待评预测；作业逐样本读取该结果集的值作为 prediction。">
+              <select className="select" value={sourceRs} onChange={(e) => setSourceRs(e.target.value)} disabled={creating}>
+                <option value="">无（仅按输入评分）</option>
+                {resultSets.filter((rs) => rs.status === "ready").map((rs) => <option key={rs.id} value={rs.id}>{rs.name} · {rs.row_count} 行</option>)}
+              </select>
+            </Field>
+          )}
+          {annotator === "agent" && <InfoBox>只有点击「运行」才调用本机 Qoder 裁判，可能消耗额度；失败逐样本隔离为 failed，不自动重试。</InfoBox>}
+          <div className="modal-actions">
+            <button className="btn btn-primary btn-sm" onClick={() => void createJob()} disabled={creating}>
+              {creating ? <Spinner size={14} /> : <Plus size={14} />} 创建作业
+            </button>
+          </div>
+        </section>
+
+        {error && <ErrorBox>{error}</ErrorBox>}
+        {success && <div className="combination-toolbar" role="status"><span className="detail-note">{success}</span></div>}
+
+        <section className="detail-stack tight">
+          <div className="detail-section-head">
+            <div className="detail-section-title">此数据集的标注作业</div>
+            <button className="btn btn-outline btn-sm" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> 刷新</button>
+          </div>
+          {loading ? <div className="loading-row"><Spinner size={16} /> 正在加载标注作业…</div>
+            : jobs.length === 0 ? <InfoBox>还没有标注作业。创建一个 agent 或 human 作业并运行 / 导入，得到派生结果集后即可在组合维度选为标注来源。</InfoBox>
+            : jobs.map((job) => (
+              <div className="detail-card form-stack" key={job.id}>
+                <div className="combination-toolbar">
+                  <strong>{job.name} <code className="muted">{job.id}</code></strong>
+                  <StatusPill status={job.status} label={`${job.annotator_type === "agent" ? "Agent" : "Human"} · ${runStatusLabel(job.status)}`} pulse={job.status === "running"} />
+                </div>
+                <div className="detail-note">规则 {job.rule_version} · {job.min_score} 至 {job.max_score}{job.pass_threshold != null ? ` · 通过阈值 ${job.pass_threshold}` : ""} · 当前修订 {job.revision}</div>
+                <p className="detail-note">{job.rubric}</p>
+                {job.error && <ErrorBox>{job.error}</ErrorBox>}
+                {job.revisions.length > 0 && (
+                  <div className="mini-list">
+                    {job.revisions.map((rev) => (
+                      <div key={rev.revision} className="mini-list-row">
+                        <span>修订 {rev.revision}</span>
+                        <code>{rev.result_set_id}</code>
+                        <span className="muted">{rev.provenance.annotator}{rev.provenance.simulated ? " · 模拟" : ""} · {fmtShortDate(rev.created_at)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="combination-toolbar">
+                  {job.annotator_type === "agent" ? (
+                    <button className="btn btn-primary btn-sm" onClick={() => void runJob(job)} disabled={busyJob === job.id || job.status === "running"}>
+                      {busyJob === job.id ? <Spinner size={14} /> : <Play size={14} />} {job.revision > 0 ? "重跑（新修订）" : "运行"}
+                    </button>
+                  ) : (
+                    <>
+                      <input ref={(el) => { importRefs.current[job.id] = el; }} type="file" accept=".csv,.xlsx,.json,.jsonl" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importJob(job, f); }} />
+                      <button className="btn btn-primary btn-sm" onClick={() => importRefs.current[job.id]?.click()} disabled={busyJob === job.id}>
+                        {busyJob === job.id ? <Spinner size={14} /> : <Upload size={14} />} 导入评分（新修订）
+                      </button>
+                    </>
+                  )}
+                  <span className="detail-note">每次运行 / 导入产生新修订与新派生结果集，旧集不可变可读。</span>
+                </div>
+              </div>
+            ))}
+        </section>
+
+        <div className="modal-actions">
+          <button className="btn btn-ghost" onClick={onClose}>关闭</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

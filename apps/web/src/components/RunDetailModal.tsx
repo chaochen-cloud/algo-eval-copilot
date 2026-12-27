@@ -434,6 +434,15 @@ function SampleDimensionCell({ cell }: { cell: SampleDimension | undefined }) {
     <div className="detail-note">
       {[cell.reason_code, cell.source && `来源 ${DIMENSION_METHOD_LABELS[cell.source as Dimension["method"]] ?? cell.source}`, cell.reviewer && `评审人 ${cell.reviewer}`, cell.rule_version && `规则 ${cell.rule_version}`].filter(Boolean).join(" · ")}
     </div>
+    {cell.provenance && (
+      <div className="detail-note">
+        标注：{cell.provenance.annotator === "agent" ? "Agent" : cell.provenance.annotator === "human" ? "人工" : cell.provenance.annotator}
+        {cell.provenance.job_name ? ` · ${cell.provenance.job_name}` : ""}
+        {cell.provenance.revision != null ? ` · 修订 ${cell.provenance.revision}` : ""}
+        {cell.provenance.rule_version ? ` · 规则 ${cell.provenance.rule_version}` : ""}
+        {cell.provenance.simulated ? " · 模拟" : ""}
+      </div>
+    )}
   </div>;
 }
 
@@ -517,7 +526,7 @@ function ReviewTab({ run, busy, error, success, revisionConflict, onImport, onRe
   onReport: () => void;
 }) {
   const combination = run.summary?.combination;
-  const dimensions = (combination?.dimensions || []).filter((item) => item.method === "human");
+  const dimensions = (combination?.dimensions || []).filter((item) => item.method === "human" && !item.annotation_source);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -1235,7 +1244,7 @@ export default function RunDetailModal({
   const revision = combination?.revision;
   const reportPointer = combination?.report_id;
   const currentReportId = reportPointer || (combination ? reports[0]?.id : undefined);
-  const hasHuman = (combination?.dimensions || []).some((item) => item.method === "human");
+  const hasHuman = (combination?.dimensions || []).some((item) => item.method === "human" && !item.annotation_source);
 
   // load run (poll while queued/running)
   useEffect(() => {

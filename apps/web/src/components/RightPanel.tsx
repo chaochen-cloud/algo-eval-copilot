@@ -19,7 +19,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
-import type { AgentHealth, AgentProfile, Dataset, EvalRun, Project, SessionInfo, TaskType } from "../types";
+import type { AgentHealth, AgentProfile, DataAsset, Dataset, EvalRun, Project, SessionInfo, TaskType } from "../types";
 import {
   TASK_DATASET_HINT,
   TASK_DESCRIPTIONS,
@@ -39,7 +39,51 @@ import {
   metricFormToSpecs,
   type MetricFormState,
 } from "./MetricConfig";
-import { ErrorBox, InfoBox, Spinner, StatusDot, StatusPill } from "./ui";
+import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusDot, StatusPill } from "./ui";
+import AssetWizardModal from "./AssetWizardModal";
+
+function FromAssetModal({ project, asset, onClose, onCreated }: { project: Project; asset: DataAsset; onClose: () => void; onCreated: (dataset: Dataset) => void }) {
+  const [name, setName] = useState(asset.name);
+  const [policy, setPolicy] = useState<"required" | "optional">("required");
+  const [metadataText, setMetadataText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    if (!name.trim()) { setError("请填写数据集名称"); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const metadataFields = metadataText.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+      const dataset = await api.createDatasetFromAsset({
+        project_id: project.id, asset_id: asset.id, name: name.trim(),
+        reference_policy: policy, metadata_fields: metadataFields.length ? metadataFields : undefined,
+      });
+      onCreated(dataset);
+    } catch (err: any) {
+      setError(err?.message || "从资产创建数据集失败");
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="从资产引用数据集" subtitle={`资产 ${asset.name} · ${asset.row_count} 行 · 按项目任务类型做标注校验`} onClose={onClose} size="sm" ariaLabel="从资产引用数据集">
+      <div className="form-stack">
+        <Field label="数据集名称" required><input className="input" value={name} onChange={(e) => setName(e.target.value)} disabled={busy} /></Field>
+        <Field label="参考值策略" hint={policy === "optional" ? "允许缺少参考值；此数据集须使用组合评估。" : "每条样本都需要标注（默认）。"}>
+          <select className="select" value={policy} onChange={(e) => setPolicy(e.target.value === "optional" ? "optional" : "required")} disabled={busy}>
+            <option value="required">每条样本都需要参考值（默认）</option>
+            <option value="optional">允许缺少参考值</option>
+          </select>
+        </Field>
+        <Field label="分桶字段（可选）" hint="逗号分隔，留空则使用除 ID/标注外的全部字段。"><input className="input mono-input" value={metadataText} onChange={(e) => setMetadataText(e.target.value)} placeholder="channel, difficulty" disabled={busy} /></Field>
+        {error && <ErrorBox>{error}</ErrorBox>}
+        <div className="modal-actions">
+          <button className="btn btn-ghost" onClick={onClose} disabled={busy}>取消</button>
+          <button className="btn btn-primary" onClick={() => void submit()} disabled={busy}>{busy ? <Spinner size={15} /> : <Plus size={15} />} 创建数据集</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 interface RightPanelProps {
   tab: "agent" | "business";
@@ -384,6 +428,14 @@ function BusinessTab({
   const [sliceText, setSliceText] = useState((project?.slice_fields || []).join(", "));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [assets, setAssets] = useState<DataAsset[]>([]);
+  const [showAssetWizard, setShowAssetWizard] = useState(false);
+  const [referAsset, setReferAsset] = useState<DataAsset | null>(null);
+
+  const loadAssets = () => {
+    api.assets().then(setAssets).catch(() => { /* assets are optional */ });
+  };
+  useEffect(() => { loadAssets(); }, [project?.id]);
 
   useEffect(() => {
     if (!project) return;
@@ -466,6 +518,7 @@ function BusinessTab({
   };
 
   return (
+    <>
     <div className="panel-scroll">
       <section className="panel-section">
         <div className="section-head">
@@ -551,6 +604,48 @@ function BusinessTab({
         <div className="section-head">
           <div>
             <div className="section-title">
+              数据资产 <span className="section-count">{assets.length}</span>
+            </div>
+            <div className="section-desc">工作区级原始数据（表格 / HTTP），可被多个项目引用为数据集。</div>
+          </div>
+          <button className="btn btn-outline btn-sm" onClick={() => setShowAssetWizard(true)}>
+            <Upload size={14} />
+            导入资产
+          </button>
+        </div>
+        {assets.length === 0 ? (
+          <div className="empty-card">
+            <Database size={20} />
+            <div>
+              <strong>还没有数据资产</strong>
+              <span>导入 csv / xlsx / json / jsonl 表格或 HTTP 拉取，再引用到本项目。</span>
+            </div>
+          </div>
+        ) : (
+          <div className="list-cards">
+            {assets.map((a) => (
+              <div key={a.id} className="list-card">
+                <div className="list-card-icon"><Database size={16} /></div>
+                <div className="list-card-body">
+                  <div className="list-card-title">{a.name}</div>
+                  <div className="list-card-sub">
+                    {a.source_type === "http" ? "HTTP" : "上传"} <span className="dot-sep">·</span> {a.row_count} 行 <span className="dot-sep">·</span> {a.format} <span className="dot-sep">·</span> {runStatusLabel(a.status)}
+                  </div>
+                </div>
+                <button className="mini-btn" disabled={a.status !== "ready" || !project} onClick={() => setReferAsset(a)} title="引用为本项目数据集">
+                  <Plus size={14} />
+                  引用
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="panel-section">
+        <div className="section-head">
+          <div>
+            <div className="section-title">
               数据集 <span className="section-count">{datasets.length}</span>
             </div>
             <div className="section-desc">JSONL / CSV，按样本 ID 对齐标注与预测。</div>
@@ -581,6 +676,7 @@ function BusinessTab({
                     {d.row_count} 条样本 <span className="dot-sep">·</span> {d.metadata_available.length} 个可用分桶字段{" "}
                     <span className="dot-sep">·</span> {fmtShortDate(d.created_at)}
                     {d.reference_policy === "optional" && <><span className="dot-sep">·</span> 参考值可选</>}
+                    {d.asset_id && <><span className="dot-sep">·</span> 来自资产</>}
                   </div>
                 </div>
                 <button className="mini-btn" onClick={() => onPreviewDataset(d.id)} title="预览数据集">
@@ -679,6 +775,21 @@ function BusinessTab({
         <span>评测引擎在本地运行，数据与报告保存在项目 workspace 目录。</span>
       </div>
     </div>
+    {showAssetWizard && (
+      <AssetWizardModal
+        onClose={() => setShowAssetWizard(false)}
+        onCreated={(asset) => { setShowAssetWizard(false); setAssets((prev) => [asset, ...prev.filter((a) => a.id !== asset.id)]); onToast("success", `数据资产「${asset.name}」已就绪，可引用为数据集`); }}
+      />
+    )}
+    {referAsset && project && (
+      <FromAssetModal
+        project={project}
+        asset={referAsset}
+        onClose={() => setReferAsset(null)}
+        onCreated={(dataset) => { setReferAsset(null); onToast("success", `已从资产创建数据集「${dataset.name}」`); onRefreshData(); }}
+      />
+    )}
+    </>
   );
 }
 

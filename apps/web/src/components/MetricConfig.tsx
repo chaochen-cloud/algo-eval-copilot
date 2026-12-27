@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Copy, Plus, Trash2 } from "lucide-react";
-import { DIMENSION_METHOD_LABELS, DIMENSION_SCOPE_LABELS, type Dimension, type DimensionMethod, type DimensionScope, type MetricSpec, type TaskType } from "../types";
+import { DIMENSION_METHOD_LABELS, DIMENSION_SCOPE_LABELS, type AnnotationJob, type Dimension, type DimensionMethod, type DimensionScope, type MetricSpec, type ResultSet, type TaskType } from "../types";
 import { TASK_DESCRIPTIONS } from "../format";
 import { ErrorBox, Field, InfoBox } from "./ui";
 
@@ -172,6 +172,9 @@ export interface DimensionDraft {
   min: string;
   max: string;
   threshold: string;
+  predictionSource: string;
+  referenceSource: string;
+  annotationSource: string;
 }
 
 const DEFAULT_SCOPES = { reference: "has_reference", agent: "no_reference", human: "all" } as const;
@@ -182,9 +185,10 @@ export function newDimension(task: TaskType, specs: MetricSpec[], index: number)
   const first = (REFERENCE_METRICS[task] as readonly (readonly [ReferenceMetricType, string])[])[0];
   if (!first) {
     return {
-      id: `dimension_${index}`, name: DIMENSION_METHOD_LABELS.agent, method: "agent", scope: "all",
+      id: `dimension_${index}`, name: DIMENSION_METHOD_LABELS.human, method: "human", scope: "all",
       field: "", value: "", metric: "classification" as ReferenceMetricType, metricForm: defaultMetricForm(task),
       rubric: "", version: "v1", min: "0", max: "10", threshold: "",
+      predictionSource: "", referenceSource: "", annotationSource: "",
     };
   }
   const [defaultMetric, label] = first;
@@ -192,6 +196,7 @@ export function newDimension(task: TaskType, specs: MetricSpec[], index: number)
     id: `dimension_${index}`, name: label, method: "reference", scope: DEFAULT_SCOPES.reference,
     field: "", value: "", metric: defaultMetric, metricForm: referenceMetricForm(task, defaultMetric, specs),
     rubric: "", version: "v1", min: "0", max: "10", threshold: "",
+    predictionSource: "", referenceSource: "", annotationSource: "",
   };
 }
 
@@ -215,8 +220,23 @@ export function draftsFromPlan(task: TaskType, plan: Dimension[] | null | undefi
       min: String(dim.min_score ?? 0),
       max: String(dim.max_score ?? 10),
       threshold: dim.pass_threshold === null || dim.pass_threshold === undefined ? "" : String(dim.pass_threshold),
+      predictionSource: dim.prediction_source ?? "",
+      referenceSource: dim.reference_source ?? "",
+      annotationSource: dim.annotation_source ?? "",
     };
   });
+}
+
+export function jobForResultSet(jobs: AnnotationJob[], resultSetId: string): AnnotationJob | undefined {
+  return jobs.find((job) => job.revisions.some((rev) => rev.result_set_id === resultSetId));
+}
+
+function draftSources(draft: DimensionDraft): Partial<Dimension> {
+  const sources: Partial<Dimension> = {};
+  if (draft.predictionSource.trim()) sources.prediction_source = draft.predictionSource.trim();
+  if (draft.referenceSource.trim()) sources.reference_source = draft.referenceSource.trim();
+  if (draft.annotationSource.trim()) sources.annotation_source = draft.annotationSource.trim();
+  return sources;
 }
 
 export function dimensionsToPayload(task: TaskType, drafts: DimensionDraft[], metadataFields: string[]): Dimension[] {
@@ -238,18 +258,22 @@ export function dimensionsToPayload(task: TaskType, drafts: DimensionDraft[], me
     } else {
       scope = { kind: draft.scope };
     }
-    const base = { id: draft.id, name, method: draft.method, scope };
+    const base = { id: draft.id, name, method: draft.method, scope, ...draftSources(draft) };
     if (draft.method === "reference") {
       if (task === "structured") return fail("结构化任务不支持参考值比对，请选择 Agent 规则或人工评分");
+      if (draft.annotationSource.trim()) return fail("参考值比对维度不支持标注来源（annotation_source）");
       let metric: MetricSpec | undefined;
       try { metric = metricFormToSpecs(task, draft.metricForm).find((spec) => spec.type === draft.metric); }
       catch (err) { return fail(err instanceof Error ? err.message : "参考指标配置无效"); }
       if (!metric) return fail("请选择参考指标");
       return { ...base, metric };
     }
+    if (draft.method === "agent" && !draft.annotationSource.trim()) {
+      return fail("Agent 规则评分须选择标注来源（annotation_source）；请先创建并运行标注作业，运行内 inline 评分已移除");
+    }
     const rubric = draft.rubric.trim();
     const rule_version = draft.version.trim();
-    if (!rubric || [...rubric].length > 8000) fail("请填写 1–8000 字符的评分规则");
+    if (!rubric || [...rubric].length > 8000) fail("请填写 1–8000 字符的评分规则（选择标注来源后会自动带入作业规则）");
     if (!rule_version || [...rule_version].length > 80) fail("请填写 1–80 字符的规则版本");
     const min_score = Number(draft.min);
     const max_score = Number(draft.max);
@@ -264,7 +288,7 @@ export function dimensionsToPayload(task: TaskType, drafts: DimensionDraft[], me
   });
 }
 
-export function CombinationForm({ task, specs, drafts, onChange, onAdd, metadataFields, disabled }: {
+export function CombinationForm({ task, specs, drafts, onChange, onAdd, metadataFields, disabled, sourceOptions = [], annotationJobs = [], onCreateJob }: {
   task: TaskType;
   specs: MetricSpec[];
   drafts: DimensionDraft[];
@@ -272,9 +296,29 @@ export function CombinationForm({ task, specs, drafts, onChange, onAdd, metadata
   onAdd: () => void;
   metadataFields: string[];
   disabled: boolean;
+  sourceOptions?: ResultSet[];
+  annotationJobs?: AnnotationJob[];
+  onCreateJob?: () => void;
 }) {
   const [configOpen, setConfigOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
+  const annotationSources = sourceOptions.filter((rs) => rs.provider_type === "annotation");
+  const sourceLabel = (rs: ResultSet) => `${rs.name} · ${rs.row_count} 行${rs.provider_type === "annotation" ? ` · 标注修订 ${rs.annotation_revision ?? "—"}` : ""}`;
+  const applyAnnotationSource = (draft: DimensionDraft, rsId: string, patch: (value: Partial<DimensionDraft>) => void) => {
+    const job = rsId ? jobForResultSet(annotationJobs, rsId) : undefined;
+    if (job) {
+      patch({
+        annotationSource: rsId,
+        rubric: job.rubric,
+        version: job.rule_version,
+        min: String(job.min_score),
+        max: String(job.max_score),
+        threshold: job.pass_threshold === null || job.pass_threshold === undefined ? "" : String(job.pass_threshold),
+      });
+    } else {
+      patch({ annotationSource: rsId });
+    }
+  };
   let config = "";
   let configError = "";
   if (configOpen) {
@@ -352,20 +396,51 @@ export function CombinationForm({ task, specs, drafts, onChange, onAdd, metadata
               </Field>
               <MetricFormFields task={task} value={draft.metricForm} onChange={(metricForm) => patch({ metricForm })} referenceOnly={draft.metric} />
             </> : <>
-              <Field label="评分规则" required><textarea className="textarea" rows={3} value={draft.rubric} onChange={(e) => patch({ rubric: e.target.value })} placeholder="说明如何根据待评输出给分" /></Field>
-              <div className="form-grid combination-score-grid">
-                <Field label="规则版本" required><input className="input mono-input" value={draft.version} onChange={(e) => patch({ version: e.target.value })} /></Field>
-                <Field label="最低分" required><input className="input" type="number" step="any" value={draft.min} onChange={(e) => patch({ min: e.target.value })} /></Field>
-                <Field label="最高分" required><input className="input" type="number" step="any" value={draft.max} onChange={(e) => patch({ max: e.target.value })} /></Field>
-                <Field label="通过阈值（可选）"><input className="input" type="number" step="any" value={draft.threshold} onChange={(e) => patch({ threshold: e.target.value })} /></Field>
-              </div>
+              <Field label="标注来源（annotation_source）" required={draft.method === "agent"} hint={draft.method === "agent" ? "Agent 规则评分必须引用标注作业派生集；评分在作业中完成，运行只读取结果。" : "可选：引用 human 标注作业派生集；不选则保持待评，运行后在详情回填。"}>
+                <div className="combination-toolbar">
+                  <select className="select" value={draft.annotationSource} onChange={(e) => applyAnnotationSource(draft, e.target.value, patch)}>
+                    <option value="">{draft.method === "agent" ? "选择标注派生结果集" : "不引用（运行后人工回填）"}</option>
+                    {annotationSources.map((rs) => <option key={rs.id} value={rs.id}>{sourceLabel(rs)}</option>)}
+                  </select>
+                  {onCreateJob && <button className="btn btn-outline btn-sm" type="button" onClick={onCreateJob} disabled={disabled}><Plus size={14} /> 建标注作业</button>}
+                </div>
+              </Field>
+              {draft.annotationSource ? (
+                <div className="detail-card">
+                  <div className="detail-card-title">评分规则来自标注作业</div>
+                  <p className="detail-note">版本 {draft.version || "—"} · {draft.min || "0"} 至 {draft.max || "10"}{draft.threshold ? ` · 通过阈值 ${draft.threshold}` : ""}；规则与分数范围由所选标注作业决定，如需修改请编辑该作业。</p>
+                  <p className="detail-note">{draft.rubric || "（所选派生集对应的作业规则将自动带入）"}</p>
+                </div>
+              ) : draft.method === "human" ? <>
+                <Field label="评分规则" required><textarea className="textarea" rows={3} value={draft.rubric} onChange={(e) => patch({ rubric: e.target.value })} placeholder="说明如何根据待评输出给分" /></Field>
+                <div className="form-grid combination-score-grid">
+                  <Field label="规则版本" required><input className="input mono-input" value={draft.version} onChange={(e) => patch({ version: e.target.value })} /></Field>
+                  <Field label="最低分" required><input className="input" type="number" step="any" value={draft.min} onChange={(e) => patch({ min: e.target.value })} /></Field>
+                  <Field label="最高分" required><input className="input" type="number" step="any" value={draft.max} onChange={(e) => patch({ max: e.target.value })} /></Field>
+                  <Field label="通过阈值（可选）"><input className="input" type="number" step="any" value={draft.threshold} onChange={(e) => patch({ threshold: e.target.value })} /></Field>
+                </div>
+              </> : <InfoBox>请选择或创建一个 agent 标注作业并运行，得到派生结果集后在此选为标注来源。</InfoBox>}
             </>}
+            <div className="form-grid two">
+              <Field label="预测来源（可选）" hint="缺省使用运行主结果集；可指定其他就绪结果集作为该维度待评预测。">
+                <select className="select" value={draft.predictionSource} onChange={(e) => patch({ predictionSource: e.target.value })}>
+                  <option value="">主结果集（默认）</option>
+                  {sourceOptions.map((rs) => <option key={rs.id} value={rs.id}>{sourceLabel(rs)}</option>)}
+                </select>
+              </Field>
+              <Field label="参考来源（可选）" hint="缺省使用数据集 label；可指定其他就绪结果集的值作为参考值。">
+                <select className="select" value={draft.referenceSource} onChange={(e) => patch({ referenceSource: e.target.value })}>
+                  <option value="">数据集 label（默认）</option>
+                  {sourceOptions.map((rs) => <option key={rs.id} value={rs.id}>{sourceLabel(rs)}</option>)}
+                </select>
+              </Field>
+            </div>
           </fieldset>
         );
       })}
       {drafts.length === 0 && <InfoBox>添加至少一个维度，每个维度可独立配置。</InfoBox>}
-      {drafts.some((draft) => draft.method === "agent") && <InfoBox>只有点击「开始评测」才调用本机 Qoder 裁判，可能消耗 Qoder 额度。裁判接收样本输入、待评预测和评分规则，不自动传入参考值。</InfoBox>}
-      {drafts.some((draft) => draft.method === "human") && <div className="detail-note">人工评分维度会等待回填；运行完成后可在详情的「人工评分」页下载模板并导入。</div>}
+      {drafts.some((draft) => draft.method === "agent") && <InfoBox>Agent 规则评分在标注作业中完成：创建并运行 agent 标注作业才调用本机 Qoder 裁判（可能消耗额度），组合运行本身只读取已落地的派生结果集，不在运行内调用模型。</InfoBox>}
+      {drafts.some((draft) => draft.method === "human" && !draft.annotationSource) && <div className="detail-note">未引用标注来源的人工维度会等待回填；运行完成后可在详情的「人工评分」页下载模板并导入。引用了标注来源的人工维度直接读取派生集评分。</div>}
       <details className="detail-details combination-config" onToggle={(e) => { setConfigOpen(e.currentTarget.open); setCopyStatus(""); }}>
         <summary>查看可复制的组合配置（JSON）</summary>
         {configError ? <ErrorBox>{configError}</ErrorBox> : config && <div className="form-stack">

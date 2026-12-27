@@ -2,9 +2,12 @@ import type {
   AgentHealth,
   AgentDiscovery,
   AgentProfile,
+  AnnotationJob,
+  AssetPreview,
   CombinationDemoResult,
   CombinationComparison,
   Comparison,
+  DataAsset,
   Dataset,
   DatasetPreview,
   DemoSeedResult,
@@ -113,6 +116,30 @@ export const api = {
   dataset: (id: string) => request<Dataset>(`/datasets/${id}`),
   datasetPreview: (id: string, limit = 20) => request<DatasetPreview>(`/datasets/${id}/preview${qs({ limit })}`),
   uploadDataset: (form: FormData) => request<Dataset>("/datasets", { method: "POST", body: form }),
+  createDatasetFromAsset: (payload: { project_id: string; asset_id: string; name: string; description?: string; reference_policy?: "required" | "optional"; metadata_fields?: string[] }) =>
+    request<Dataset>("/datasets/from-asset", { method: "POST", body: JSON.stringify(payload) }),
+
+  // data assets
+  assets: () => request<DataAsset[]>("/assets"),
+  asset: (id: string) => request<DataAsset>(`/assets/${id}`),
+  assetPreviewRows: (id: string, offset = 0, limit = 20) =>
+    request<{ asset: DataAsset; rows: any[]; total: number; offset: number; limit: number }>(`/assets/${id}/preview${qs({ offset, limit })}`),
+  previewAsset: (body: FormData | { source_config: Record<string, any> }) =>
+    request<AssetPreview>("/assets/preview", { method: "POST", body: body instanceof FormData ? body : JSON.stringify(body) }),
+  createAsset: (body: FormData | { name: string; description?: string; source_type: "http"; source_config: Record<string, any>; field_mapping?: Record<string, any> }) =>
+    request<DataAsset>("/assets", { method: "POST", body: body instanceof FormData ? body : JSON.stringify(body) }),
+
+  // annotation jobs
+  annotations: (params: { project_id?: string; dataset_id?: string } = {}) => request<AnnotationJob[]>(`/annotations${qs(params)}`),
+  annotation: (id: string) => request<AnnotationJob>(`/annotations/${id}`),
+  createAnnotation: (payload: { project_id: string; dataset_id: string; name: string; annotator_type: "agent" | "human"; rubric: string; rule_version?: string; min_score?: number; max_score?: number; pass_threshold?: number | null; source_result_set_id?: string | null; session_id?: string | null }) =>
+    request<AnnotationJob>("/annotations", { method: "POST", body: JSON.stringify(payload) }),
+  runAnnotation: (id: string) => request<AnnotationJob>(`/annotations/${id}/run`, { method: "POST" }),
+  importAnnotation: (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{ job: AnnotationJob; result_set: ResultSet }>(`/annotations/${id}/import`, { method: "POST", body: form });
+  },
 
   // result sets
   results: (params: { project_id?: string; dataset_id?: string } = {}) => request<ResultSet[]>(`/results${qs(params)}`),

@@ -22,6 +22,9 @@ export interface Dimension {
   min_score?: number;
   max_score?: number;
   pass_threshold?: number | null;
+  prediction_source?: string | null;
+  reference_source?: string | null;
+  annotation_source?: string | null;
 }
 
 export type DimensionStatus = "scored" | "pending" | "failed" | "not_applicable";
@@ -40,6 +43,73 @@ export interface SampleDimension {
   reviewer?: string;
   rule_version?: string;
   source?: string;
+  provenance?: Record<string, any> | null;
+}
+
+export interface AnnotationProvenance {
+  annotator: "agent" | "human" | string;
+  job_id: string;
+  job_name?: string;
+  rubric_sha256?: string;
+  rule_version?: string;
+  revision?: number;
+  simulated?: boolean;
+  judge_identity?: string | null;
+  agent_info?: Record<string, any>;
+}
+
+export interface AnnotationRevision {
+  revision: number;
+  result_set_id: string;
+  provenance: AnnotationProvenance;
+  created_at: string;
+}
+
+export interface AnnotationJob {
+  id: string;
+  project_id: string;
+  dataset_id: string;
+  name: string;
+  annotator_type: "agent" | "human";
+  rubric: string;
+  rule_version: string;
+  min_score: number;
+  max_score: number;
+  pass_threshold: number | null;
+  output_schema: Record<string, any>;
+  source_result_set_id: string | null;
+  agent_profile_id: string;
+  status: "pending" | "running" | "ready" | "failed" | string;
+  revision: number;
+  revisions: AnnotationRevision[];
+  error: string | null;
+  session_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DataAsset {
+  id: string;
+  name: string;
+  description: string;
+  source_type: "upload" | "http" | string;
+  source_config: Record<string, any>;
+  field_mapping: Record<string, any>;
+  fields: string[];
+  row_count: number;
+  format: string;
+  checksum: string;
+  status: "pending" | "running" | "ready" | "failed" | string;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssetPreview {
+  fields: string[];
+  sample_rows: Record<string, any>[];
+  row_count: number;
+  format: string;
 }
 
 export const DIMENSION_METHOD_LABELS: Record<DimensionMethod, string> = {
@@ -172,6 +242,7 @@ export interface SessionEvent {
 export interface Dataset {
   id: string;
   project_id: string;
+  asset_id?: string | null;
   name: string;
   description: string;
   filename: string;
@@ -202,6 +273,8 @@ export interface ResultSet {
   provider_config: Record<string, any>;
   sample_id_field: string;
   value_field: string;
+  annotation_job_id?: string | null;
+  annotation_revision?: number | null;
   status: "pending" | "running" | "ready" | "failed" | string;
   row_count: number;
   summary: { matched?: number; extra?: number; missing?: number; dataset_count?: number; result_count?: number };

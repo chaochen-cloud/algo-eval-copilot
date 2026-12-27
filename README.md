@@ -160,7 +160,7 @@ LLM Judge 复用 Agent 页面中的 Qoder 配置和本机 `qoder login` 登录�
 - **组合 per-source**：每个维度可选 `prediction_source` / `reference_source`（结果集 id，null=主结果集 / dataset label）与 `annotation_source`（标注派生集）。**Agent 规则维度必须带 `annotation_source`**——运行内 inline judge 已移除，旧 payload 返回 400 迁移错误；human 不带 source 时保持 pending + 运行级导入。来源 id 的存在 / ready / 同项目 / 同数据集 / provider_type 校验在创建运行时执行。
 - **迁移说明**：历史运行的 stored plan / samples 不改写、仍可读取与生成报告、参与对比；数据库仅新增可空列（`datasets.asset_id`、`result_sets.annotation_job_id` / `annotation_revision`）与新表，沿用 `BEGIN IMMEDIATE` + inspect guard。六类任务、structured 与晋升门禁行为不变。
 
-CLI：`evalctl assets {preview,import-upload,import-http,list,show}`、`evalctl annotations {create,run,import,list,show}`、`evalctl datasets create-from-asset`。详见 [CLI 参考](docs/reference/cli.md) 与 [评测指南](docs/guide/evaluation.md)。本档后端已通过 202 项测试（含资产 xlsx/HTTP 导入、标注修订、per-source、缺失标注、legacy 拒绝与旧运行可读）；前端资产/标注 UI 留待下一步。
+CLI：`evalctl assets {preview,import-upload,import-http,list,show}`、`evalctl annotations {create,run,import,list,show}`、`evalctl datasets create-from-asset`。详见 [CLI 参考](docs/reference/cli.md) 与 [评测指南](docs/guide/evaluation.md)。本档后端已通过 202 项测试（含资产 xlsx/HTTP 导入、标注修订、per-source、缺失标注、legacy 拒绝与旧运行可读）；前端已提供资产导入向导（上传表格 / HTTP → 预览 → 字段映射）、业务配置资产列表与「引用为数据集」、标注作业弹窗（agent rubric 编辑 / human 导入 / run 重跑修订）、组合表单逐维 prediction/reference/annotation 来源选择与「建标注作业」快捷、运行详情逐单元 provenance 展示，并已通过浏览器全链路冒烟。
 
 ## ACP 接入
 
