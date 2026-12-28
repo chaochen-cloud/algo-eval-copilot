@@ -3,6 +3,7 @@ import { Play, Plus, RefreshCw, Upload } from "lucide-react";
 import { api } from "../api";
 import type { AnnotationJob, Dataset, Project, ResultSet } from "../types";
 import { fmtShortDate, runStatusLabel } from "../format";
+import { MULTIFIELD_PROMPT, MULTIFIELD_SCHEMA } from "../multifieldExample";
 import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusPill } from "./ui";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -57,7 +58,7 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
       if (effectiveMode === "generate") {
         let schema: Record<string, any>;
         try { schema = JSON.parse(schemaText || "{}"); } catch { throw new Error("output_schema 必须是合法 JSON 对象"); }
-        await api.createAnnotation({ ...base, mode: "generate", output_schema: schema });
+        await api.createAnnotation({ ...base, mode: "generate", output_schema: schema, rubric: rubric.trim() });
       } else {
         if (!rubric.trim()) throw new Error("请填写评分规则");
         await api.createAnnotation({
@@ -139,9 +140,20 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
           </Field>
         )}
         {effectiveMode === "generate" ? (
-          <Field label="输出模式 output_schema（JSON）" required hint="1–32 个字段；字段名以字母开头，类型限 string/number/integer/boolean/object/array/null。">
-            <textarea className="textarea mono-input" rows={5} value={schemaText} onChange={(e) => setSchemaText(e.target.value)} disabled={creating} spellCheck={false} />
-          </Field>
+          <>
+            <Field label="任务/评分规则（可选）" hint="自定义任务或评分规则文本，会拼入生成提示词；留空则用通用处理指令。输入内容一律视为待评数据（防注入）。">
+              <textarea className="textarea" rows={4} value={rubric} onChange={(e) => setRubric(e.target.value)} placeholder="例如：按清晰度/完整性/准确性/可执行性逐字段打分并给出总判定…" disabled={creating} />
+            </Field>
+            <div className="combination-toolbar">
+              <button type="button" className="btn btn-outline btn-sm" disabled={creating} onClick={() => { setRubric(MULTIFIELD_PROMPT); setSchemaText(JSON.stringify(MULTIFIELD_SCHEMA, null, 2)); if (!name.trim()) setName("多字段评分"); }}>
+                载入示例（多字段评分）
+              </button>
+              <span className="detail-note">一键预填多字段评分提示词全文与配套 output_schema。</span>
+            </div>
+            <Field label="输出模式 output_schema（JSON）" required hint="1–32 个字段；字段名以字母开头，类型限 string/number/integer/boolean/object/array/null。">
+              <textarea className="textarea mono-input" rows={5} value={schemaText} onChange={(e) => setSchemaText(e.target.value)} disabled={creating} spellCheck={false} />
+            </Field>
+          </>
         ) : (
           <>
             <Field label="评分规则（Rubric）" required hint={annotator === "agent" ? "运行作业时发送给本机 Qoder 裁判；只接收样本输入、待评预测和规则。" : "用于人工导入评分时的口径说明。"}>

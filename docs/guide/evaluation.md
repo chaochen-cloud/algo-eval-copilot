@@ -228,6 +228,7 @@ xlsx 由后端 openpyxl 解析（首个工作表、首行表头）；HTTP 响应
 
 - **agent 作业**：`evalctl annotations create --dataset <ds> --name '清晰性标注' --annotator-type agent --rubric '…' --source-result-set <预测结果集>`（`--source-result-set` 提供待评预测上下文），再 `annotations run <job_id>`。作业用本机 Qoder 裁判逐样本评分，失败逐样本隔离为 `{score:null,status:failed,reason}`；只有显式 run 才调用模型并可能消耗额度。
 - **human 作业**：`annotations create --annotator-type human …`，再 `annotations import <job_id> scores.csv`（csv/xlsx/json/jsonl）。校验规则与运行级人工回填一致：样本须存在、分数在范围内、failed 须填理由且不填分数、重复键拒绝。
+- **agent generate 模式**：`annotations create --annotator-type agent --mode generate --output-schema '{…}' [--rubric '任务/评分规则文本']`，再 `annotations run`。与 judge 的单 `{score,reason}` 不同，generate 按 `output_schema` 产**多字段**结构化预测（`provider_type=generation`，`value_field=prediction`），可附自定义任务/评分规则文本（拼入提示词，输入仍视为待评数据防注入）；不接受 `--source-result-set`，禁止 import。前端 generate 模式提供「载入示例（多字段评分）」一键预填提示词与 schema（clarity/completeness/accuracy/actionability 子分 + overall_verdict + risk_flags + reason），组合评估示例项目预置了模拟多字段 generate 派生集供无 Qoder 时查看。
 - 每次 run / import 产生**新修订**与新派生结果集，`provider_config.provenance` 记录 `annotator`、job id、`rubric_sha256`、`rule_version`、裁判 `judge_identity` 与 `agent_info`（human 无裁判信息）；旧修订结果集不可变、仍可读。`annotations show <job_id>` 查看 `revisions` 列表。
 
 派生结果集随后作为组合维度的 `annotation_source`（agent 维度必需，human 维度可选），也可作为 `prediction_source` / `reference_source`。组合运行只读取这些已落地数据，不再在运行内调用裁判。

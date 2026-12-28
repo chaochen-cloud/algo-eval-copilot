@@ -215,7 +215,7 @@ async def execute_annotation_job(job_id: str) -> None:
         work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.ANNOTATIONS_DIR / job_id / f"r{next_revision}")
         judge = QoderJudge.from_database()
         if mode == "generate":
-            params = {"output_schema": output_schema, "timeout_seconds": 120, "concurrency": 1, "isolate_errors": True}
+            params = {"output_schema": output_schema, "rubric": rubric, "timeout_seconds": 120, "concurrency": 1, "isolate_errors": True}
             payloads = [{"key": str(r["sample_id"]), "input": (r.get("record") or {}).get("input")} for r in dataset_rows]
             outputs = await judge.generate(payloads, params, work_dir)
         else:

@@ -187,6 +187,6 @@ class AnnotationJobCreate(BaseModel):
                 raise ValueError("generate 模式必须提供 output_schema")
             if self.source_result_set_id:
                 raise ValueError("generate 模式不接受 source_result_set_id")
-            if self.rubric.strip():
-                raise ValueError("generate 模式不使用评分规则 rubric")
+            if len(self.rubric) > 8000:
+                raise ValueError("generate 模式任务/规则文本不能超过 8000 字符")
         return self

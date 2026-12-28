@@ -1038,7 +1038,7 @@ def create_annotation_job(payload: AnnotationJobCreate, db: DbSession = Depends(
             schema = validate_generation_params(payload.output_schema)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        params = {"rubric": "", "rule_version": payload.rule_version.strip() or "v1", "min_score": 0, "max_score": 10, "pass_threshold": None}
+        params = {"rubric": payload.rubric.strip(), "rule_version": payload.rule_version.strip() or "v1", "min_score": 0, "max_score": 10, "pass_threshold": None}
         source_result_set_id = None
     else:
         try:
