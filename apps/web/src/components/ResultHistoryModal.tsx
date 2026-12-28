@@ -7,7 +7,7 @@ import { ErrorBox, InfoBox, Modal, Spinner, StatusPill } from "./ui";
 
 const LIST_PAGE_SIZE = 10;
 const PREVIEW_PAGE_SIZE = 50;
-const PROVIDER_LABELS: Record<string, string> = { upload: "上传文件", command: "本机命令", http: "HTTP 接口" };
+const PROVIDER_LABELS: Record<string, string> = { upload: "上传文件", command: "本机命令", http: "HTTP 接口", annotation: "标注派生", generation: "Agent 生成" };
 
 export default function ResultHistoryModal({
   project,
@@ -23,7 +23,7 @@ export default function ResultHistoryModal({
   const [listError, setListError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [datasetId, setDatasetId] = useState("");
-  const [provider, setProvider] = useState("upload");
+  const [provider, setProvider] = useState("");
   const [listPage, setListPage] = useState(1);
   const [selectedId, setSelectedId] = useState("");
   const [preview, setPreview] = useState<ResultSetPreview | null>(null);
@@ -105,12 +105,14 @@ export default function ResultHistoryModal({
             <option value="upload">上传文件</option>
             <option value="command">本机命令</option>
             <option value="http">HTTP 接口</option>
+            <option value="annotation">标注派生</option>
+            <option value="generation">Agent 生成</option>
           </select>
           <button className="btn btn-outline" onClick={() => setRefreshCount((value) => value + 1)} disabled={loading}>
             {loading ? <Spinner size={14} /> : <RefreshCw size={14} />} 刷新
           </button>
         </div>
-        <div className="detail-note">默认显示上传文件；可切换来源查看其他结果集。每次上传是独立记录，尚未用于评测的结果也能查看。</div>
+        <div className="detail-note">默认显示全部来源（含标注派生 / Agent 生成）；可按来源或数据集筛选。每次上传/作业产出是独立记录，尚未用于评测的结果也能查看。</div>
         {listError && <ErrorBox>{listError}</ErrorBox>}
         {loading ? (
           <div className="loading-row"><Spinner size={16} /> 正在加载历史结果集…</div>
