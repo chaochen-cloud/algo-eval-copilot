@@ -1,8 +1,7 @@
 import { useState } from "react";
-import { Check, FileText, Play, RefreshCw } from "lucide-react";
-import { api } from "../api";
+import { Check, FileText, Play, RefreshCw, Settings2 } from "lucide-react";
 import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet } from "../types";
-import { computeStaleness, rerunFrom, type WorkflowContext } from "../workflow";
+import { useWorkflow } from "../useWorkflow";
 import { AssetStagePanel } from "./AssetWizardModal";
 import Stage2Panel from "./Stage2Panel";
 import Stage3Panel from "./Stage3Panel";
@@ -15,7 +14,7 @@ const STAGES = [
   { n: 4, title: "汇总报告", desc: "生成并查看评测报告" },
 ];
 
-export default function WorkflowStepper({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onOpenReport, onToast }: {
+export default function WorkflowStepper({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onOpenReport, onToast, onEditStage }: {
   project: Project;
   datasets: Dataset[];
   resultSets: ResultSet[];
@@ -24,88 +23,27 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
   onRefresh: () => Promise<void>;
   onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
+  onEditStage?: (stage: number) => void;
 }) {
-  const workflow = project.workflow || {};
+  const wf = useWorkflow({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onToast });
+  const { workflow, stale, busy, error } = wf;
   const [activeStage, setActiveStage] = useState<number>(workflow.stage || 1);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const stale = computeStaleness(workflow, datasets, resultSets, annotationJobs, runs);
   const dataset = datasets.find((d) => d.id === workflow.datasetId) || null;
 
-  const persist = async (patch: Record<string, any>) => {
-    await api.updateProjectWorkflow(project.id, patch);
-    await onRefresh();
-  };
-
-  const ctx: WorkflowContext = { project, workflow, datasets, resultSets, annotationJobs, runs, persist, refresh: onRefresh };
-
   const rerun = async (stage: number) => {
-    setBusy(`rerun-${stage}`);
-    setError(null);
-    try {
-      await rerunFrom(stage, ctx);
-      onToast("success", stage === 1 ? "整链重跑完成" : `阶段 ${stage} 及下游重跑完成`);
-      setActiveStage(4);
-    } catch (err: any) {
-      setError(err?.message || "重跑失败");
-      onToast("error", err?.message || "重跑失败");
-    } finally {
-      setBusy(null);
-    }
+    if (await wf.rerun(stage)) setActiveStage(4);
   };
 
   const onAssetCreated = async (asset: any) => {
-    setBusy("stage1");
-    setError(null);
-    try {
-      const ds = await api.createDatasetFromAsset({ project_id: project.id, asset_id: asset.id, name: "引导数据集", reference_policy: "optional" });
-      await persist({ assetId: asset.id, datasetId: ds.id, datasetChecksum: ds.checksum, stage: 1, updatedAt: new Date().toISOString() });
-      onToast("success", `资产「${asset.name}」已引用为数据集`);
-      setActiveStage(2);
-    } catch (err: any) {
-      setError(err?.message || "引用资产失败");
-    } finally {
-      setBusy(null);
-    }
+    if (await wf.onAssetCreated(asset)) setActiveStage(2);
   };
 
   const onStage2 = async (stage2: Record<string, any>) => {
-    setBusy("stage2");
-    try {
-      await persist({ stage2, stage: 2, updatedAt: new Date().toISOString() });
-      setActiveStage(3);
-    } catch (err: any) {
-      setError(err?.message || "保存阶段 2 失败");
-    } finally {
-      setBusy(null);
-    }
+    if (await wf.onStage2(stage2)) setActiveStage(3);
   };
 
   const onStage3 = async (stage3: Record<string, any>) => {
-    setBusy("stage3");
-    try {
-      await persist({ stage3, stage: 3, updatedAt: new Date().toISOString() });
-      setActiveStage(4);
-    } catch (err: any) {
-      setError(err?.message || "保存阶段 3 失败");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const generateReport = async () => {
-    if (!workflow.stage3?.runId) { setError("请先完成阶段 3 评测"); return; }
-    setBusy("stage4");
-    setError(null);
-    try {
-      const report = await api.createReport({ project_id: project.id, kind: "run", run_id: workflow.stage3.runId });
-      await persist({ stage4: { reportId: report.id }, stage: 4, updatedAt: new Date().toISOString() });
-      onToast("success", "评测报告已生成");
-    } catch (err: any) {
-      setError(err?.message || "生成报告失败");
-    } finally {
-      setBusy(null);
-    }
+    if (await wf.onStage3(stage3)) setActiveStage(4);
   };
 
   return (
@@ -123,6 +61,11 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
       <div className="combination-toolbar">
         <span className="detail-note">阶段 {activeStage} · {STAGES[activeStage - 1].desc}{workflow.stage ? ` · 已完成至阶段 ${workflow.stage}` : ""}</span>
         <div className="report-toolbar-actions">
+          {onEditStage && (
+            <button className="btn btn-ghost btn-sm" onClick={() => onEditStage(activeStage)} disabled={!!busy}>
+              <Settings2 size={13} /> 在配置区编辑
+            </button>
+          )}
           {activeStage > 1 && workflow.datasetId && (
             <button className="btn btn-outline btn-sm" onClick={() => void rerun(activeStage)} disabled={!!busy}>
               {busy === `rerun-${activeStage}` ? <Spinner size={13} /> : <RefreshCw size={13} />} 重跑此阶段及下游
@@ -166,7 +109,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
               <div className="combination-toolbar">
                 <span className="detail-note">评测运行 {workflow.stage3.runId}{workflow.stage4?.reportId ? ` · 报告 ${workflow.stage4.reportId}` : " · 尚未生成报告"}</span>
                 <div className="report-toolbar-actions">
-                  <button className="btn btn-primary btn-sm" onClick={() => void generateReport()} disabled={!!busy}>
+                  <button className="btn btn-primary btn-sm" onClick={() => void wf.generateReport()} disabled={!!busy}>
                     {busy === "stage4" ? <Spinner size={13} /> : <FileText size={13} />} 生成报告
                   </button>
                   {workflow.stage4?.reportId && (

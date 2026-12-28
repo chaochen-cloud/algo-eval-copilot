@@ -5448,3 +5448,112 @@ button.dropzone:focus-visible {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Project-level workflow main view */
+.main-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.main-view-hidden {
+  display: none;
+}
+.workflow-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.workflow-main-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px;
+}
+.workflow-main-scroll > .form-stack {
+  max-width: 920px;
+  margin: 0 auto;
+}
+.topbar-view-switch {
+  align-self: center;
+  margin-right: 6px;
+}
+.topbar-view-switch button {
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+.topbar-view-switch button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Stage config cards (business tab) */
+.stage-config-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stage-config-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.stage-config-card.stale {
+  border-color: var(--amber-line);
+}
+.stage-config-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 4px;
+}
+.stage-config-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+}
+.stage-config-toggle:hover {
+  background: var(--surface-3);
+}
+.stage-config-chevron {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.stage-config-chevron.open {
+  transform: rotate(90deg);
+}
+.stage-config-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stage-config-done {
+  flex: 0 0 auto;
+  color: var(--good);
+}
+.stage-config-stale-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--amber);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+.stage-config-body {
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--line);
+}

@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Play } from "lucide-react";
+import { Play, Save } from "lucide-react";
 import { api } from "../api";
 import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet } from "../types";
+import { stage3Fingerprint } from "../workflow";
+import type { Stage3Config } from "../useWorkflow";
 import {
   CombinationForm, MetricFormFields, dimensionsToPayload, draftsFromPlan,
   metricFormFromSpecs, metricFormToSpecs, newDimension, jobForResultSet,
@@ -11,7 +13,7 @@ import { ErrorBox, Field, InfoBox, Spinner } from "./ui";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export default function Stage3Panel({ project, dataset, resultSets, annotationJobs, resultSetId, onDone, onRefresh }: {
+export default function Stage3Panel({ project, dataset, resultSets, annotationJobs, resultSetId, onDone, onRefresh, initialStage3, onSaveConfig }: {
   project: Project;
   dataset: Dataset;
   resultSets: ResultSet[];
@@ -19,33 +21,65 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
   resultSetId: string;
   onDone: (stage3: Record<string, any>, run: EvalRun) => void;
   onRefresh: () => void;
+  initialStage3?: Record<string, any> | null;
+  onSaveConfig?: (config: Stage3Config) => Promise<void> | void;
 }) {
   const requiresCombination = dataset.reference_policy === "optional" || project.task_type === "structured";
-  const [evaluationMode, setEvaluationMode] = useState<"standard" | "combination">(requiresCombination ? "combination" : "standard");
+  const hasInitialCombination = !!initialStage3?.combination?.dimensions?.length;
+  const [evaluationMode, setEvaluationMode] = useState<"standard" | "combination">(requiresCombination || hasInitialCombination ? "combination" : "standard");
   const isCombination = requiresCombination || evaluationMode === "combination";
-  const [metricForm, setMetricForm] = useState<MetricFormState>(() => metricFormFromSpecs(project.task_type, project.metric_specs));
-  const [dimensions, setDimensions] = useState<DimensionDraft[]>(() => draftsFromPlan(project.task_type, project.combination_defaults) ?? [newDimension(project.task_type, project.metric_specs, 1)]);
+  const [metricForm, setMetricForm] = useState<MetricFormState>(() => metricFormFromSpecs(project.task_type, initialStage3?.metricSpecs ?? project.metric_specs));
+  const [dimensions, setDimensions] = useState<DimensionDraft[]>(() =>
+    draftsFromPlan(project.task_type, initialStage3?.combination?.dimensions)
+    ?? draftsFromPlan(project.task_type, project.combination_defaults)
+    ?? [newDimension(project.task_type, project.metric_specs, 1)]);
   const [nextId, setNextId] = useState(2);
   const resultMetaFields = (resultSets.find((r) => r.id === resultSetId)?.provider_config?.metadata_fields as string[] | undefined) || [];
   const availableSlices = Array.from(new Set([...(dataset.metadata_available || []), ...resultMetaFields]));
-  const [sliceFields, setSliceFields] = useState<string[]>(project.slice_fields || []);
+  const [sliceFields, setSliceFields] = useState<string[]>(initialStage3?.sliceFields ?? project.slice_fields ?? []);
   const [busy, setBusy] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sourceOptions = resultSets.filter((rs) => rs.status === "ready");
 
   const toggleSlice = (field: string) => setSliceFields((prev) => prev.includes(field) ? prev.filter((f) => f !== field) : [...prev, field]);
 
-  const submit = async () => {
+  const buildPayload = () => {
+    const specs = isCombination ? [] : metricFormToSpecs(project.task_type, metricForm);
+    const combination = isCombination ? { dimensions: dimensionsToPayload(project.task_type, dimensions, availableSlices) } : undefined;
+    return { specs, combination };
+  };
+
+  const saveConfig = async () => {
+    if (!onSaveConfig) return;
     setError(null);
-    let specs: any[];
-    let combination: any;
+    let payload: ReturnType<typeof buildPayload>;
     try {
-      specs = isCombination ? [] : metricFormToSpecs(project.task_type, metricForm);
-      combination = isCombination ? { dimensions: dimensionsToPayload(project.task_type, dimensions, availableSlices) } : undefined;
+      payload = buildPayload();
     } catch (err: any) {
       setError(err?.message || "指标配置无效");
       return;
     }
+    setSavingConfig(true);
+    try {
+      await onSaveConfig({ metricSpecs: payload.specs, combination: payload.combination ?? null, sliceFields });
+    } catch (err: any) {
+      setError(err?.message || "保存配置失败");
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const run = async () => {
+    setError(null);
+    let payload: ReturnType<typeof buildPayload>;
+    try {
+      payload = buildPayload();
+    } catch (err: any) {
+      setError(err?.message || "指标配置无效");
+      return;
+    }
+    const { specs, combination } = payload;
     setBusy(true);
     try {
       const run = await api.createRun({
@@ -68,7 +102,8 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
           }
         }
       }
-      onDone({ runId: current.id, combination: combination || null, revisionSnapshot, sliceFields }, current);
+      const fingerprint = stage3Fingerprint({ metricSpecs: specs, combination: combination ?? null, sliceFields });
+      onDone({ runId: current.id, combination: combination || null, revisionSnapshot, sliceFields, metricSpecs: specs, configFingerprint: fingerprint, appliedFingerprint: fingerprint }, current);
       onRefresh();
     } catch (err: any) {
       setError(err?.message || "发起评测失败");
@@ -82,8 +117,8 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
       <div className="field">
         <span className="field-label">评测模式</span>
         <div className="segmented">
-          <button type="button" className={!isCombination ? "active" : ""} disabled={requiresCombination || busy} onClick={() => setEvaluationMode("standard")}>普通评测</button>
-          <button type="button" className={isCombination ? "active" : ""} disabled={busy} onClick={() => setEvaluationMode("combination")}>组合评估</button>
+          <button type="button" className={!isCombination ? "active" : ""} disabled={requiresCombination || busy || savingConfig} onClick={() => setEvaluationMode("standard")}>普通评测</button>
+          <button type="button" className={isCombination ? "active" : ""} disabled={busy || savingConfig} onClick={() => setEvaluationMode("combination")}>组合评估</button>
         </div>
         {requiresCombination && <span className="field-hint">{project.task_type === "structured" ? "结构化任务须使用组合评估。" : "此数据集允许缺少参考值，须使用组合评估。"}</span>}
       </div>
@@ -92,7 +127,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
         <CombinationForm
           task={project.task_type} specs={project.metric_specs} drafts={dimensions} onChange={setDimensions}
           onAdd={() => { setDimensions((prev) => [...prev, newDimension(project.task_type, project.metric_specs, nextId)]); setNextId((n) => n + 1); }}
-          metadataFields={availableSlices} disabled={busy} sourceOptions={sourceOptions} annotationJobs={annotationJobs}
+          metadataFields={availableSlices} disabled={busy || savingConfig} sourceOptions={sourceOptions} annotationJobs={annotationJobs}
         />
       ) : (
         <div className="field"><span className="field-label">评测指标</span><MetricFormFields task={project.task_type} value={metricForm} onChange={setMetricForm} /></div>
@@ -103,7 +138,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
         {availableSlices.length > 0 ? (
           <div className="chip-select">
             {availableSlices.map((field) => (
-              <button key={field} type="button" className={`select-chip ${sliceFields.includes(field) ? "active" : ""}`} onClick={() => toggleSlice(field)} disabled={busy}>{field}</button>
+              <button key={field} type="button" className={`select-chip ${sliceFields.includes(field) ? "active" : ""}`} onClick={() => toggleSlice(field)} disabled={busy || savingConfig}>{field}</button>
             ))}
           </div>
         ) : <div className="field-hint">该数据集没有可用的 metadata 分桶字段。</div>}
@@ -111,10 +146,16 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
 
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="modal-actions">
-        <button className="btn btn-primary btn-sm" onClick={() => void submit()} disabled={busy}>
+        {onSaveConfig && (
+          <button className="btn btn-outline btn-sm" onClick={() => void saveConfig()} disabled={busy || savingConfig}>
+            {savingConfig ? <Spinner size={14} /> : <Save size={14} />} 保存配置
+          </button>
+        )}
+        <button className="btn btn-primary btn-sm" onClick={() => void run()} disabled={busy || savingConfig}>
           {busy ? <Spinner size={14} /> : <Play size={14} />} {busy ? "正在评测…" : "发起评测"}
         </button>
       </div>
+      {onSaveConfig && <span className="field-hint">保存配置只记录设置，不发起评测；与已执行配置不同时本阶段及报告标记 stale，需手动重跑。</span>}
     </div>
   );
 }

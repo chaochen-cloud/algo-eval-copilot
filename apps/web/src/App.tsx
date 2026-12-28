@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { api } from "./api";
 import type { AgentProfile, AnnotationJob, Dataset, DemoSeedResult, EvalRun, Project, ProjectDeletionResult, ResultSet, SessionEvent, SessionInfo } from "./types";
 import ChatPanel from "./components/ChatPanel";
@@ -13,6 +14,7 @@ import RunDetailModal from "./components/RunDetailModal";
 import ResultHistoryModal from "./components/ResultHistoryModal";
 import RunWizardModal from "./components/RunWizardModal";
 import Sidebar from "./components/Sidebar";
+import WorkflowStepper from "./components/WorkflowStepper";
 import { LogoMark, Spinner, ToastStack, type Toast } from "./components/ui";
 
 type RunDetailState = {
@@ -38,7 +40,10 @@ export default function App() {
   const [runs, setRuns] = useState<EvalRun[]>([]);
   const [resultSets, setResultSets] = useState<ResultSet[]>([]);
   const [annotationJobs, setAnnotationJobs] = useState<AnnotationJob[]>([]);
-  const [rightTab, setRightTab] = useState<"agent" | "business" | "workflow">("business");
+  const [rightTab, setRightTab] = useState<"agent" | "business">("business");
+  const [mainView, setMainView] = useState<"chat" | "workflow">(() =>
+    localStorage.getItem("aec.mainView") === "chat" ? "chat" : "workflow");
+  const [stageFocus, setStageFocus] = useState<{ stage: number; seq: number } | null>(null);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -99,7 +104,11 @@ export default function App() {
         const nextAgent = ags.find((a) => a.id === savedAgent)?.id || ags[0]?.id || "";
         setSelectedAgentId(nextAgent);
         const savedTab = localStorage.getItem("aec.rightTab");
-        if (savedTab === "agent" || savedTab === "business" || savedTab === "workflow") setRightTab(savedTab);
+        if (savedTab === "agent" || savedTab === "business") setRightTab(savedTab);
+        if (savedTab === "workflow") {
+          setRightTab("business");
+          if (!localStorage.getItem("aec.mainView")) setMainView("workflow");
+        }
       } catch (err: any) {
         if (!cancelled) toast("error", `无法连接后端服务：${err?.message || err}`);
       } finally {
@@ -120,6 +129,9 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem("aec.rightTab", rightTab);
   }, [rightTab]);
+  useEffect(() => {
+    localStorage.setItem("aec.mainView", mainView);
+  }, [mainView]);
 
   // ---------------------------------------------------------------- project data
   useEffect(() => {
@@ -353,11 +365,19 @@ export default function App() {
     setDatasets([]);
     setRuns([]);
     setRightTab("business");
-    toast("success", `项目「${created.name}」已创建，可在右侧配置指标并上传数据集`);
+    setMainView("workflow");
+    toast("success", `项目「${created.name}」已创建，已进入引导工作流：从阶段 1 导入原始数据开始`);
+  };
+
+  const handleEditStage = (stage: number) => {
+    setRightTab("business");
+    setRightOpen(true);
+    setStageFocus({ stage, seq: Date.now() });
   };
 
   const handleSessionCreated = (session: SessionInfo) => {
     setNewSessionOpen(false);
+    setMainView("chat");
     if (session.project_id !== projectIdRef.current) {
       setProjectId(session.project_id);
     }
@@ -623,36 +643,80 @@ export default function App() {
       )}
 
       <div className="workspace">
-        <ChatPanel
-          session={sessionDetail}
-          project={project}
-          agents={agents}
-          events={events}
-          eventsLoading={eventsLoading}
-          streamState={streamState}
-          leftOpen={leftOpen}
-          rightOpen={rightOpen}
-          onToggleLeft={() => setLeftOpen((v) => !v)}
-          onToggleRight={() => setRightOpen((v) => !v)}
-          onSendMessage={handleSendMessage}
-          onTrustWorkspace={handleTrustWorkspace}
-          onCancel={handleCancel}
-          onResolvePermission={handleResolvePermission}
-          resolvingPermissionId={resolvingPermissionId}
-          onOpenRun={openRunDetail}
-          onOpenReport={openReport}
-          onRenameSession={handleRenameSession}
-          onOpenHelp={() => setHelpGuideOpen(true)}
-          onNewSession={() => setNewSessionOpen(true)}
-          onSeedDemo={() => void handleSeedDemo()}
-          seedingDemo={seedingDemo}
-          sessionCount={sessions.length}
-        />
+        <div className={`main-view ${mainView === "workflow" && project ? "main-view-hidden" : ""}`}>
+          <ChatPanel
+            session={sessionDetail}
+            project={project}
+            agents={agents}
+            events={events}
+            eventsLoading={eventsLoading}
+            streamState={streamState}
+            leftOpen={leftOpen}
+            rightOpen={rightOpen}
+            onToggleLeft={() => setLeftOpen((v) => !v)}
+            onToggleRight={() => setRightOpen((v) => !v)}
+            onSendMessage={handleSendMessage}
+            onTrustWorkspace={handleTrustWorkspace}
+            onCancel={handleCancel}
+            onResolvePermission={handleResolvePermission}
+            resolvingPermissionId={resolvingPermissionId}
+            onOpenRun={openRunDetail}
+            onOpenReport={openReport}
+            onRenameSession={handleRenameSession}
+            onOpenHelp={() => setHelpGuideOpen(true)}
+            onNewSession={() => setNewSessionOpen(true)}
+            onSeedDemo={() => void handleSeedDemo()}
+            seedingDemo={seedingDemo}
+            sessionCount={sessions.length}
+            mainView={mainView}
+            onMainViewChange={setMainView}
+            hasProject={!!project}
+          />
+        </div>
+
+        {mainView === "workflow" && project && (
+          <div className="workflow-main">
+            <header className="chat-topbar">
+              <div className="topbar-left">
+                {!leftOpen && (
+                  <button className="icon-btn" onClick={() => setLeftOpen(true)} title="展开侧栏">
+                    <PanelLeftOpen size={18} />
+                  </button>
+                )}
+                <span className="topbar-crumb">{project.name} · 引导工作流</span>
+              </div>
+              <div className="topbar-right">
+                <div className="segmented topbar-view-switch" role="tablist" aria-label="主视图切换">
+                  <button type="button" onClick={() => setMainView("chat")}>对话</button>
+                  <button type="button" className="active" onClick={() => setMainView("workflow")}>引导工作流</button>
+                </div>
+                <button className="icon-btn" onClick={() => setRightOpen((v) => !v)} title={rightOpen ? "收起右侧配置" : "展开右侧配置"}>
+                  {rightOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
+                </button>
+              </div>
+            </header>
+            <div className="workflow-main-scroll">
+              <WorkflowStepper
+                key={project.id}
+                project={project}
+                datasets={datasets}
+                resultSets={resultSets}
+                annotationJobs={annotationJobs}
+                runs={runs}
+                onRefresh={refreshProjectData}
+                onOpenReport={openReport}
+                onToast={toast}
+                onEditStage={handleEditStage}
+              />
+            </div>
+          </div>
+        )}
 
         {rightOpen && (
           <RightPanel
             tab={rightTab}
             onTabChange={setRightTab}
+            focusStage={stageFocus}
             project={project}
             agents={agents}
             onAgentsChange={handleAgentsChange}

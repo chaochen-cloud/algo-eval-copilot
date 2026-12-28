@@ -29,6 +29,25 @@ export interface Staleness {
   4: boolean;
 }
 
+function stableStringify(value: any): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(",")}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
+}
+
+export function stage2Fingerprint(config: Record<string, any> | null | undefined): string | null {
+  return config ? stableStringify(config) : null;
+}
+
+export function stage3Fingerprint(input: { metricSpecs?: any[] | null; combination?: any; sliceFields?: string[] | null }): string {
+  return stableStringify({
+    metricSpecs: input.metricSpecs ?? [],
+    combination: input.combination ?? null,
+    sliceFields: input.sliceFields ?? [],
+  });
+}
+
 export function computeStaleness(
   workflow: ProjectWorkflow | null | undefined,
   datasets: Dataset[],
@@ -49,7 +68,8 @@ export function computeStaleness(
       const job = annotationJobs.find((j) => j.id === stage2.jobId);
       jobStale = !job || (stage2.annotationRevision != null && job.revision !== stage2.annotationRevision);
     }
-    stale[2] = stale[1] || !rs || rs.status === "failed" || rs.dataset_id !== workflow.datasetId || jobStale;
+    const configChanged = stage2.configFingerprint != null && stage2.configFingerprint !== stage2.appliedFingerprint;
+    stale[2] = stale[1] || !rs || rs.status === "failed" || rs.dataset_id !== workflow.datasetId || jobStale || configChanged;
   } else {
     stale[2] = stale[1];
   }
@@ -63,7 +83,8 @@ export function computeStaleness(
       const job = annotationJobs.find((j) => j.id === dimId || j.revisions.some((r) => r.result_set_id === dimId));
       if (job && typeof rev === "number" && job.revision !== rev) sourceStale = true;
     }
-    stale[3] = stale[2] || !run || run.status === "failed" || run.dataset_id !== workflow.datasetId || sourceStale;
+    const configChanged = stage3.configFingerprint != null && stage3.configFingerprint !== stage3.appliedFingerprint;
+    stale[3] = stale[2] || !run || run.status === "failed" || run.dataset_id !== workflow.datasetId || sourceStale || configChanged;
   } else {
     stale[3] = stale[2];
   }
@@ -108,6 +129,7 @@ export async function rerunFrom(stage: number, ctx: WorkflowContext): Promise<vo
   let datasetChecksum = workflow.datasetChecksum || null;
   let stage2 = { ...(workflow.stage2 || {}) } as Record<string, any>;
   let resultSetId = stage2.resultSetId || null;
+  let runId = workflow.stage3?.runId || null;
 
   if (stage <= 1) {
     const existing = workflow.datasetId ? ctx.datasets.find((d) => d.id === workflow.datasetId) : null;
@@ -146,6 +168,7 @@ export async function rerunFrom(stage: number, ctx: WorkflowContext): Promise<vo
     } else {
       throw new Error("上传结果需重新上传文件，请在阶段 2 面板操作");
     }
+    stage2 = { ...stage2, appliedFingerprint: stage2.configFingerprint ?? stage2Fingerprint(stage2.config) };
     await ctx.persist({ stage2, stage: Math.max(workflow.stage || 1, 2), updatedAt: new Date().toISOString() });
     await ctx.refresh();
   }
@@ -172,16 +195,21 @@ export async function rerunFrom(stage: number, ctx: WorkflowContext): Promise<vo
       });
       payload = { combination: { dimensions }, metric_specs: [] };
     } else {
-      payload = { metric_specs: project.metric_specs, combination: undefined };
+      payload = { metric_specs: workflow.stage3?.metricSpecs ?? project.metric_specs, combination: undefined };
     }
     const run = await api.createRun({ project_id: project.id, dataset_id: datasetId, result_set_id: resultSetId, name: "引导评测", slice_fields: sliceFields, ...payload });
     const completed = await pollRun(run.id);
-    await ctx.persist({ stage3: { runId: completed.id, combination: combination || null, revisionSnapshot, sliceFields }, stage: Math.max(workflow.stage || 1, 3), updatedAt: new Date().toISOString() });
+    runId = completed.id;
+    const appliedFingerprint = workflow.stage3?.configFingerprint ?? stage3Fingerprint({
+      metricSpecs: combination?.dimensions?.length ? [] : (workflow.stage3?.metricSpecs ?? project.metric_specs),
+      combination: combination || null,
+      sliceFields,
+    });
+    await ctx.persist({ stage3: { ...(workflow.stage3 || {}), runId: completed.id, combination: combination || null, revisionSnapshot, sliceFields, appliedFingerprint }, stage: Math.max(workflow.stage || 1, 3), updatedAt: new Date().toISOString() });
     await ctx.refresh();
   }
 
   if (stage <= 4) {
-    const runId = workflow.stage3?.runId;
     if (!runId) throw new Error("缺少评测运行，无法生成报告");
     const report = await api.createReport({ project_id: project.id, kind: "run", run_id: runId });
     await ctx.persist({ stage4: { reportId: report.id }, stage: 4, updatedAt: new Date().toISOString() });

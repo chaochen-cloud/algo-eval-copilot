@@ -47,6 +47,9 @@ interface Props {
   onSeedDemo: () => void;
   seedingDemo: boolean;
   sessionCount: number;
+  mainView: "chat" | "workflow";
+  onMainViewChange: (view: "chat" | "workflow") => void;
+  hasProject: boolean;
 }
 
 export default function ChatPanel({
@@ -73,6 +76,9 @@ export default function ChatPanel({
   onSeedDemo,
   seedingDemo,
   sessionCount,
+  mainView,
+  onMainViewChange,
+  hasProject,
 }: Props) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -186,6 +192,14 @@ export default function ChatPanel({
     </button>
   );
 
+  const effectiveView = hasProject ? mainView : "chat";
+  const viewSwitch = (
+    <div className="segmented topbar-view-switch" role="tablist" aria-label="主视图切换">
+      <button type="button" className={effectiveView === "chat" ? "active" : ""} onClick={() => onMainViewChange("chat")}>对话</button>
+      <button type="button" className={effectiveView === "workflow" ? "active" : ""} disabled={!hasProject} onClick={() => onMainViewChange("workflow")} title={hasProject ? "项目级引导工作流" : "请先创建项目"}>引导工作流</button>
+    </div>
+  );
+
   if (!session) {
     return (
       <main className="chat-panel">
@@ -199,6 +213,7 @@ export default function ChatPanel({
             <span className="topbar-crumb">工作台</span>
           </div>
           <div className="topbar-right">
+            {viewSwitch}
             {helpButton}
             <button className="icon-btn" onClick={onToggleRight} title={rightOpen ? "收起右侧配置" : "展开右侧配置"}>
               {rightOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
@@ -327,6 +342,7 @@ export default function ChatPanel({
           </div>
         </div>
         <div className="topbar-right">
+          {viewSwitch}
           {helpButton}
           <button className="icon-btn" onClick={onNewSession} title="新建会话">
             <Plus size={18} />

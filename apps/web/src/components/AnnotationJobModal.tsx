@@ -8,12 +8,13 @@ import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusPill } from "./ui";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, onClose }: {
+export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, onClose, initialJobId }: {
   project: Project;
   dataset: Dataset;
   resultSets: ResultSet[];
   onChanged?: () => void;
   onClose?: () => void;
+  initialJobId?: string | null;
 }) {
   const [jobs, setJobs] = useState<AnnotationJob[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,20 +33,40 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
   const [busyJob, setBusyJob] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const importRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const prefilledJobRef = useRef<string | null>(null);
 
   const effectiveMode = annotator === "human" ? "judge" : mode;
+
+  const prefillFromJob = (list: AnnotationJob[]) => {
+    if (!initialJobId || prefilledJobRef.current === initialJobId) return;
+    const job = list.find((j) => j.id === initialJobId);
+    if (!job) return;
+    prefilledJobRef.current = initialJobId;
+    setName(job.name);
+    setAnnotator(job.annotator_type === "human" ? "human" : "agent");
+    setMode(job.mode === "generate" ? "generate" : "judge");
+    setRubric(job.rubric || "");
+    setVersion(job.rule_version || "v1");
+    setMin(String(job.min_score ?? 0));
+    setMax(String(job.max_score ?? 10));
+    setThreshold(job.pass_threshold == null ? "" : String(job.pass_threshold));
+    setSourceRs(job.source_result_set_id || "");
+    if (job.mode === "generate" && job.output_schema) setSchemaText(JSON.stringify(job.output_schema, null, 2));
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      setJobs(await api.annotations({ project_id: project.id, dataset_id: dataset.id }));
+      const list = await api.annotations({ project_id: project.id, dataset_id: dataset.id });
+      setJobs(list);
+      prefillFromJob(list);
     } catch (err: any) {
       setError(err?.message || "加载标注作业失败");
     } finally {
       setLoading(false);
     }
-  }, [project.id, dataset.id]);
+  }, [project.id, dataset.id, initialJobId]);
 
   useEffect(() => { void load(); }, [load]);
 

@@ -139,6 +139,10 @@ export interface ProjectWorkflowStage2 {
   resultSetId?: string | null;
   jobId?: string | null;
   annotationRevision?: number | null;
+  name?: string | null;
+  config?: Record<string, any> | null;
+  configFingerprint?: string | null;
+  appliedFingerprint?: string | null;
 }
 
 export interface ProjectWorkflow {
@@ -148,7 +152,15 @@ export interface ProjectWorkflow {
   datasetId?: string | null;
   datasetChecksum?: string | null;
   stage2?: ProjectWorkflowStage2 | null;
-  stage3?: { runId?: string | null; combination?: any; revisionSnapshot?: Record<string, number> | null; sliceFields?: string[] | null } | null;
+  stage3?: {
+    runId?: string | null;
+    combination?: any;
+    revisionSnapshot?: Record<string, number> | null;
+    sliceFields?: string[] | null;
+    metricSpecs?: any[] | null;
+    configFingerprint?: string | null;
+    appliedFingerprint?: string | null;
+  } | null;
   stage4?: { reportId?: string | null } | null;
   updatedAt?: string | null;
   [key: string]: any;
