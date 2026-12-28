@@ -508,6 +508,8 @@ async def materialize_result_set(result_set_id: str) -> None:
             raw_rows = await run_http_provider(rs, dataset, dataset_rows, work_dir)
         elif provider_type == "annotation":
             raise ProviderError("标注派生结果集由标注作业物化，不走 command / HTTP 入口")
+        elif provider_type == "generation":
+            raise ProviderError("生成派生结果集由 generate 标注作业物化，不走 command / HTTP 入口")
         else:
             raise ProviderError(f"不支持的结果来源类型: {provider_type}")
     except Exception as exc:

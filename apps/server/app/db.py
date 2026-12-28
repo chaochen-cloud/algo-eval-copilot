@@ -36,6 +36,10 @@ def init_db() -> None:
                 conn.execute(text("ALTER TABLE result_sets ADD COLUMN annotation_job_id VARCHAR(40)"))
             if not any(col["name"] == "annotation_revision" for col in result_columns):
                 conn.execute(text("ALTER TABLE result_sets ADD COLUMN annotation_revision INTEGER"))
+            if not any(col["name"] == "mode" for col in inspect(conn).get_columns("annotation_jobs")):
+                conn.execute(text("ALTER TABLE annotation_jobs ADD COLUMN mode VARCHAR(16) NOT NULL DEFAULT 'judge'"))
+            if not any(col["name"] == "workflow" for col in inspect(conn).get_columns("projects")):
+                conn.execute(text("ALTER TABLE projects ADD COLUMN workflow JSON NOT NULL DEFAULT '{}'"))
 
 
 def get_db():

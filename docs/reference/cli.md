@@ -66,6 +66,10 @@ uv run evalctl annotations create --dataset <dataset_id> --name '清晰性标注
 uv run evalctl annotations run <job_id>
 uv run evalctl annotations create --dataset <dataset_id> --name '人工复核' --annotator-type human --rubric '…'
 uv run evalctl annotations import <job_id> /path/to/scores.csv
+# agent generate 模式：生产结构化输出（非评分）
+uv run evalctl annotations create --dataset <dataset_id> --name 'RFQ 生成' \
+  --annotator-type agent --mode generate --output-schema '{"title":"string","description":"string","quantity":"integer","quantityUnit":"string"}'
+uv run evalctl annotations run <job_id>
 uv run evalctl annotations list --project <project_id>
 uv run evalctl annotations show <job_id>
 ```
@@ -73,7 +77,9 @@ uv run evalctl annotations show <job_id>
 - `assets preview` 用 `--file`（本地表格）或 `--config`（http JSON / @文件）二选一；返回字段、前 20 行与行数。`import-upload` / `import-http` 默认等待就绪，`--no-wait` 立即返回。`--field-mapping` 接受 `{sample_id_field,label_field,metadata_fields}` JSON 或 @文件。
 - `datasets create-from-asset` 复制资产行为新数据集并置 `asset_id`；`--reference-policy` / `--metadata-fields` 语义同 `datasets upload`。原 `datasets upload` 直传保留。
 - `annotations create` 的 `--source-result-set` 为 agent 标注提供待评预测上下文；`run` 仅适用于 agent 作业（默认等待就绪并打印新修订派生集 ID），`import` 仅适用于 human 作业。每次 run / import 产生新修订新派生集（`provider_type=annotation`，带 provenance），旧集不可变可读。
-- 派生结果集 ID 用作组合维度的 `annotation_source`（agent 必需）或 `prediction_source` / `reference_source`。
+- **标注作业双模式（`--mode`）**：`judge`（默认）评判标注，派生集 `provider_type=annotation`，值为 `{score,status,reason,reviewer}`，用作组合维度 `annotation_source`；`generate` 生产输出，必填 `--output-schema`（1–32 个字段，字段名以字母开头、类型限 string/number/integer/boolean/object/array/null），不接受 `--rubric` / `--source-result-set`，派生集 `provider_type=generation`、值为符合 schema 的预测对象（`value_field=prediction`），provenance 含 `mode=generate` 与 `schema_sha256`，主要用作 `prediction_source`。generate 作业禁止 `import`（返回 400）。两种模式都只有显式 `run` 才调用本机 Qoder。
+- 派生结果集 ID 用作组合维度的 `annotation_source`（agent 必需）或 `prediction_source` / `reference_source`；generation 集自然作为 `prediction_source` 提供待评预测。
+- **项目工作流血缘（`workflow`）**：`PATCH /api/projects/{id}` 接受 `workflow` JSON 对象，后端按浅合并存储（保留旧键、覆盖同名键，上限约 16KB），不新增端点；形状由前端写入（`{version,stage,assetId,datasetId,datasetChecksum,stage2,stage3,stage4,updatedAt}`），后端视为 opaque JSON。`projects show --json` 可读取 `workflow`。旧项目默认 `workflow={}`、旧标注作业默认 `mode=judge`，迁移仅新增可空/默认列。
 
 ## 组合评估和人工评分
 

@@ -420,13 +420,18 @@ def cmd_annotations(args: argparse.Namespace) -> int:
         project_id = args.project or _env_project() or dataset["project_id"]
         payload = {
             "project_id": project_id, "dataset_id": args.dataset, "name": args.name,
-            "annotator_type": args.annotator_type, "rubric": args.rubric, "rule_version": args.rule_version,
+            "annotator_type": args.annotator_type, "mode": args.mode, "rubric": args.rubric, "rule_version": args.rule_version,
             "min_score": args.min_score, "max_score": args.max_score,
             "pass_threshold": args.pass_threshold, "source_result_set_id": args.source_result_set,
             "session_id": _env_session(),
         }
+        if args.mode == "generate":
+            if not args.output_schema:
+                raise CliError("generate 模式需要 --output-schema")
+            payload["output_schema"] = _load_json_arg(args.output_schema, "annotations create --output-schema")
+            payload["source_result_set_id"] = None
         job = _request("POST", "/api/annotations", payload=payload)
-        print(f"已创建标注作业: {job['id']}  {job['name']}  type={job['annotator_type']}  status={job['status']}")
+        print(f"已创建标注作业: {job['id']}  {job['name']}  type={job['annotator_type']}  mode={job['mode']}  status={job['status']}")
         if args.json:
             _print_json(job)
         return 0
@@ -833,12 +838,14 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--dataset", required=True)
     x.add_argument("--name", required=True)
     x.add_argument("--annotator-type", choices=["agent", "human"], default="agent")
-    x.add_argument("--rubric", required=True)
+    x.add_argument("--mode", choices=["judge", "generate"], default="judge", help="judge 评判标注（默认）或 generate 生产输出")
+    x.add_argument("--rubric", default="", help="judge 模式必填评分规则；generate 模式留空")
+    x.add_argument("--output-schema", help='generate 模式必填：字段类型 JSON 或 @文件，如 {"title":"string","quantity":"integer"}')
     x.add_argument("--rule-version", default="v1")
     x.add_argument("--min-score", type=float, default=0)
     x.add_argument("--max-score", type=float, default=10)
     x.add_argument("--pass-threshold", type=float)
-    x.add_argument("--source-result-set", help="agent 标注的预测上下文结果集 ID")
+    x.add_argument("--source-result-set", help="judge agent 标注的预测上下文结果集 ID（generate 模式不接受）")
     x.add_argument("--project")
     x.add_argument("--json", action="store_true")
     x.set_defaults(func=cmd_annotations)

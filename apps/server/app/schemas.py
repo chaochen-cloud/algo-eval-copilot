@@ -22,6 +22,7 @@ class ProjectUpdate(BaseModel):
     task_type: TaskType | None = None
     metric_specs: list[dict[str, Any]] | None = None
     slice_fields: list[str] | None = None
+    workflow: dict[str, Any] | None = None
 
 
 class ProjectDelete(BaseModel):
@@ -167,6 +168,7 @@ class AnnotationJobCreate(BaseModel):
     dataset_id: str
     name: str = Field(min_length=1, max_length=200)
     annotator_type: Literal["agent", "human"] = "agent"
+    mode: Literal["judge", "generate"] = "judge"
     rubric: str = ""
     rule_version: str = "v1"
     min_score: float = 0
@@ -175,3 +177,16 @@ class AnnotationJobCreate(BaseModel):
     output_schema: dict[str, Any] = Field(default_factory=dict)
     source_result_set_id: str | None = None
     session_id: str | None = None
+
+    @model_validator(mode="after")
+    def mode_constraints(self):
+        if self.mode == "generate":
+            if self.annotator_type != "agent":
+                raise ValueError("generate 模式仅支持 agent 标注者")
+            if not self.output_schema:
+                raise ValueError("generate 模式必须提供 output_schema")
+            if self.source_result_set_id:
+                raise ValueError("generate 模式不接受 source_result_set_id")
+            if self.rubric.strip():
+                raise ValueError("generate 模式不使用评分规则 rubric")
+        return self

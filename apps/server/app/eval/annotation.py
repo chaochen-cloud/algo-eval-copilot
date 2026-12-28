@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,100 @@ def validate_annotation_params(
         "rubric": rubric.strip(), "rule_version": rule_version.strip(),
         "min_score": min_score, "max_score": max_score, "pass_threshold": pass_threshold,
     }
+
+
+GENERATION_TYPES = {"string", "number", "integer", "boolean", "object", "array", "null"}
+
+
+def validate_generation_params(output_schema: Any) -> dict[str, str]:
+    if not isinstance(output_schema, dict) or not 1 <= len(output_schema) <= 32:
+        raise ValueError("output_schema 必须是包含 1–32 个字段的 JSON 对象")
+    for key, typ in output_schema.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,63}", key):
+            raise ValueError(f"output_schema 字段名 {key!r} 无效：须以字母开头，仅含字母/数字/下划线，长度 1–64")
+        if not isinstance(typ, str) or typ not in GENERATION_TYPES:
+            raise ValueError(f"字段 {key} 的类型必须是 {sorted(GENERATION_TYPES)} 之一")
+    return dict(output_schema)
+
+
+def _parse_json_object(text: str) -> dict:
+    content = text.strip()
+    if content.startswith("```"):
+        content = re.sub(r"^```[a-zA-Z]*\s*", "", content)
+        content = re.sub(r"\s*```$", "", content)
+    try:
+        data = json.loads(content)
+    except ValueError as exc:
+        raise MetricError(f"生成结果不是合法 JSON: {str(exc)[:120]}") from exc
+    if not isinstance(data, dict):
+        raise MetricError("生成结果必须是单个 JSON 对象")
+    return data
+
+
+def _type_ok(value: Any, typ: str) -> bool:
+    if typ == "string":
+        return isinstance(value, str)
+    if typ == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if typ == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if typ == "boolean":
+        return isinstance(value, bool)
+    if typ == "object":
+        return isinstance(value, dict)
+    if typ == "array":
+        return isinstance(value, list)
+    if typ == "null":
+        return value is None
+    return False
+
+
+def _validate_prediction(prediction: dict, schema: dict[str, str]) -> dict:
+    if set(prediction.keys()) != set(schema.keys()):
+        raise MetricError("生成结果字段与 output_schema 不一致")
+    for key, typ in schema.items():
+        if not _type_ok(prediction[key], typ):
+            raise MetricError(f"字段 {key} 的类型不符合 output_schema（期望 {typ}）")
+    return prediction
+
+
+def materialize_generation_result(
+    job: AnnotationJob, project: Project, dataset_rows: list[dict], raw_rows: list[dict],
+    *, judge: QoderJudge | None = None, simulated: bool = False,
+) -> tuple[ResultSet, int, dict]:
+    revision = (job.revision or 0) + 1
+    schema = job.output_schema or {}
+    provenance = {
+        "annotator": "agent",
+        "mode": "generate",
+        "job_id": job.id,
+        "job_name": job.name,
+        "schema_sha256": hashlib.sha256(json.dumps(schema, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest(),
+        "rule_version": job.rule_version,
+        "revision": revision,
+        "simulated": simulated,
+        "judge_identity": getattr(judge, "identity", None) if judge is not None else None,
+        "agent_info": getattr(judge, "agent_info", {}) if judge is not None else {},
+    }
+    rs = ResultSet(
+        id=new_id("rs"),
+        project_id=job.project_id,
+        dataset_id=job.dataset_id,
+        name=f"{job.name} · 修订 {revision}",
+        task_type=project.task_type,
+        provider_type="generation",
+        provider_config={"value_fields": {key: key for key in schema}, "output_schema": schema, "provenance": provenance},
+        sample_id_field="sample_id",
+        value_field="prediction",
+        annotation_job_id=job.id,
+        annotation_revision=revision,
+        status="pending",
+        session_id=job.session_id,
+        created_at=now_utc(),
+        updated_at=now_utc(),
+    )
+    finalize_result_rows(rs, raw_rows, dataset_rows)
+    return rs, revision, provenance
 
 
 def materialize_annotation_result(
@@ -100,6 +196,8 @@ async def execute_annotation_job(job_id: str) -> None:
         project_id, dataset_id = job.project_id, job.dataset_id
         source_rs_id = job.source_result_set_id
         rubric, low, high = job.rubric, job.min_score, job.max_score
+        mode = job.mode or "judge"
+        output_schema = job.output_schema or {}
         next_revision = (job.revision or 0) + 1
     await emit(session_id, "annotation_job.status", {"job_id": job_id, "status": "running", "error": None})
 
@@ -114,27 +212,48 @@ async def execute_annotation_job(job_id: str) -> None:
                 raise RuntimeError("标注作业关联的数据集不存在")
             dataset_artifact = dataset.artifact_path
         dataset_rows = read_jsonl(Path(dataset_artifact))
-        source_map: dict[str, Any] = {}
-        if source_rs_id:
-            with SessionLocal() as db:
-                src = db.get(ResultSet, source_rs_id)
-            if src is None or src.status != "ready":
-                raise RuntimeError(f"标注上下文结果集不可用: {source_rs_id}")
-            source_map = {str(r["sample_id"]): r.get("value") for r in read_jsonl(Path(src.artifact_path))}
         work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.ANNOTATIONS_DIR / job_id / f"r{next_revision}")
         judge = QoderJudge.from_database()
-        params = {"rubric": rubric, "min_score": low, "max_score": high, "timeout_seconds": 120, "concurrency": 1, "isolate_errors": True}
-        payloads = [
-            {"key": str(r["sample_id"]), "rule_only": True, "input": (r.get("record") or {}).get("input"), "prediction": source_map.get(str(r["sample_id"]))}
-            for r in dataset_rows
-        ]
-        outputs = await judge.score(payloads, params, work_dir)
+        if mode == "generate":
+            params = {"output_schema": output_schema, "timeout_seconds": 120, "concurrency": 1, "isolate_errors": True}
+            payloads = [{"key": str(r["sample_id"]), "input": (r.get("record") or {}).get("input")} for r in dataset_rows]
+            outputs = await judge.generate(payloads, params, work_dir)
+        else:
+            source_map: dict[str, Any] = {}
+            if source_rs_id:
+                with SessionLocal() as db:
+                    src = db.get(ResultSet, source_rs_id)
+                if src is None or src.status != "ready":
+                    raise RuntimeError(f"标注上下文结果集不可用: {source_rs_id}")
+                source_map = {str(r["sample_id"]): r.get("value") for r in read_jsonl(Path(src.artifact_path))}
+            params = {"rubric": rubric, "min_score": low, "max_score": high, "timeout_seconds": 120, "concurrency": 1, "isolate_errors": True}
+            payloads = [
+                {"key": str(r["sample_id"]), "rule_only": True, "input": (r.get("record") or {}).get("input"), "prediction": source_map.get(str(r["sample_id"]))}
+                for r in dataset_rows
+            ]
+            outputs = await judge.score(payloads, params, work_dir)
     except Exception as exc:
         error = str(exc) or exc.__class__.__name__
 
     raw_rows: list[dict] = []
     for r in dataset_rows:
         sid = str(r["sample_id"])
+        if mode == "generate":
+            nulls = {key: None for key in output_schema}
+            if error is not None:
+                raw_rows.append({"sample_id": sid, **nulls, "status": "failed", "reason": error[:300]})
+                continue
+            answer = outputs.get(sid, {})
+            try:
+                if answer.get("error"):
+                    raise MetricError(answer["error"])
+                if "text" not in answer:
+                    raise MetricError("生成未返回结果")
+                prediction = _validate_prediction(_parse_json_object(answer["text"]), output_schema)
+                raw_rows.append({"sample_id": sid, **prediction, "status": "generated", "reason": ""})
+            except (MetricError, TypeError, ValueError, OverflowError) as exc:
+                raw_rows.append({"sample_id": sid, **nulls, "status": "failed", "reason": str(exc)[:300]})
+            continue
         if error is not None:
             raw_rows.append({"sample_id": sid, "score": None, "status": "failed", "reason": error[:300], "reviewer": ""})
             continue
@@ -163,7 +282,10 @@ async def execute_annotation_job(job_id: str) -> None:
             await emit(session_id, "annotation_job.status", {"job_id": job_id, "status": "failed", "error": error})
             return
         project = db.get(Project, project_id)
-        rs, revision, provenance = materialize_annotation_result(job, project, dataset_rows, raw_rows, annotator="agent", judge=judge)
+        if mode == "generate":
+            rs, revision, provenance = materialize_generation_result(job, project, dataset_rows, raw_rows, judge=judge)
+        else:
+            rs, revision, provenance = materialize_annotation_result(job, project, dataset_rows, raw_rows, annotator="agent", judge=judge)
         db.add(rs)
         record_annotation_revision(job, rs, revision, provenance)
         db.commit()

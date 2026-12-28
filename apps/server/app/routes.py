@@ -24,6 +24,7 @@ from .eval.annotation import (
     materialize_annotation_result,
     record_annotation_revision,
     validate_annotation_params,
+    validate_generation_params,
 )
 from .eval.assets import materialize_asset, normalize_dataset_rows, parse_field_mapping
 from .eval.combination import import_human_scores, normalize_combination, refresh_human_summaries
@@ -312,6 +313,13 @@ def update_project(project_id: str, payload: ProjectUpdate, db: DbSession = Depe
         project.metric_specs = normalize_metric_specs(new_task, raw_specs)
     except MetricError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    if "workflow" in data and data["workflow"] is not None:
+        if not isinstance(data["workflow"], dict):
+            raise HTTPException(status_code=400, detail="workflow 必须是 JSON 对象")
+        merged = {**(project.workflow or {}), **data["workflow"]}
+        if len(json.dumps(merged, ensure_ascii=False)) > 16 * 1024:
+            raise HTTPException(status_code=400, detail="workflow 超过 16KB 上限")
+        project.workflow = merged
     project.updated_at = now_utc()
     db.commit()
     return project_dict(project, _project_counts(db, project.id))
@@ -1025,23 +1033,33 @@ def create_annotation_job(payload: AnnotationJobCreate, db: DbSession = Depends(
     dataset = _get_or_404(db, Dataset, payload.dataset_id, "数据集")
     if dataset.project_id != project.id:
         raise HTTPException(status_code=400, detail="数据集不属于当前项目")
-    try:
-        params = validate_annotation_params(payload.rubric, payload.rule_version, payload.min_score, payload.max_score, payload.pass_threshold)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    if payload.source_result_set_id:
-        src = _get_or_404(db, ResultSet, payload.source_result_set_id, "标注上下文结果集")
-        if src.project_id != project.id or src.dataset_id != dataset.id:
-            raise HTTPException(status_code=400, detail="标注上下文结果集必须属于当前项目且使用同一数据集")
-        if src.status != "ready":
-            raise HTTPException(status_code=400, detail="标注上下文结果集尚未就绪")
+    if payload.mode == "generate":
+        try:
+            schema = validate_generation_params(payload.output_schema)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        params = {"rubric": "", "rule_version": payload.rule_version.strip() or "v1", "min_score": 0, "max_score": 10, "pass_threshold": None}
+        source_result_set_id = None
+    else:
+        try:
+            params = validate_annotation_params(payload.rubric, payload.rule_version, payload.min_score, payload.max_score, payload.pass_threshold)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        schema = payload.output_schema
+        source_result_set_id = payload.source_result_set_id
+        if source_result_set_id:
+            src = _get_or_404(db, ResultSet, source_result_set_id, "标注上下文结果集")
+            if src.project_id != project.id or src.dataset_id != dataset.id:
+                raise HTTPException(status_code=400, detail="标注上下文结果集必须属于当前项目且使用同一数据集")
+            if src.status != "ready":
+                raise HTTPException(status_code=400, detail="标注上下文结果集尚未就绪")
     if payload.session_id:
         _get_or_404(db, SessionModel, payload.session_id, "会话")
     job = AnnotationJob(
         id=new_id("ann"), project_id=project.id, dataset_id=dataset.id, name=payload.name.strip(),
-        annotator_type=payload.annotator_type, rubric=params["rubric"], rule_version=params["rule_version"],
+        annotator_type=payload.annotator_type, mode=payload.mode, rubric=params["rubric"], rule_version=params["rule_version"],
         min_score=params["min_score"], max_score=params["max_score"], pass_threshold=params["pass_threshold"],
-        output_schema=payload.output_schema, source_result_set_id=payload.source_result_set_id,
+        output_schema=schema, source_result_set_id=source_result_set_id,
         agent_profile_id="qoder", status="pending", revision=0, revisions=[],
         session_id=payload.session_id, created_at=now_utc(), updated_at=now_utc(),
     )
@@ -1081,6 +1099,8 @@ async def run_annotation_job(job_id: str, db: DbSession = Depends(get_db)):
 @router.post("/annotations/{job_id}/import", status_code=201)
 async def import_annotation_job_scores(job_id: str, file: UploadFile = File(...), db: DbSession = Depends(get_db)):
     job = _get_or_404(db, AnnotationJob, job_id, "标注作业")
+    if job.mode == "generate":
+        raise HTTPException(status_code=400, detail="generate 模式作业产出预测结果集，不支持人工评分导入")
     if job.annotator_type != "human":
         raise HTTPException(status_code=400, detail="Agent 标注作业请使用运行入口")
     if job.status == "running":
