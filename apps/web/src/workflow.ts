@@ -49,7 +49,7 @@ export function computeStaleness(
       const job = annotationJobs.find((j) => j.id === stage2.jobId);
       jobStale = !job || (stage2.annotationRevision != null && job.revision !== stage2.annotationRevision);
     }
-    stale[2] = stale[1] || !rs || rs.status === "failed" || jobStale;
+    stale[2] = stale[1] || !rs || rs.status === "failed" || rs.dataset_id !== workflow.datasetId || jobStale;
   } else {
     stale[2] = stale[1];
   }
@@ -63,7 +63,7 @@ export function computeStaleness(
       const job = annotationJobs.find((j) => j.id === dimId || j.revisions.some((r) => r.result_set_id === dimId));
       if (job && typeof rev === "number" && job.revision !== rev) sourceStale = true;
     }
-    stale[3] = stale[2] || !run || run.status === "failed" || sourceStale;
+    stale[3] = stale[2] || !run || run.status === "failed" || run.dataset_id !== workflow.datasetId || sourceStale;
   } else {
     stale[3] = stale[2];
   }
@@ -110,14 +110,19 @@ export async function rerunFrom(stage: number, ctx: WorkflowContext): Promise<vo
   let resultSetId = stage2.resultSetId || null;
 
   if (stage <= 1) {
-    if (!workflow.assetId) throw new Error("缺少资产 ID，无法重建数据集");
-    const dataset = await api.createDatasetFromAsset({
-      project_id: project.id, asset_id: workflow.assetId,
-      name: workflow.datasetId ? (ctx.datasets.find((d) => d.id === workflow.datasetId)?.name || "引导数据集") : "引导数据集",
-      reference_policy: (ctx.datasets.find((d) => d.id === workflow.datasetId)?.reference_policy as "required" | "optional") || "optional",
-    });
-    datasetId = dataset.id;
-    datasetChecksum = dataset.checksum;
+    const existing = workflow.datasetId ? ctx.datasets.find((d) => d.id === workflow.datasetId) : null;
+    if (existing) {
+      datasetId = existing.id;
+      datasetChecksum = existing.checksum;
+    } else {
+      if (!workflow.assetId) throw new Error("缺少资产 ID，无法重建数据集");
+      const dataset = await api.createDatasetFromAsset({
+        project_id: project.id, asset_id: workflow.assetId,
+        name: "引导数据集", reference_policy: "optional",
+      });
+      datasetId = dataset.id;
+      datasetChecksum = dataset.checksum;
+    }
     await ctx.persist({ datasetId, datasetChecksum, stage: Math.max(workflow.stage || 1, 1), updatedAt: new Date().toISOString() });
     await ctx.refresh();
   }
