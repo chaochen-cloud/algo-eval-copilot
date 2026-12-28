@@ -7,7 +7,7 @@ import { ErrorBox, Field, InfoBox, Modal, Spinner } from "./ui";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export default function AssetWizardModal({ onClose, onCreated }: { onClose: () => void; onCreated: (asset: DataAsset) => void }) {
+export function AssetStagePanel({ onCreated, onCancel }: { onCreated: (asset: DataAsset) => void; onCancel?: () => void }) {
   const [step, setStep] = useState<1 | 2>(1);
   const [mode, setMode] = useState<"upload" | "http">("upload");
   const [file, setFile] = useState<File | null>(null);
@@ -111,95 +111,101 @@ export default function AssetWizardModal({ onClose, onCreated }: { onClose: () =
   };
 
   return (
-    <Modal title="导入数据资产" subtitle="工作区级原始数据快照：先预览字段，再做字段映射导入；资产可被多个项目引用。" onClose={onClose} size="lg" ariaLabel="导入数据资产">
-      <div className="wizard">
-        <div className="wizard-steps">
-          <div className={`wizard-step ${step === 1 ? "active" : "done"}`}>
-            <span className="wizard-num">{step > 1 ? "✓" : "1"}</span>
-            <div><strong>选择来源并预览</strong><em>上传表格或 HTTP 拉取</em></div>
+    <div className="wizard">
+      <div className="wizard-steps">
+        <div className={`wizard-step ${step === 1 ? "active" : "done"}`}>
+          <span className="wizard-num">{step > 1 ? "✓" : "1"}</span>
+          <div><strong>选择来源并预览</strong><em>上传表格或 HTTP 拉取</em></div>
+        </div>
+        <div className="wizard-line" />
+        <div className={`wizard-step ${step === 2 ? "active" : ""}`}>
+          <span className="wizard-num">2</span>
+          <div><strong>字段映射并导入</strong><em>映射 ID / 标注 / 元数据</em></div>
+        </div>
+      </div>
+
+      {step === 1 && (
+        <div className="form-stack">
+          <div className="field">
+            <span className="field-label">数据来源</span>
+            <div className="segmented">
+              <button type="button" className={mode === "upload" ? "active" : ""} onClick={() => { setMode("upload"); setPreview(null); }} disabled={previewLoading}><FileUp size={15} /> 上传表格</button>
+              <button type="button" className={mode === "http" ? "active" : ""} onClick={() => { setMode("http"); setPreview(null); }} disabled={previewLoading}><Globe size={15} /> HTTP 拉取</button>
+            </div>
           </div>
-          <div className="wizard-line" />
-          <div className={`wizard-step ${step === 2 ? "active" : ""}`}>
-            <span className="wizard-num">2</span>
-            <div><strong>字段映射并导入</strong><em>映射 ID / 标注 / 元数据</em></div>
+          {mode === "upload" ? (
+            <>
+              <input ref={fileRef} type="file" accept=".csv,.xlsx,.json,.jsonl" hidden onChange={(e) => { setFile(e.target.files?.[0] || null); setPreview(null); }} />
+              <button type="button" className="dropzone compact" disabled={previewLoading} onClick={() => fileRef.current?.click()}>
+                <FileUp size={20} />
+                {file ? <><strong>{file.name}</strong><span>{(file.size / 1024).toFixed(1)} KB · 点击重新选择</span></> : <><strong>选择表格文件</strong><span>支持 .csv / .xlsx / .json / .jsonl</span></>}
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="form-grid two">
+                <Field label="接口地址" required><input className="input mono-input" value={httpUrl} onChange={(e) => setHttpUrl(e.target.value)} placeholder="http://127.0.0.1:9000/rows" disabled={previewLoading} /></Field>
+                <Field label="方法"><select className="select" value={httpMethod} onChange={(e) => setHttpMethod(e.target.value as "GET" | "POST")} disabled={previewLoading}><option value="GET">GET</option><option value="POST">POST</option></select></Field>
+              </div>
+              <div className="form-grid two">
+                <Field label="响应数组字段（可选）" hint="如 results / rows / data；留空则自动识别数组或 JSONL/CSV 文本。"><input className="input mono-input" value={responseField} onChange={(e) => setResponseField(e.target.value)} disabled={previewLoading} /></Field>
+                <Field label="请求头（JSON）"><input className="input mono-input" value={headersText} onChange={(e) => setHeadersText(e.target.value)} disabled={previewLoading} spellCheck={false} /></Field>
+              </div>
+              {httpMethod === "POST" && <Field label="请求体（JSON）"><textarea className="textarea mono-input" rows={2} value={bodyText} onChange={(e) => setBodyText(e.target.value)} disabled={previewLoading} spellCheck={false} /></Field>}
+            </>
+          )}
+          {error && <ErrorBox>{error}</ErrorBox>}
+          <div className="modal-actions">
+            {onCancel && <button className="btn btn-ghost" onClick={onCancel} disabled={previewLoading}>取消</button>}
+            <button className="btn btn-primary" onClick={() => void doPreview()} disabled={previewLoading}>
+              {previewLoading ? <Spinner size={15} /> : <ChevronRight size={16} />} {previewLoading ? "正在预览…" : "预览字段并继续"}
+            </button>
           </div>
         </div>
+      )}
 
-        {step === 1 && (
-          <div className="form-stack">
-            <div className="field">
-              <span className="field-label">数据来源</span>
-              <div className="segmented">
-                <button type="button" className={mode === "upload" ? "active" : ""} onClick={() => { setMode("upload"); setPreview(null); }} disabled={previewLoading}><FileUp size={15} /> 上传表格</button>
-                <button type="button" className={mode === "http" ? "active" : ""} onClick={() => { setMode("http"); setPreview(null); }} disabled={previewLoading}><Globe size={15} /> HTTP 拉取</button>
-              </div>
-            </div>
-            {mode === "upload" ? (
-              <>
-                <input ref={fileRef} type="file" accept=".csv,.xlsx,.json,.jsonl" hidden onChange={(e) => { setFile(e.target.files?.[0] || null); setPreview(null); }} />
-                <button type="button" className="dropzone compact" disabled={previewLoading} onClick={() => fileRef.current?.click()}>
-                  <FileUp size={20} />
-                  {file ? <><strong>{file.name}</strong><span>{(file.size / 1024).toFixed(1)} KB · 点击重新选择</span></> : <><strong>选择表格文件</strong><span>支持 .csv / .xlsx / .json / .jsonl</span></>}
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="form-grid two">
-                  <Field label="接口地址" required><input className="input mono-input" value={httpUrl} onChange={(e) => setHttpUrl(e.target.value)} placeholder="http://127.0.0.1:9000/rows" disabled={previewLoading} /></Field>
-                  <Field label="方法"><select className="select" value={httpMethod} onChange={(e) => setHttpMethod(e.target.value as "GET" | "POST")} disabled={previewLoading}><option value="GET">GET</option><option value="POST">POST</option></select></Field>
-                </div>
-                <div className="form-grid two">
-                  <Field label="响应数组字段（可选）" hint="如 results / rows / data；留空则自动识别数组或 JSONL/CSV 文本。"><input className="input mono-input" value={responseField} onChange={(e) => setResponseField(e.target.value)} disabled={previewLoading} /></Field>
-                  <Field label="请求头（JSON）"><input className="input mono-input" value={headersText} onChange={(e) => setHeadersText(e.target.value)} disabled={previewLoading} spellCheck={false} /></Field>
-                </div>
-                {httpMethod === "POST" && <Field label="请求体（JSON）"><textarea className="textarea mono-input" rows={2} value={bodyText} onChange={(e) => setBodyText(e.target.value)} disabled={previewLoading} spellCheck={false} /></Field>}
-              </>
-            )}
-            {error && <ErrorBox>{error}</ErrorBox>}
-            <div className="modal-actions">
-              <button className="btn btn-ghost" onClick={onClose} disabled={previewLoading}>取消</button>
-              <button className="btn btn-primary" onClick={() => void doPreview()} disabled={previewLoading}>
-                {previewLoading ? <Spinner size={15} /> : <ChevronRight size={16} />} {previewLoading ? "正在预览…" : "预览字段并继续"}
+      {step === 2 && preview && (
+        <div className="form-stack">
+          <InfoBox>共 {preview.row_count} 行 · 格式 {preview.format} · 字段：{preview.fields.join("、") || "无"}</InfoBox>
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr>{preview.fields.map((f) => <th key={f}>{f}</th>)}</tr></thead>
+              <tbody>{preview.sample_rows.slice(0, 5).map((row, i) => <tr key={i}>{preview.fields.map((f) => <td key={f} title={briefValue(row[f], 200)}>{briefValue(row[f], 40)}</td>)}</tr>)}</tbody>
+            </table>
+          </div>
+          <div className="form-grid two">
+            <Field label="资产名称" required><input className="input" value={name} onChange={(e) => setName(e.target.value)} disabled={creating} /></Field>
+            <Field label="说明（可选）"><input className="input" value={description} onChange={(e) => setDescription(e.target.value)} disabled={creating} /></Field>
+          </div>
+          <div className="form-grid three">
+            <Field label="样本 ID 字段" required>
+              <select className="select" value={sampleIdField} onChange={(e) => setSampleIdField(e.target.value)} disabled={creating}>{preview.fields.map((f) => <option key={f} value={f}>{f}</option>)}</select>
+            </Field>
+            <Field label="标注字段（可选）" hint="资产阶段不校验标注；引用到项目时再按任务校验。">
+              <select className="select" value={labelField} onChange={(e) => setLabelField(e.target.value)} disabled={creating}><option value="">无标注列</option>{preview.fields.map((f) => <option key={f} value={f}>{f}</option>)}</select>
+            </Field>
+            <Field label="元数据字段（可选）" hint="逗号分隔，留空则使用除 ID/标注外的全部字段。"><input className="input mono-input" value={metadataText} onChange={(e) => setMetadataText(e.target.value)} placeholder="channel, difficulty" disabled={creating} /></Field>
+          </div>
+          {error && <ErrorBox>{error}</ErrorBox>}
+          <div className="modal-actions spread">
+            <button className="btn btn-ghost" onClick={() => setStep(1)} disabled={creating}><ChevronLeft size={16} /> 返回</button>
+            <div className="modal-actions-right">
+              {onCancel && <button className="btn btn-ghost" onClick={onCancel} disabled={creating}>取消</button>}
+              <button className="btn btn-primary" onClick={() => void doCreate()} disabled={creating}>
+                {creating ? <Spinner size={15} /> : <Upload size={15} />} {creating ? "正在导入…" : "导入资产"}
               </button>
             </div>
           </div>
-        )}
+        </div>
+      )}
+    </div>
+  );
+}
 
-        {step === 2 && preview && (
-          <div className="form-stack">
-            <InfoBox>共 {preview.row_count} 行 · 格式 {preview.format} · 字段：{preview.fields.join("、") || "无"}</InfoBox>
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead><tr>{preview.fields.map((f) => <th key={f}>{f}</th>)}</tr></thead>
-                <tbody>{preview.sample_rows.slice(0, 5).map((row, i) => <tr key={i}>{preview.fields.map((f) => <td key={f} title={briefValue(row[f], 200)}>{briefValue(row[f], 40)}</td>)}</tr>)}</tbody>
-              </table>
-            </div>
-            <div className="form-grid two">
-              <Field label="资产名称" required><input className="input" value={name} onChange={(e) => setName(e.target.value)} disabled={creating} /></Field>
-              <Field label="说明（可选）"><input className="input" value={description} onChange={(e) => setDescription(e.target.value)} disabled={creating} /></Field>
-            </div>
-            <div className="form-grid three">
-              <Field label="样本 ID 字段" required>
-                <select className="select" value={sampleIdField} onChange={(e) => setSampleIdField(e.target.value)} disabled={creating}>{preview.fields.map((f) => <option key={f} value={f}>{f}</option>)}</select>
-              </Field>
-              <Field label="标注字段（可选）" hint="资产阶段不校验标注；引用到项目时再按任务校验。">
-                <select className="select" value={labelField} onChange={(e) => setLabelField(e.target.value)} disabled={creating}><option value="">无标注列</option>{preview.fields.map((f) => <option key={f} value={f}>{f}</option>)}</select>
-              </Field>
-              <Field label="元数据字段（可选）" hint="逗号分隔，留空则使用除 ID/标注外的全部字段。"><input className="input mono-input" value={metadataText} onChange={(e) => setMetadataText(e.target.value)} placeholder="channel, difficulty" disabled={creating} /></Field>
-            </div>
-            {error && <ErrorBox>{error}</ErrorBox>}
-            <div className="modal-actions spread">
-              <button className="btn btn-ghost" onClick={() => setStep(1)} disabled={creating}><ChevronLeft size={16} /> 返回</button>
-              <div className="modal-actions-right">
-                <button className="btn btn-ghost" onClick={onClose} disabled={creating}>取消</button>
-                <button className="btn btn-primary" onClick={() => void doCreate()} disabled={creating}>
-                  {creating ? <Spinner size={15} /> : <Upload size={15} />} {creating ? "正在导入…" : "导入资产"}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+export default function AssetWizardModal({ onClose, onCreated }: { onClose: () => void; onCreated: (asset: DataAsset) => void }) {
+  return (
+    <Modal title="导入数据资产" subtitle="工作区级原始数据快照：先预览字段，再做字段映射导入；资产可被多个项目引用。" onClose={onClose} size="lg" ariaLabel="导入数据资产">
+      <AssetStagePanel onCreated={onCreated} onCancel={onClose} />
     </Modal>
   );
 }

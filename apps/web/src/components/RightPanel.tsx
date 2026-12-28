@@ -16,10 +16,11 @@ import {
   ShieldCheck,
   Sparkles,
   Upload,
+  Workflow,
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
-import type { AgentHealth, AgentProfile, DataAsset, Dataset, EvalRun, Project, SessionInfo, TaskType } from "../types";
+import type { AgentHealth, AgentProfile, AnnotationJob, DataAsset, Dataset, EvalRun, Project, ResultSet, SessionInfo, TaskType } from "../types";
 import {
   TASK_DATASET_HINT,
   TASK_DESCRIPTIONS,
@@ -41,6 +42,7 @@ import {
 } from "./MetricConfig";
 import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusDot, StatusPill } from "./ui";
 import AssetWizardModal from "./AssetWizardModal";
+import WorkflowStepper from "./WorkflowStepper";
 
 function FromAssetModal({ project, asset, onClose, onCreated }: { project: Project; asset: DataAsset; onClose: () => void; onCreated: (dataset: Dataset) => void }) {
   const [name, setName] = useState(asset.name);
@@ -86,8 +88,8 @@ function FromAssetModal({ project, asset, onClose, onCreated }: { project: Proje
 }
 
 interface RightPanelProps {
-  tab: "agent" | "business";
-  onTabChange: (tab: "agent" | "business") => void;
+  tab: "agent" | "business" | "workflow";
+  onTabChange: (tab: "agent" | "business" | "workflow") => void;
   project: Project | null;
   agents: AgentProfile[];
   onAgentsChange: (agents: AgentProfile[]) => void;
@@ -96,17 +98,21 @@ interface RightPanelProps {
   session: SessionInfo | null;
   datasets: Dataset[];
   runs: EvalRun[];
+  resultSets: ResultSet[];
+  annotationJobs: AnnotationJob[];
   onUploadDataset: () => void;
   onPreviewDataset: (id: string) => void;
   onOpenResults: () => void;
   onNewRun: () => void;
   onOpenRun: (id: string) => void;
+  onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onProjectUpdated: (project: Project) => void;
   onSeedDemo: () => void;
   seedingDemo: boolean;
   onSetMode: (modeId: string) => Promise<void>;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onRefreshData: () => void;
+  onRefreshProjectData: () => Promise<void>;
 }
 
 function AgentTab({
@@ -806,6 +812,10 @@ export default function RightPanel(props: RightPanelProps) {
           <Settings2 size={15} />
           业务配置
         </button>
+        <button className={`right-tab ${tab === "workflow" ? "active" : ""}`} onClick={() => onTabChange("workflow")}>
+          <Workflow size={15} />
+          引导工作流
+        </button>
       </div>
       {tab === "agent" ? (
         <AgentTab
@@ -817,6 +827,32 @@ export default function RightPanel(props: RightPanelProps) {
           onSetMode={props.onSetMode}
           onToast={props.onToast}
         />
+      ) : tab === "workflow" ? (
+        project ? (
+          <div className="panel-scroll">
+            <section className="panel-section">
+              <div className="section-head">
+                <div>
+                  <div className="section-title">引导式评测工作流</div>
+                  <div className="section-desc">原始数据 → 处理方式 → 指标统计 → 汇总报告；血缘存于项目 workflow，支持逐阶段与整链重跑。</div>
+                </div>
+              </div>
+              <WorkflowStepper
+                key={project.id}
+                project={project}
+                datasets={props.datasets}
+                resultSets={props.resultSets}
+                annotationJobs={props.annotationJobs}
+                runs={props.runs}
+                onRefresh={props.onRefreshProjectData}
+                onOpenReport={props.onOpenReport}
+                onToast={props.onToast}
+              />
+            </section>
+          </div>
+        ) : (
+          <div className="panel-scroll"><div className="panel-placeholder">请选择一个项目</div></div>
+        )
       ) : (
         <BusinessTab
           key={project?.id || "none"}

@@ -83,6 +83,8 @@ export const api = {
     request<Project>("/projects", { method: "POST", body: JSON.stringify(payload) }),
   updateProject: (id: string, patch: Partial<Pick<Project, "name" | "description" | "task_type" | "metric_specs" | "slice_fields">>) =>
     request<Project>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  updateProjectWorkflow: (id: string, workflow: Record<string, any>) =>
+    request<Project>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify({ workflow }) }),
   projectDeletionPreview: (id: string) => request<ProjectDeletionPreview>(`/projects/${id}/deletion-preview`),
   deleteProject: (id: string, confirmName: string, confirmationToken: string) =>
     request<ProjectDeletionResult>(`/projects/${id}`, {
@@ -132,7 +134,7 @@ export const api = {
   // annotation jobs
   annotations: (params: { project_id?: string; dataset_id?: string } = {}) => request<AnnotationJob[]>(`/annotations${qs(params)}`),
   annotation: (id: string) => request<AnnotationJob>(`/annotations/${id}`),
-  createAnnotation: (payload: { project_id: string; dataset_id: string; name: string; annotator_type: "agent" | "human"; rubric: string; rule_version?: string; min_score?: number; max_score?: number; pass_threshold?: number | null; source_result_set_id?: string | null; session_id?: string | null }) =>
+  createAnnotation: (payload: { project_id: string; dataset_id: string; name: string; annotator_type: "agent" | "human"; mode?: "judge" | "generate"; rubric?: string; rule_version?: string; min_score?: number; max_score?: number; pass_threshold?: number | null; output_schema?: Record<string, any>; source_result_set_id?: string | null; session_id?: string | null }) =>
     request<AnnotationJob>("/annotations", { method: "POST", body: JSON.stringify(payload) }),
   runAnnotation: (id: string) => request<AnnotationJob>(`/annotations/${id}/run`, { method: "POST" }),
   importAnnotation: (id: string, file: File) => {

@@ -48,6 +48,7 @@ export interface SampleDimension {
 
 export interface AnnotationProvenance {
   annotator: "agent" | "human" | string;
+  mode?: "judge" | "generate" | string;
   job_id: string;
   job_name?: string;
   rubric_sha256?: string;
@@ -71,6 +72,7 @@ export interface AnnotationJob {
   dataset_id: string;
   name: string;
   annotator_type: "agent" | "human";
+  mode: "judge" | "generate" | string;
   rubric: string;
   rule_version: string;
   min_score: number;
@@ -132,6 +134,26 @@ export const DIMENSION_STATUS_LABELS: Record<DimensionStatus, string> = {
   not_applicable: "不适用",
 };
 
+export interface ProjectWorkflowStage2 {
+  kind: "http" | "upload" | "generate" | "judge" | string;
+  resultSetId?: string | null;
+  jobId?: string | null;
+  annotationRevision?: number | null;
+}
+
+export interface ProjectWorkflow {
+  version?: number;
+  stage?: number;
+  assetId?: string | null;
+  datasetId?: string | null;
+  datasetChecksum?: string | null;
+  stage2?: ProjectWorkflowStage2 | null;
+  stage3?: { runId?: string | null; combination?: any; revisionSnapshot?: Record<string, number> | null; sliceFields?: string[] | null } | null;
+  stage4?: { reportId?: string | null } | null;
+  updatedAt?: string | null;
+  [key: string]: any;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -139,6 +161,7 @@ export interface Project {
   task_type: TaskType;
   metric_specs: MetricSpec[];
   combination_defaults?: Dimension[] | null;
+  workflow?: ProjectWorkflow | null;
   slice_fields: string[];
   created_at: string;
   updated_at: string;

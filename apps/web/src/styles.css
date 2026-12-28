@@ -5363,3 +5363,88 @@ button.dropzone:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Guided workflow stepper */
+.workflow-header {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.workflow-step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+.workflow-step:hover {
+  border-color: var(--line-strong);
+}
+.workflow-step.active {
+  border-color: var(--brand);
+  background: var(--brand-tint);
+}
+.workflow-step.stale {
+  border-color: var(--amber-line);
+  background: var(--amber-soft);
+}
+.workflow-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.workflow-step.active .workflow-step-num {
+  background: var(--brand);
+  color: #fff;
+}
+.workflow-step.stale .workflow-step-num {
+  background: var(--amber);
+  color: #fff;
+}
+.workflow-step-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.workflow-step-text strong {
+  font-size: 13px;
+  color: var(--text);
+}
+.workflow-step-text em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workflow-stale-badge {
+  position: absolute;
+  top: -7px;
+  right: -6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--amber);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+@media (max-width: 1100px) {
+  .workflow-header {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

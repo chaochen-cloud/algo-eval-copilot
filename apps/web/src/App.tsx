@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { AgentProfile, Dataset, DemoSeedResult, EvalRun, Project, ProjectDeletionResult, SessionEvent, SessionInfo } from "./types";
+import type { AgentProfile, AnnotationJob, Dataset, DemoSeedResult, EvalRun, Project, ProjectDeletionResult, ResultSet, SessionEvent, SessionInfo } from "./types";
 import ChatPanel from "./components/ChatPanel";
 import DeleteProjectModal from "./components/DeleteProjectModal";
 import DatasetPreviewModal from "./components/DatasetPreviewModal";
@@ -36,7 +36,9 @@ export default function App() {
   const [streamState, setStreamState] = useState<"connecting" | "live" | "reconnecting">("connecting");
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [runs, setRuns] = useState<EvalRun[]>([]);
-  const [rightTab, setRightTab] = useState<"agent" | "business">("business");
+  const [resultSets, setResultSets] = useState<ResultSet[]>([]);
+  const [annotationJobs, setAnnotationJobs] = useState<AnnotationJob[]>([]);
+  const [rightTab, setRightTab] = useState<"agent" | "business" | "workflow">("business");
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -97,7 +99,7 @@ export default function App() {
         const nextAgent = ags.find((a) => a.id === savedAgent)?.id || ags[0]?.id || "";
         setSelectedAgentId(nextAgent);
         const savedTab = localStorage.getItem("aec.rightTab");
-        if (savedTab === "agent" || savedTab === "business") setRightTab(savedTab);
+        if (savedTab === "agent" || savedTab === "business" || savedTab === "workflow") setRightTab(savedTab);
       } catch (err: any) {
         if (!cancelled) toast("error", `无法连接后端服务：${err?.message || err}`);
       } finally {
@@ -138,6 +140,14 @@ export default function App() {
     api
       .runs({ project_id: projectId, limit: 50 })
       .then((list) => !cancelled && setRuns(list))
+      .catch(() => undefined);
+    api
+      .results({ project_id: projectId })
+      .then((list) => !cancelled && setResultSets(list))
+      .catch(() => undefined);
+    api
+      .annotations({ project_id: projectId })
+      .then((list) => !cancelled && setAnnotationJobs(list))
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -211,6 +221,15 @@ export default function App() {
           });
           break;
         }
+        case "result_set.status":
+        case "annotation_job.status":
+        case "data_asset.status": {
+          const pid = projectIdRef.current;
+          if (!pid) break;
+          api.results({ project_id: pid }).then((list) => !cancelled && setResultSets(list)).catch(() => undefined);
+          api.annotations({ project_id: pid }).then((list) => !cancelled && setAnnotationJobs(list)).catch(() => undefined);
+          break;
+        }
         case "turn.completed":
         case "error": {
           window.setTimeout(refreshSessions, 200);
@@ -274,6 +293,8 @@ export default function App() {
     setSessions([]);
     setDatasets([]);
     setRuns([]);
+    setResultSets([]);
+    setAnnotationJobs([]);
     setRunDetail(null);
     setWizardOpen(false);
     setResultHistoryOpen(false);
@@ -283,14 +304,18 @@ export default function App() {
     const pid = projectIdRef.current;
     if (!pid) return;
     try {
-      const [ds, rn, ps] = await Promise.all([
+      const [ds, rn, ps, rs, aj] = await Promise.all([
         api.datasets(pid),
         api.runs({ project_id: pid, limit: 50 }),
         api.projects(),
+        api.results({ project_id: pid }),
+        api.annotations({ project_id: pid }),
       ]);
       setDatasets(ds);
       setRuns(rn);
       setProjects(ps);
+      setResultSets(rs);
+      setAnnotationJobs(aj);
     } catch (err: any) {
       toast("error", `刷新失败：${err?.message || err}`);
     }
@@ -636,17 +661,21 @@ export default function App() {
             session={sessionDetail}
             datasets={datasets}
             runs={runs}
+            resultSets={resultSets}
+            annotationJobs={annotationJobs}
             onUploadDataset={() => setUploadDatasetOpen(true)}
             onPreviewDataset={(id) => setPreviewDatasetId(id)}
             onOpenResults={() => setResultHistoryOpen(true)}
             onNewRun={() => setWizardOpen(true)}
             onOpenRun={(id) => openRunDetail(id)}
+            onOpenReport={openReport}
             onProjectUpdated={handleProjectUpdated}
             onSeedDemo={() => void handleSeedDemo()}
             seedingDemo={seedingDemo}
             onSetMode={handleSetMode}
             onToast={toast}
             onRefreshData={() => void refreshProjectData()}
+            onRefreshProjectData={refreshProjectData}
           />
         )}
       </div>
