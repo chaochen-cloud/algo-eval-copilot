@@ -36,7 +36,7 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
   const [dataTab, setDataTab] = useState<"history" | "acquire">(initial?.resultSetId ? "history" : "acquire");
   const [file, setFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [uploadName, setUploadName] = useState("引导预测");
+  const [uploadName, setUploadName] = useState("引导系统结果");
   const [sampleIdField, setSampleIdField] = useState("");
   const [valueField, setValueField] = useState("");
   const [valueFieldsText, setValueFieldsText] = useState("");
@@ -80,7 +80,7 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
       const form = new FormData();
       form.append("project_id", project.id);
       form.append("dataset_id", dataset.id);
-      form.append("name", uploadName.trim() || "引导预测");
+      form.append("name", uploadName.trim() || "引导系统结果");
       form.append("task_type", project.task_type);
       if (sampleIdField.trim()) form.append("sample_id_field", sampleIdField.trim());
       if (valueField.trim()) form.append("value_field", valueField.trim());
