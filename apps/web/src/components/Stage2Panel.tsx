@@ -208,7 +208,7 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
     <div className="form-stack">
       <div className="segmented" role="tablist" aria-label="评测数据视图">
         <button type="button" role="tab" aria-selected={dataTab === "history"} className={dataTab === "history" ? "active" : ""} onClick={() => setDataTab("history")}>历史结果集</button>
-        <button type="button" role="tab" aria-selected={dataTab === "acquire"} className={dataTab === "acquire" ? "active" : ""} onClick={() => setDataTab("acquire")}>获取数据</button>
+        <button type="button" role="tab" aria-selected={dataTab === "acquire"} className={dataTab === "acquire" ? "active" : ""} onClick={() => setDataTab("acquire")}>获取结果集</button>
       </div>
 
       {dataTab === "history" && (

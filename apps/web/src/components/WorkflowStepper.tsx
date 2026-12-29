@@ -90,10 +90,10 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
 
       {activeStage === 1 && (
         <div className="form-stack">
-          {dataset && <InfoBox>当前种子数据集：{dataset.name}（{dataset.row_count} 行）。可在「历史数据」中直接选用已有数据集，或在「导入数据」重新导入；数据集变化会把下游标记 stale。</InfoBox>}
+          {dataset && <InfoBox>当前种子数据集：{dataset.name}（{dataset.row_count} 行）。可在「历史种子」中直接选用已有数据集，或在「导入种子」重新导入；数据集变化会把下游标记 stale。</InfoBox>}
           <div className="segmented" role="tablist" aria-label="评测种子视图">
-            <button type="button" role="tab" aria-selected={seedTab === "history"} className={seedTab === "history" ? "active" : ""} onClick={() => setSeedTab("history")}>历史数据</button>
-            <button type="button" role="tab" aria-selected={seedTab === "import"} className={seedTab === "import" ? "active" : ""} onClick={() => setSeedTab("import")}>导入数据</button>
+            <button type="button" role="tab" aria-selected={seedTab === "history"} className={seedTab === "history" ? "active" : ""} onClick={() => setSeedTab("history")}>历史种子</button>
+            <button type="button" role="tab" aria-selected={seedTab === "import"} className={seedTab === "import" ? "active" : ""} onClick={() => setSeedTab("import")}>导入种子</button>
           </div>
           {seedTab === "history" ? (
             busy === "pick-seed" ? <div className="loading-row"><Spinner size={16} /> 正在选用种子…</div> : (

@@ -100,7 +100,7 @@ export default function SeedBrowser({ datasets, currentDatasetId, onPickSeed, pi
           <Database size={20} />
           <div>
             <strong>{datasets.length ? "没有符合搜索条件的记录" : "这个项目还没有数据集"}</strong>
-            <span>可在下方导入数据集，或清除搜索条件。</span>
+            <span>可在「导入种子」tab 导入数据集，或清除搜索条件。</span>
           </div>
         </div>
       ) : (
