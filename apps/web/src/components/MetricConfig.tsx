@@ -173,7 +173,6 @@ export interface DimensionDraft {
   max: string;
   threshold: string;
   predictionSource: string;
-  referenceSource: string;
   annotationSource: string;
 }
 
@@ -188,7 +187,7 @@ export function newDimension(task: TaskType, specs: MetricSpec[], index: number)
       id: `dimension_${index}`, name: DIMENSION_METHOD_LABELS.human, method: "human", scope: "all",
       field: "", value: "", metric: "classification" as ReferenceMetricType, metricForm: defaultMetricForm(task),
       rubric: "", version: "v1", min: "0", max: "10", threshold: "",
-      predictionSource: "", referenceSource: "", annotationSource: "",
+      predictionSource: "", annotationSource: "",
     };
   }
   const [defaultMetric, label] = first;
@@ -196,7 +195,7 @@ export function newDimension(task: TaskType, specs: MetricSpec[], index: number)
     id: `dimension_${index}`, name: label, method: "reference", scope: DEFAULT_SCOPES.reference,
     field: "", value: "", metric: defaultMetric, metricForm: referenceMetricForm(task, defaultMetric, specs),
     rubric: "", version: "v1", min: "0", max: "10", threshold: "",
-    predictionSource: "", referenceSource: "", annotationSource: "",
+    predictionSource: "", annotationSource: "",
   };
 }
 
@@ -221,7 +220,6 @@ export function draftsFromPlan(task: TaskType, plan: Dimension[] | null | undefi
       max: String(dim.max_score ?? 10),
       threshold: dim.pass_threshold === null || dim.pass_threshold === undefined ? "" : String(dim.pass_threshold),
       predictionSource: dim.prediction_source ?? "",
-      referenceSource: dim.reference_source ?? "",
       annotationSource: dim.annotation_source ?? "",
     };
   });
@@ -234,7 +232,6 @@ export function jobForResultSet(jobs: AnnotationJob[], resultSetId: string): Ann
 function draftSources(draft: DimensionDraft): Partial<Dimension> {
   const sources: Partial<Dimension> = {};
   if (draft.predictionSource.trim()) sources.prediction_source = draft.predictionSource.trim();
-  if (draft.referenceSource.trim()) sources.reference_source = draft.referenceSource.trim();
   if (draft.annotationSource.trim()) sources.annotation_source = draft.annotationSource.trim();
   return sources;
 }
@@ -425,12 +422,6 @@ export function CombinationForm({ task, specs, drafts, onChange, onAdd, metadata
               <Field label="预测来源（可选）" hint="缺省使用运行主结果集；可指定其他就绪结果集作为该维度待评预测。">
                 <select className="select" value={draft.predictionSource} onChange={(e) => patch({ predictionSource: e.target.value })}>
                   <option value="">主结果集（默认）</option>
-                  {sourceOptions.map((rs) => <option key={rs.id} value={rs.id}>{sourceLabel(rs)}</option>)}
-                </select>
-              </Field>
-              <Field label="参考来源（可选）" hint="缺省使用数据集 label；可指定其他就绪结果集的值作为参考值。">
-                <select className="select" value={draft.referenceSource} onChange={(e) => patch({ referenceSource: e.target.value })}>
-                  <option value="">数据集 label（默认）</option>
                   {sourceOptions.map((rs) => <option key={rs.id} value={rs.id}>{sourceLabel(rs)}</option>)}
                 </select>
               </Field>

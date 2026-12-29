@@ -1086,7 +1086,7 @@ async def create_run(payload: RunCreate, db: DbSession = Depends(get_db)):
         raise HTTPException(status_code=400, detail=str(exc))
     if plan is not None:
         for dim in plan["dimensions"]:
-            for key in ("prediction_source", "reference_source", "annotation_source"):
+            for key in ("prediction_source", "annotation_source"):
                 rs_id = dim.get(key)
                 if not rs_id:
                     continue

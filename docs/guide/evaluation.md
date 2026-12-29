@@ -227,7 +227,7 @@ xlsx 由后端 openpyxl 解析（首个工作表、首行表头）；HTTP 响应
 - **agent generate 模式**：`annotations create --annotator-type agent --mode generate --output-schema '{…}' [--rubric '任务/评分规则文本']`，再 `annotations run`。与 judge 的单 `{score,reason}` 不同，generate 按 `output_schema` 产**多字段**结构化预测（`provider_type=generation`，`value_field=prediction`），可附自定义任务/评分规则文本（拼入提示词，输入仍视为待评数据防注入）；不接受 `--source-result-set`，禁止 import。前端 generate 模式提供「载入示例（多字段评分）」一键预填提示词与 schema（clarity/completeness/accuracy/actionability 子分 + overall_verdict + risk_flags + reason），组合评估示例项目预置了模拟多字段 generate 派生集供无 Qoder 时查看。
 - 每次 run / import 产生**新修订**与新派生结果集，`provider_config.provenance` 记录 `annotator`、job id、`rubric_sha256`、`rule_version`、裁判 `judge_identity` 与 `agent_info`（human 无裁判信息）；旧修订结果集不可变、仍可读。`annotations show <job_id>` 查看 `revisions` 列表。
 
-派生结果集随后作为组合维度的 `annotation_source`（agent 维度必需，human 维度可选），也可作为 `prediction_source` / `reference_source`。组合运行只读取这些已落地数据，不再在运行内调用裁判。
+派生结果集随后作为组合维度的 `annotation_source`（agent 维度必需，human 维度可选），也可作为 `prediction_source`。组合运行只读取这些已落地数据，不再在运行内调用裁判。
 
 ### 迁移与兼容
 
@@ -241,7 +241,7 @@ xlsx 由后端 openpyxl 解析（首个工作表、首行表头）；HTTP 响应
 - **导入数据集**：阶段 1 下方的导入面板。第一步选择「上传表格」（csv/xlsx/json/jsonl）或「HTTP 拉取」（url/method/响应字段/请求头/请求体），点 **预览字段并继续** 查看字段与样例行；第二步填数据集名称、映射样本 ID / 标注 / 元数据字段并选择参考值策略，点 **导入数据集**。上传同步完成即 ready；HTTP 异步准备，面板轮询到 ready / failed。
 - **选用历史数据集**：阶段 1 的数据集历史浏览器支持搜索 / 刷新 / 分页 / 预览，当前种子置顶、其余按创建时间倒序；对就绪数据集点 **用作种子** 直接选用，不重新导入；详情区点 **重命名** 修改数据集名称（仅改名称，数据内容与下游血缘不变）。
 - **标注作业**：在阶段 3 的 **评判作业** tab 或组合维度的 **建标注作业**（跳转到该 tab）打开作业面板。填名称、标注者（Agent / Human）、Rubric、版本与分数范围；agent 可选预测上下文结果集。agent 点 **运行 / 重跑** 调用 Qoder 产生新修订派生集；human 点 **导入评分** 上传 csv/xlsx/json/jsonl。弹窗列出此数据集的作业与各修订派生集 ID。
-- **组合来源选择**：每个维度可选 **标注来源**（agent 必选；选择后自动带入作业 Rubric 与分数范围，改为只读摘要）、**预测来源** 与 **参考来源**（缺省主结果集 / 数据集 label）。未引用标注来源的人工维度保持待评，运行后在详情 **人工评分** 页回填。
+- **组合来源选择**：每个维度可选 **标注来源**（agent 必选；选择后自动带入作业 Rubric 与分数范围，改为只读摘要）与 **预测来源**（缺省主结果集）；参考值统一取数据集 label。未引用标注来源的人工维度保持待评，运行后在详情 **人工评分** 页回填。
 - **查看来源**：运行详情 **样本** 页逐单元显示标注 provenance（标注者、作业、修订、规则版本、是否模拟）；**对比** 页与晋升门禁、**报告** 页行为不变。
 
 ## 引导工作流与阶段回改
@@ -277,7 +277,7 @@ stale 语义：保存设置时写入 `configFingerprint`，成功执行时写入
 | Agent 规则评分（`agent`） | 填评分规则 `rubric`、规则版本 `rule_version`、分数范围 `min_score` / `max_score` 与可选 `pass_threshold`，并**必须**提供 `annotation_source`（一个 agent 标注作业派生的结果集 ID）。评分本身在标注作业中完成：作业用本机 Qoder CLI 的独立 ACP 裁判会话逐样本打分，仅发送显式 `input`、`prediction` 和规则，落地为带 provenance 的派生结果集；组合运行只读取该派生集，不再在运行内调用裁判。待评文本始终是数据，裁判禁用工具、MCP、文件及终端。 |
 | 人工评分（`human`） | 同样记录规则、版本、分数范围与可选通过阈值。两种落地方式：① 不带 `annotation_source` 时保持待评（pending），运行结束后用 **导入人工评分** 回填到对应样本和维度；② 带 `annotation_source` 时引用一个 human 标注作业导入的派生结果集，运行直接读取其评分。两种方式都不会启动模型。 |
 
-**逐维来源（per-source）**：每个维度还可可选填 `prediction_source` / `reference_source`（结果集 ID）。`prediction_source` 指定该维度待评预测取自哪个结果集（缺省=运行主结果集）；`reference_source` 指定参考值取自哪个结果集的值（缺省=数据集 label）。`annotation_source` 指定 agent / human 维度的标注派生集。来源必须存在、已就绪、属于同一项目且使用同一数据集；`annotation_source` 还必须是 `provider_type=annotation` 的派生集。范围（scope）仍按数据集 base label / metadata 判定。
+**逐维来源（per-source）**：每个维度还可可选填 `prediction_source`（结果集 ID），指定该维度待评预测取自哪个结果集（缺省=运行主结果集）；参考值统一取数据集 label。`annotation_source` 指定 agent / human 维度的标注派生集。来源必须存在、已就绪、属于同一项目且使用同一数据集；`annotation_source` 还必须是 `provider_type=annotation` 的派生集。范围（scope）仍按数据集 base label / metadata 判定。
 
 **inline judge 迁移说明**：运行内 inline Agent 评分已统一移除。旧的 agent 维度 payload（不带 `annotation_source`）会被拒绝并返回迁移错误（HTTP 400）；请先创建并运行 agent 标注作业，再把派生结果集 ID 填入 `annotation_source`。历史运行的已存方案与样本不改写，仍可读取、生成报告并参与对比。只有显式运行 agent 标注作业才可能调用 Qoder 并消耗额度；上传文件、编辑配置、创建组合运行、查看报告、分桶或导入人工评分不会发起模型请求。单条评分异常在作业内逐样本隔离为失败，不自动重试，也不清空其他成功结果。Agent（离线）项目仍只上传或复用已有轨迹，不执行、不重放工具。
 

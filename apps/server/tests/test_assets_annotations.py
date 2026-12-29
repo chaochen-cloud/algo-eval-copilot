@@ -206,11 +206,10 @@ async def test_annotation_human_import_validation_and_guards(client):
     assert bad.status_code == 400
 
 
-async def test_combination_per_source_prediction_and_reference(client):
+async def test_combination_per_source_prediction(client):
     project = await create_project(client, "generation", "逐维来源")
     dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1", "label": "old"}, {"sample_id": "s2", "label": "old"}])).json()
     main = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "new"}, {"sample_id": "s2", "prediction": "new"}])
-    golden = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "new"}, {"sample_id": "s2", "prediction": "new"}])
     alternate = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "old"}, {"sample_id": "s2", "prediction": "old"}])
     dim = {"id": "ref", "name": "参考", "method": "reference", "scope": {"kind": "has_reference"}, "metric": {"type": "generation"}}
     base_payload = {"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": main["id"]}
@@ -223,7 +222,6 @@ async def test_combination_per_source_prediction_and_reference(client):
         return run["metric_results"][0]["metrics"]["exact_match"]
 
     assert await run_with({}) == 0.0
-    assert await run_with({"reference_source": golden["id"]}) == 1.0
     assert await run_with({"prediction_source": alternate["id"]}) == 1.0
 
 
