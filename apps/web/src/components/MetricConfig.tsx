@@ -184,7 +184,7 @@ export function newDimension(task: TaskType, specs: MetricSpec[], index: number)
   const first = (REFERENCE_METRICS[task] as readonly (readonly [ReferenceMetricType, string])[])[0];
   if (!first) {
     return {
-      id: `dimension_${index}`, name: DIMENSION_METHOD_LABELS.human, method: "human", scope: "all",
+      id: `dimension_${index}`, name: DIMENSION_METHOD_LABELS.agent, method: "agent", scope: DEFAULT_SCOPES.agent,
       field: "", value: "", metric: "classification" as ReferenceMetricType, metricForm: defaultMetricForm(task),
       rubric: "", version: "v1", min: "0", max: "10", threshold: "",
       predictionSource: "", annotationSource: "",
@@ -257,7 +257,7 @@ export function dimensionsToPayload(task: TaskType, drafts: DimensionDraft[], me
     }
     const base = { id: draft.id, name, method: draft.method, scope, ...draftSources(draft) };
     if (draft.method === "reference") {
-      if (task === "structured") return fail("结构化任务不支持参考值比对，请选择 Agent 规则或人工评分");
+      if (task === "structured") return fail("结构化任务不支持参考值比对，请选择 Agent 规则评分");
       if (draft.annotationSource.trim()) return fail("参考值比对维度不支持标注来源（annotation_source）");
       let metric: MetricSpec | undefined;
       try { metric = metricFormToSpecs(task, draft.metricForm).find((spec) => spec.type === draft.metric); }
@@ -362,7 +362,7 @@ export function CombinationForm({ task, specs, drafts, onChange, onAdd, metadata
                     name: draft.name === previousName ? (method === "reference" ? referenceName : DIMENSION_METHOD_LABELS[method]) : draft.name,
                   });
                 }}>
-                  {Object.entries(DIMENSION_METHOD_LABELS).filter(([key]) => task !== "structured" || key !== "reference").map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  {Object.entries(DIMENSION_METHOD_LABELS).filter(([key]) => (task !== "structured" || key !== "reference") && (key !== "human" || draft.method === "human")).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select>
               </Field>
               <Field label="样本范围">
@@ -431,7 +431,7 @@ export function CombinationForm({ task, specs, drafts, onChange, onAdd, metadata
       })}
       {drafts.length === 0 && <InfoBox>添加至少一个维度，每个维度可独立配置。</InfoBox>}
       {drafts.some((draft) => draft.method === "agent") && <InfoBox>Agent 规则评分在标注作业中完成：创建并运行 agent 标注作业才调用本机 Qoder 裁判（可能消耗额度），组合运行本身只读取已落地的派生结果集，不在运行内调用模型。</InfoBox>}
-      {drafts.some((draft) => draft.method === "human" && !draft.annotationSource) && <div className="detail-note">未引用标注来源的人工维度会等待回填；运行完成后可在详情的「人工评分」页下载模板并导入。引用了标注来源的人工维度直接读取派生集评分。</div>}
+      {drafts.some((draft) => draft.method === "human" && !draft.annotationSource) && <div className="detail-note">旧配置保留的人工维度会等待回填；运行完成后可在详情的「人工评分」页下载模板并导入。新建维度仅支持参考比对与 Agent 规则评分。</div>}
       <details className="detail-details combination-config" onToggle={(e) => { setConfigOpen(e.currentTarget.open); setCopyStatus(""); }}>
         <summary>查看可复制的组合配置（JSON）</summary>
         {configError ? <ErrorBox>{configError}</ErrorBox> : config && <div className="form-stack">
@@ -484,7 +484,7 @@ export function MetricFormFields({
       </div>}
 
       {task === "structured" && (
-        <p className="field-hint">结构化任务没有参考指标插件；评测使用组合评估中的 Agent 规则 / 人工评分维度，逐对象输出打分。</p>
+        <p className="field-hint">结构化任务没有参考指标插件；评测使用组合评估中的 Agent 规则维度，逐对象输出打分。</p>
       )}
 
       {task === "classification" && (

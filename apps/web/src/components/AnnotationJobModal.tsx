@@ -37,6 +37,7 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
   const prefilledJobRef = useRef<string | null>(null);
 
   const effectiveMode = modeLock === "generate" ? "generate" : annotator === "human" ? "judge" : mode;
+  const editingHuman = !!initialJobId && jobs.find((j) => j.id === initialJobId)?.annotator_type === "human";
 
   const prefillFromJob = (list: AnnotationJob[]) => {
     if (!initialJobId || prefilledJobRef.current === initialJobId) return;
@@ -150,7 +151,9 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
             <Field label="标注者">
               <div className="segmented">
                 <button type="button" className={annotator === "agent" ? "active" : ""} onClick={() => setAnnotator("agent")} disabled={creating}>Agent（Qoder）</button>
-                <button type="button" className={annotator === "human" ? "active" : ""} onClick={() => { setAnnotator("human"); setMode("judge"); }} disabled={creating}>Human（导入）</button>
+                {editingHuman && (
+                  <button type="button" className={annotator === "human" ? "active" : ""} onClick={() => { setAnnotator("human"); setMode("judge"); }} disabled={creating}>Human（导入）</button>
+                )}
               </div>
             </Field>
           )}
@@ -216,7 +219,7 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
           <button className="btn btn-outline btn-sm" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> 刷新</button>
         </div>
         {loading ? <div className="loading-row"><Spinner size={16} /> 正在加载标注作业…</div>
-          : jobs.length === 0 ? <InfoBox>还没有标注作业。创建一个 agent（judge / generate）或 human 作业并运行 / 导入，得到派生结果集后即可在组合维度选为来源。</InfoBox>
+          : jobs.length === 0 ? <InfoBox>还没有标注作业。创建一个 agent（judge / generate）作业并运行，得到派生结果集后即可在组合维度选为来源；旧 human 作业仍可查看与导入。</InfoBox>
           : jobs.map((job) => (
             <div className="detail-card form-stack" key={job.id}>
               <div className="combination-toolbar">
@@ -271,7 +274,7 @@ export default function AnnotationJobModal({ project, dataset, resultSets, onClo
   onChanged?: () => void;
 }) {
   return (
-    <Modal title="标注作业" subtitle={`${project.name} · 数据集 ${dataset.name} · 把 agent / human 评分或生成落地为可复用派生结果集`} onClose={onClose} size="lg" ariaLabel="标注作业">
+    <Modal title="标注作业" subtitle={`${project.name} · 数据集 ${dataset.name} · 把 agent 评分或生成落地为可复用派生结果集（旧 human 作业可读/可导入）`} onClose={onClose} size="lg" ariaLabel="标注作业">
       <AnnotationStagePanel project={project} dataset={dataset} resultSets={resultSets} onChanged={onChanged} onClose={onClose} />
     </Modal>
   );
