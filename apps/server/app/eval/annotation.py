@@ -15,6 +15,7 @@ from ..models import AnnotationJob, Dataset, Project, ResultSet
 from ..serializers import annotation_job_dict, result_set_dict
 from ..utils import iso, new_id, now_utc, read_jsonl
 from .metrics import LLMJudgeMetric, MetricError
+from .simulated import simulated_annotation_rows, simulated_generation_rows
 from .providers import finalize_result_rows
 
 ANNOTATION_VALUE_FIELDS = {"score": "score", "status": "status", "reason": "reason", "reviewer": "reviewer"}
@@ -199,10 +200,12 @@ async def execute_annotation_job(job_id: str) -> None:
         mode = job.mode or "judge"
         output_schema = job.output_schema or {}
         next_revision = (job.revision or 0) + 1
+        simulated = bool((job.revisions or []) and ((job.revisions[-1].get("provenance") or {}).get("simulated")))
     await emit(session_id, "annotation_job.status", {"job_id": job_id, "status": "running", "error": None})
 
     error: str | None = None
     judge: QoderJudge | None = None
+    simulated_rows: list[dict] | None = None
     outputs: dict[str, dict] = {}
     dataset_rows: list[dict] = []
     try:
@@ -213,62 +216,68 @@ async def execute_annotation_job(job_id: str) -> None:
             dataset_artifact = dataset.artifact_path
         dataset_rows = read_jsonl(Path(dataset_artifact))
         work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.ANNOTATIONS_DIR / job_id / f"r{next_revision}")
-        judge = QoderJudge.from_database()
-        if mode == "generate":
-            params = {"output_schema": output_schema, "rubric": rubric, "timeout_seconds": 120, "concurrency": 1, "isolate_errors": True}
-            payloads = [{"key": str(r["sample_id"]), "input": (r.get("record") or {}).get("input")} for r in dataset_rows]
-            outputs = await judge.generate(payloads, params, work_dir)
+        if simulated:
+            simulated_rows = simulated_generation_rows(dataset_rows, output_schema) if mode == "generate" else simulated_annotation_rows(dataset_rows, low, high)
         else:
-            source_map: dict[str, Any] = {}
-            if source_rs_id:
-                with SessionLocal() as db:
-                    src = db.get(ResultSet, source_rs_id)
-                if src is None or src.status != "ready":
-                    raise RuntimeError(f"标注上下文结果集不可用: {source_rs_id}")
-                source_map = {str(r["sample_id"]): r.get("value") for r in read_jsonl(Path(src.artifact_path))}
-            params = {"rubric": rubric, "min_score": low, "max_score": high, "timeout_seconds": 120, "concurrency": 1, "isolate_errors": True}
-            payloads = [
-                {"key": str(r["sample_id"]), "rule_only": True, "input": (r.get("record") or {}).get("input"), "prediction": source_map.get(str(r["sample_id"]))}
-                for r in dataset_rows
-            ]
-            outputs = await judge.score(payloads, params, work_dir)
+            judge = QoderJudge.from_database()
+            if mode == "generate":
+                params = {"output_schema": output_schema, "rubric": rubric, "timeout_seconds": 120, "concurrency": 1, "isolate_errors": True}
+                payloads = [{"key": str(r["sample_id"]), "input": (r.get("record") or {}).get("input")} for r in dataset_rows]
+                outputs = await judge.generate(payloads, params, work_dir)
+            else:
+                source_map: dict[str, Any] = {}
+                if source_rs_id:
+                    with SessionLocal() as db:
+                        src = db.get(ResultSet, source_rs_id)
+                    if src is None or src.status != "ready":
+                        raise RuntimeError(f"标注上下文结果集不可用: {source_rs_id}")
+                    source_map = {str(r["sample_id"]): r.get("value") for r in read_jsonl(Path(src.artifact_path))}
+                params = {"rubric": rubric, "min_score": low, "max_score": high, "timeout_seconds": 120, "concurrency": 1, "isolate_errors": True}
+                payloads = [
+                    {"key": str(r["sample_id"]), "rule_only": True, "input": (r.get("record") or {}).get("input"), "prediction": source_map.get(str(r["sample_id"]))}
+                    for r in dataset_rows
+                ]
+                outputs = await judge.score(payloads, params, work_dir)
     except Exception as exc:
         error = str(exc) or exc.__class__.__name__
 
-    raw_rows: list[dict] = []
-    for r in dataset_rows:
-        sid = str(r["sample_id"])
-        if mode == "generate":
-            nulls = {key: None for key in output_schema}
+    if simulated_rows is not None:
+        raw_rows = simulated_rows
+    else:
+        raw_rows = []
+        for r in dataset_rows:
+            sid = str(r["sample_id"])
+            if mode == "generate":
+                nulls = {key: None for key in output_schema}
+                if error is not None:
+                    raw_rows.append({"sample_id": sid, **nulls, "status": "failed", "reason": error[:300]})
+                    continue
+                answer = outputs.get(sid, {})
+                try:
+                    if answer.get("error"):
+                        raise MetricError(answer["error"])
+                    if "text" not in answer:
+                        raise MetricError("生成未返回结果")
+                    prediction = _validate_prediction(_parse_json_object(answer["text"]), output_schema)
+                    raw_rows.append({"sample_id": sid, **prediction, "status": "generated", "reason": ""})
+                except (MetricError, TypeError, ValueError, OverflowError) as exc:
+                    raw_rows.append({"sample_id": sid, **nulls, "status": "failed", "reason": str(exc)[:300]})
+                continue
             if error is not None:
-                raw_rows.append({"sample_id": sid, **nulls, "status": "failed", "reason": error[:300]})
+                raw_rows.append({"sample_id": sid, "score": None, "status": "failed", "reason": error[:300], "reviewer": ""})
                 continue
             answer = outputs.get(sid, {})
             try:
                 if answer.get("error"):
                     raise MetricError(answer["error"])
                 if "text" not in answer:
-                    raise MetricError("生成未返回结果")
-                prediction = _validate_prediction(_parse_json_object(answer["text"]), output_schema)
-                raw_rows.append({"sample_id": sid, **prediction, "status": "generated", "reason": ""})
+                    raise MetricError("裁判未返回评分")
+                score, reason = LLMJudgeMetric._parse_score(answer["text"])
+                if not low <= score <= high:
+                    raise MetricError("裁判分数超出配置范围")
+                raw_rows.append({"sample_id": sid, "score": score, "status": "scored", "reason": reason, "reviewer": ""})
             except (MetricError, TypeError, ValueError, OverflowError) as exc:
-                raw_rows.append({"sample_id": sid, **nulls, "status": "failed", "reason": str(exc)[:300]})
-            continue
-        if error is not None:
-            raw_rows.append({"sample_id": sid, "score": None, "status": "failed", "reason": error[:300], "reviewer": ""})
-            continue
-        answer = outputs.get(sid, {})
-        try:
-            if answer.get("error"):
-                raise MetricError(answer["error"])
-            if "text" not in answer:
-                raise MetricError("裁判未返回评分")
-            score, reason = LLMJudgeMetric._parse_score(answer["text"])
-            if not low <= score <= high:
-                raise MetricError("裁判分数超出配置范围")
-            raw_rows.append({"sample_id": sid, "score": score, "status": "scored", "reason": reason, "reviewer": ""})
-        except (MetricError, TypeError, ValueError, OverflowError) as exc:
-            raw_rows.append({"sample_id": sid, "score": None, "status": "failed", "reason": str(exc)[:300], "reviewer": ""})
+                raw_rows.append({"sample_id": sid, "score": None, "status": "failed", "reason": str(exc)[:300], "reviewer": ""})
 
     with SessionLocal() as db:
         job = db.get(AnnotationJob, job_id)
@@ -283,9 +292,9 @@ async def execute_annotation_job(job_id: str) -> None:
             return
         project = db.get(Project, project_id)
         if mode == "generate":
-            rs, revision, provenance = materialize_generation_result(job, project, dataset_rows, raw_rows, judge=judge)
+            rs, revision, provenance = materialize_generation_result(job, project, dataset_rows, raw_rows, judge=judge, simulated=simulated)
         else:
-            rs, revision, provenance = materialize_annotation_result(job, project, dataset_rows, raw_rows, annotator="agent", judge=judge)
+            rs, revision, provenance = materialize_annotation_result(job, project, dataset_rows, raw_rows, annotator="agent", judge=judge, simulated=simulated)
         db.add(rs)
         record_annotation_revision(job, rs, revision, provenance)
         db.commit()

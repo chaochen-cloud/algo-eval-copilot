@@ -143,3 +143,28 @@ async def test_workflow_demo_concurrent_seed_reuses_single_project(client, forbi
     project_id = first.json()["project"]["id"]
     runs = (await client.get(f"/api/runs?project_id={project_id}")).json()
     assert len(runs) == 1
+
+
+async def test_workflow_demo_simulated_jobs_rerun_without_model(client, forbid_model):
+    from .conftest import wait_until
+
+    response = await client.post("/api/demo/workflow")
+    assert response.status_code == 201
+    demo = response.json()
+    gen_job, judge_job = demo["jobs"]
+    for job in (gen_job, judge_job):
+        resp = await client.post(f"/api/annotations/{job['id']}/run")
+        assert resp.status_code == 200, resp.text
+
+    async def done():
+        states = [(await client.get(f"/api/annotations/{j['id']}")).json() for j in (gen_job, judge_job)]
+        return states if all(s["revision"] >= 2 and s["status"] in ("ready", "failed") for s in states) else None
+
+    states = await wait_until(done, timeout=15.0)
+    for state in states:
+        assert state["status"] == "ready", state
+        assert state["revisions"][-1]["provenance"]["simulated"] is True
+    judge_rs = states[1]["revisions"][-1]["result_set_id"]
+    items = (await client.get(f"/api/results/{judge_rs}/preview")).json()["items"]
+    assert all(row["value"]["status"] == "scored" for row in items)
+    assert "模拟裁判" in items[0]["value"]["reason"]

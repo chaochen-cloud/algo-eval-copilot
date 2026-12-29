@@ -35,7 +35,7 @@ npm run dev
 点击左栏底部 **载入全流程示例**，创建独立的「示例 · RFQ 全流程工作流」项目（任务类型为结构化对象 `structured`）。再次点击复用同一项目与已回填的人工评分，不重新评分。载入后中栏直接落在该项目的引导工作流上：**四阶段全部完成、没有 stale 徽章**，引导工作流各阶段卡预填已执行配置。
 
 - **阶段 1 评测种子**：内置 10 条 RFQ 需求与客服问题（前 5 条含结构化参考答案），直接导入为项目数据集（upload 来源、状态 ready、「允许缺少参考值」），保留 `topic` / `channel` 分桶字段。
-- **阶段 2 评测数据**：一个模拟被测系统输出（演示）的 generate 作业按 `{title, description, quantity, quantityUnit}` 产出结构化对象（`generation` 派生集，配置标 `simulated`）；另一个模拟 agent judge 作业以该派生集为待评上下文，按多字段规则（clarity / completeness / accuracy / actionability 子分 + overall_verdict + risk_flags）评审，把四个子分的平均值聚合为 0–10 综合分写入 `annotation` 派生集，子分与判定写在理由里；该评判作业登记在阶段 3 的 `judgeJobs` 中。两个作业均为固定模拟输出（provenance 标 `simulated`，理由带「模拟」标记），不调用 Qoder。
+- **阶段 2 评测数据**：一个模拟被测系统输出（演示）的 generate 作业按 `{title, description, quantity, quantityUnit}` 产出结构化对象（`generation` 派生集，配置标 `simulated`）；另一个模拟 agent judge 作业以该派生集为待评上下文，按多字段规则（clarity / completeness / accuracy / actionability 子分 + overall_verdict + risk_flags）评审，把四个子分的平均值聚合为 0–10 综合分写入 `annotation` 派生集，子分与判定写在理由里；该评判作业登记在阶段 3 的 `judgeJobs` 中。两个作业均为固定模拟输出（provenance 标 `simulated`，理由带「模拟」标记），不调用 Qoder；重跑这两个作业仍走模拟分支，不会触发登录或模型请求。
 - **阶段 3 评测配置**：登记 judge 评判作业（`judgeJobs`）并做三维组合评估——`reference` 参考答案比对（人工维度，仅作用于有参考值的 5 条）、`judge` Agent 多字段评审（读取标注派生集，全部样本）、`review` 人工可用性复核（全部样本）。**structured 任务没有确定性参考比对插件，参考比对按人工规则（Rubric）评分，这是该类型的平台语义。** `reference` 与 `review` 维度各预置 2 条已评分、1 条失败、其余待评，评审人标记为「示例复核人（模拟）」，运行修订为 2。
 - **阶段 4 汇总报告**：修订报告已生成（报告配置默认全开，即包含全部板块），在阶段卡片点 **查看报告** 即可打开；也可在 **报告结构配置** 中关闭部分板块后重新生成。
 
