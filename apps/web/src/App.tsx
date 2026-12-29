@@ -1,19 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { api } from "./api";
-import type { AgentProfile, AnnotationJob, Dataset, DemoSeedResult, EvalRun, Project, ProjectDeletionResult, ResultSet, SessionEvent, SessionInfo } from "./types";
+import type { AgentProfile, AnnotationJob, Dataset, EvalRun, Project, ProjectDeletionResult, ResultSet, SessionEvent, SessionInfo } from "./types";
 import ChatPanel from "./components/ChatPanel";
 import DeleteProjectModal from "./components/DeleteProjectModal";
 import DatasetPreviewModal from "./components/DatasetPreviewModal";
-import DatasetUploadModal from "./components/DatasetUploadModal";
 import HelpGuideModal from "./components/HelpGuideModal";
-import NewProjectModal from "./components/NewProjectModal";
 import NewSessionModal from "./components/NewSessionModal";
 import ProjectCreateForm from "./components/ProjectCreateForm";
 import RightPanel from "./components/RightPanel";
 import RunDetailModal from "./components/RunDetailModal";
-import ResultHistoryModal from "./components/ResultHistoryModal";
-import RunWizardModal from "./components/RunWizardModal";
 import Sidebar from "./components/Sidebar";
 import WorkflowStepper from "./components/WorkflowStepper";
 import { LogoMark, Spinner, ToastStack, type Toast } from "./components/ui";
@@ -50,20 +46,13 @@ export default function App() {
   const [rightOpen, setRightOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [bootLoading, setBootLoading] = useState(true);
-  const [seedingDemo, setSeedingDemo] = useState(false);
-  const [preparingLLMJudge, setPreparingLLMJudge] = useState(false);
-  const [preparingCombination, setPreparingCombination] = useState(false);
   const [preparingWorkflow, setPreparingWorkflow] = useState(false);
   const [resolvingPermissionId, setResolvingPermissionId] = useState<string | null>(null);
 
   const [helpGuideOpen, setHelpGuideOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [deleteProject, setDeleteProject] = useState<Project | null>(null);
-  const [uploadDatasetOpen, setUploadDatasetOpen] = useState(false);
   const [previewDatasetId, setPreviewDatasetId] = useState<string | null>(null);
-  const [resultHistoryOpen, setResultHistoryOpen] = useState(false);
-  const [wizardOpen, setWizardOpen] = useState(false);
   const [runDetail, setRunDetail] = useState<RunDetailState | null>(null);
 
   const toastSeq = useRef(0);
@@ -311,8 +300,6 @@ export default function App() {
     setResultSets([]);
     setAnnotationJobs([]);
     setRunDetail(null);
-    setWizardOpen(false);
-    setResultHistoryOpen(false);
   };
 
   const refreshProjectData = useCallback(async () => {
@@ -350,10 +337,7 @@ export default function App() {
       setDatasets([]);
       setRuns([]);
       setRunDetail(null);
-      setWizardOpen(false);
-      setUploadDatasetOpen(false);
       setPreviewDatasetId(null);
-      setResultHistoryOpen(false);
       setNewSessionOpen(false);
     }
     toast("success", "项目及其关联记录已删除");
@@ -361,7 +345,6 @@ export default function App() {
   };
 
   const handleProjectCreated = (created: Project) => {
-    setNewProjectOpen(false);
     setProjects((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
     setProjectId(created.id);
     setSessionId(null);
@@ -474,35 +457,12 @@ export default function App() {
     }
   };
 
-  const handleDatasetUploaded = (dataset: Dataset) => {
-    setUploadDatasetOpen(false);
-    setDatasets((prev) => [dataset, ...prev.filter((d) => d.id !== dataset.id)]);
-    toast("success", `数据集「${dataset.name}」已上传（${dataset.row_count} 条样本）`);
-    api
-      .projects()
-      .then(setProjects)
-      .catch(() => undefined);
-  };
-
   const handleProjectUpdated = (updated: Project) => {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     api
       .projects()
       .then(setProjects)
       .catch(() => undefined);
-  };
-
-  const handleRunCreated = (run: EvalRun) => {
-    setWizardOpen(false);
-    setRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
-    toast("success", "评测已启动，结果会实时写入会话时间线");
-    api
-      .projects()
-      .then(setProjects)
-      .catch(() => undefined);
-    if (!sessionDetailRef.current) {
-      setRunDetail({ runId: run.id, tab: "overview", key: Date.now() });
-    }
   };
 
   const handleRunUpdated = useCallback((updated: EvalRun) => {
@@ -524,88 +484,6 @@ export default function App() {
       baselineId: payload.baselineId || null,
       key: Date.now(),
     });
-  };
-
-  const handleSeedDemo = async () => {
-    setSeedingDemo(true);
-    try {
-      const result: DemoSeedResult = await api.seedDemo();
-      const selected = result.projects.find((demo) => demo.project.task_type === project?.task_type) || result.projects[0];
-      const [ps, ds, rn, ss] = await Promise.all([
-        api.projects(),
-        api.datasets(selected.project_id),
-        api.runs({ project_id: selected.project_id, limit: 50 }),
-        api.sessions(selected.project_id),
-      ]);
-      setProjects(ps);
-      setProjectId(selected.project_id);
-      setSessionId(null);
-      setDatasets(ds);
-      setRuns(rn);
-      setSessions(ss);
-      setRightTab("business");
-      const createdCount = result.projects.filter((demo) => demo.created).length;
-      toast("success", `${result.projects.length} 类示例已就绪：新建 ${createdCount} 个、复用 ${result.projects.length - createdCount} 个，包含 RAG 与离线 Agent，可从左侧切换项目`);
-      setRunDetail({ runId: selected.candidate_run.id, tab: "overview", key: Date.now() });
-    } catch (err: any) {
-      toast("error", `生成示例失败：${err?.message || err}`);
-    } finally {
-      setSeedingDemo(false);
-    }
-  };
-
-  const handleSeedLLMJudgeDemo = async () => {
-    setPreparingLLMJudge(true);
-    try {
-      const demo = await api.seedLLMJudgeDemo();
-      const [ps, ds, rn, ss] = await Promise.all([
-        api.projects(), api.datasets(demo.project.id),
-        api.runs({ project_id: demo.project.id, limit: 50 }), api.sessions(demo.project.id),
-      ]);
-      setProjects(ps);
-      setProjectId(demo.project.id);
-      setSessionId(null);
-      setSessionDetail(null);
-      setEvents([]);
-      setDatasets(ds);
-      setRuns(rn);
-      setSessions(ss);
-      setRunDetail(null);
-      setRightTab("business");
-      setRightOpen(true);
-      toast("success", `LLM Judge 示例已${demo.created ? "准备" : "复用"}：数据和评分规则就绪，未发起评测或模型调用`);
-    } catch (err: any) {
-      toast("error", `准备 Judge 示例失败：${err?.message || err}`);
-    } finally {
-      setPreparingLLMJudge(false);
-    }
-  };
-
-  const handleSeedCombinationDemo = async () => {
-    setPreparingCombination(true);
-    try {
-      const demo = await api.seedCombinationDemo();
-      const [ps, ds, rn, ss] = await Promise.all([
-        api.projects(), api.datasets(demo.project.id),
-        api.runs({ project_id: demo.project.id, limit: 50 }), api.sessions(demo.project.id),
-      ]);
-      setProjects(ps);
-      setProjectId(demo.project.id);
-      setSessionId(null);
-      setSessionDetail(null);
-      setEvents([]);
-      setDatasets(ds);
-      setRuns(rn);
-      setSessions(ss);
-      setRightTab("business");
-      setRightOpen(true);
-      setRunDetail({ runId: demo.run.id, tab: "overview", key: Date.now() });
-      toast("success", `组合评估示例已${demo.created ? "准备" : "复用"}：参考比对与人工复核已就绪，未调用模型；可在「人工评分」页继续回填`);
-    } catch (err: any) {
-      toast("error", `准备组合评估示例失败：${err?.message || err}`);
-    } finally {
-      setPreparingCombination(false);
-    }
   };
 
   const handleSeedWorkflowDemo = async () => {
@@ -671,12 +549,6 @@ export default function App() {
           onNewSession={() => setNewSessionOpen(true)}
           onNewProject={handleNewProject}
           onDeleteProject={() => project && setDeleteProject(project)}
-          onSeedDemo={() => void handleSeedDemo()}
-          seedingDemo={seedingDemo}
-          onSeedLLMJudgeDemo={() => void handleSeedLLMJudgeDemo()}
-          preparingLLMJudge={preparingLLMJudge}
-          onSeedCombinationDemo={() => void handleSeedCombinationDemo()}
-          preparingCombination={preparingCombination}
           onSeedWorkflowDemo={() => void handleSeedWorkflowDemo()}
           preparingWorkflow={preparingWorkflow}
           onToggleLeft={() => setLeftOpen(false)}
@@ -706,8 +578,6 @@ export default function App() {
             onRenameSession={handleRenameSession}
             onOpenHelp={() => setHelpGuideOpen(true)}
             onNewSession={() => setNewSessionOpen(true)}
-            onSeedDemo={() => void handleSeedDemo()}
-            seedingDemo={seedingDemo}
             sessionCount={sessions.length}
             mainView={mainView}
             onMainViewChange={setMainView}
@@ -802,15 +672,10 @@ export default function App() {
             runs={runs}
             resultSets={resultSets}
             annotationJobs={annotationJobs}
-            onUploadDataset={() => setUploadDatasetOpen(true)}
             onPreviewDataset={(id) => setPreviewDatasetId(id)}
-            onOpenResults={() => setResultHistoryOpen(true)}
-            onNewRun={() => setWizardOpen(true)}
             onOpenRun={(id) => openRunDetail(id)}
             onOpenReport={openReport}
             onProjectUpdated={handleProjectUpdated}
-            onSeedDemo={() => void handleSeedDemo()}
-            seedingDemo={seedingDemo}
             onSetMode={handleSetMode}
             onToast={toast}
             onRefreshData={() => void refreshProjectData()}
@@ -836,39 +701,12 @@ export default function App() {
         />
       )}
 
-      {newProjectOpen && (
-        <NewProjectModal onClose={() => setNewProjectOpen(false)} onCreated={handleProjectCreated} />
-      )}
-
       {deleteProject && (
         <DeleteProjectModal project={deleteProject} onClose={() => setDeleteProject(null)} onDeleted={handleProjectDeleted} />
       )}
 
-      {uploadDatasetOpen && project && (
-        <DatasetUploadModal
-          project={project}
-          onClose={() => setUploadDatasetOpen(false)}
-          onUploaded={handleDatasetUploaded}
-        />
-      )}
-
       {previewDatasetId && (
         <DatasetPreviewModal datasetId={previewDatasetId} onClose={() => setPreviewDatasetId(null)} />
-      )}
-
-      {resultHistoryOpen && project && (
-        <ResultHistoryModal key={project.id} project={project} datasets={datasets} onClose={() => setResultHistoryOpen(false)} />
-      )}
-
-      {wizardOpen && project && (
-        <RunWizardModal
-          key={project.id}
-          project={project}
-          datasets={datasets}
-          sessionId={sessionDetail?.id ?? null}
-          onClose={() => setWizardOpen(false)}
-          onCreated={handleRunCreated}
-        />
       )}
 
       {runDetail && (

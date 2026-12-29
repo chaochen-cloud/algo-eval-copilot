@@ -16,6 +16,7 @@ import {
   Plus,
   Sparkles,
   Square,
+  Workflow,
   X,
 } from "lucide-react";
 import type { AgentProfile, Project, SessionEvent, SessionInfo } from "../types";
@@ -44,8 +45,6 @@ interface Props {
   onRenameSession: (title: string) => Promise<void>;
   onNewSession: () => void;
   onOpenHelp: () => void;
-  onSeedDemo: () => void;
-  seedingDemo: boolean;
   sessionCount: number;
   mainView: "chat" | "workflow";
   onMainViewChange: (view: "chat" | "workflow") => void;
@@ -73,8 +72,6 @@ export default function ChatPanel({
   onRenameSession,
   onNewSession,
   onOpenHelp,
-  onSeedDemo,
-  seedingDemo,
   sessionCount,
   mainView,
   onMainViewChange,
@@ -242,9 +239,9 @@ export default function ChatPanel({
                 <Plus size={17} />
                 新建评测会话
               </button>
-              <button className="btn btn-outline btn-lg" onClick={onSeedDemo} disabled={seedingDemo}>
-                {seedingDemo ? <Spinner size={16} /> : <Sparkles size={16} />}
-                {seedingDemo ? "正在生成示例…" : "载入示例评测项目"}
+              <button className="btn btn-outline btn-lg" onClick={() => onMainViewChange("workflow")}>
+                <Workflow size={16} />
+                进入引导工作流
               </button>
             </div>
             <div className="empty-steps">

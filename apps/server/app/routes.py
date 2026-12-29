@@ -1429,27 +1429,6 @@ def download_report(report_id: str, db: DbSession = Depends(get_db)):
 # Demo
 # ---------------------------------------------------------------------------
 
-@router.post("/demo/seed", status_code=201)
-async def seed_demo():
-    from .services.demo import seed_demo as _seed_demo
-
-    return await _seed_demo()
-
-
-@router.post("/demo/llm-judge", status_code=201)
-async def prepare_llm_judge_demo():
-    from .services.demo import seed_llm_judge_demo
-
-    return await seed_llm_judge_demo()
-
-
-@router.post("/demo/combination", status_code=201)
-async def prepare_combination_demo():
-    from .services.demo import seed_combination_demo
-
-    return await seed_combination_demo()
-
-
 @router.post("/demo/workflow", status_code=201)
 async def prepare_workflow_demo():
     from .services.demo import seed_workflow_demo

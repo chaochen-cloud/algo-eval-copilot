@@ -8,15 +8,12 @@ import {
   Eye,
   FileText,
   FlaskConical,
-  History,
   Info,
-  Play,
   Plus,
   RefreshCw,
   Save,
   Settings2,
   ShieldCheck,
-  Sparkles,
   Upload,
   XCircle,
 } from "lucide-react";
@@ -106,15 +103,10 @@ interface RightPanelProps {
   runs: EvalRun[];
   resultSets: ResultSet[];
   annotationJobs: AnnotationJob[];
-  onUploadDataset: () => void;
   onPreviewDataset: (id: string) => void;
-  onOpenResults: () => void;
-  onNewRun: () => void;
   onOpenRun: (id: string) => void;
   onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onProjectUpdated: (project: Project) => void;
-  onSeedDemo: () => void;
-  seedingDemo: boolean;
   onSetMode: (modeId: string) => Promise<void>;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onRefreshData: () => void;
@@ -560,15 +552,10 @@ function BusinessTab({
   resultSets,
   annotationJobs,
   focusStage,
-  onUploadDataset,
   onPreviewDataset,
-  onOpenResults,
-  onNewRun,
   onOpenRun,
   onOpenReport,
   onProjectUpdated,
-  onSeedDemo,
-  seedingDemo,
   onToast,
   onRefreshData,
   onRefreshProjectData,
@@ -582,15 +569,10 @@ function BusinessTab({
   resultSets: ResultSet[];
   annotationJobs: AnnotationJob[];
   focusStage?: { stage: number; seq: number } | null;
-  onUploadDataset: () => void;
   onPreviewDataset: (id: string) => void;
-  onOpenResults: () => void;
-  onNewRun: () => void;
   onOpenRun: (id: string) => void;
   onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onProjectUpdated: (project: Project) => void;
-  onSeedDemo: () => void;
-  seedingDemo: boolean;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onRefreshData: () => void;
   onRefreshProjectData: () => Promise<void>;
@@ -705,9 +687,6 @@ function BusinessTab({
             <div className="section-title">项目配置</div>
             <div className="section-desc">定义任务类型、默认指标与分桶字段。修改只影响新会话与新评测，已有会话保留配置快照。</div>
           </div>
-          <button className="btn btn-outline btn-sm" onClick={onOpenResults}>
-            <History size={14} /> 历史结果集
-          </button>
         </div>
         <div className="form-stack">
           {metricForm.llm_judge.enabled && (
@@ -844,17 +823,13 @@ function BusinessTab({
             </div>
             <div className="section-desc">JSONL / CSV，按样本 ID 对齐标注与预测。</div>
           </div>
-          <button className="btn btn-outline btn-sm" onClick={onUploadDataset}>
-            <Upload size={14} />
-            上传
-          </button>
         </div>
         {datasets.length === 0 ? (
           <div className="empty-card">
             <Database size={20} />
             <div>
               <strong>还没有数据集</strong>
-              <span>上传 JSONL、JSON 或 CSV 文件。组合评估允许导入缺少参考值的样本。</span>
+              <span>在下方「数据资产」导入资产后点「引用」，或在阶段 1 导入评测种子。组合评估允许导入缺少参考值的样本。</span>
             </div>
           </div>
         ) : (
@@ -895,19 +870,15 @@ function BusinessTab({
             <button className="icon-btn" title="刷新" onClick={onRefreshData}>
               <RefreshCw size={15} />
             </button>
-            <button className="btn btn-primary btn-sm" onClick={onNewRun} disabled={datasets.length === 0}>
-              <Play size={14} />
-              新建评测
-            </button>
           </div>
         </div>
-        {datasets.length === 0 && <div className="field-hint standalone">请先上传数据集，再发起评测运行。</div>}
+        {datasets.length === 0 && <div className="field-hint standalone">请先在引导工作流阶段 1–2 准备数据集与待评数据，再发起执行。</div>}
         {runs.length === 0 ? (
           <div className="empty-card">
             <FlaskConical size={20} />
             <div>
               <strong>还没有评测运行</strong>
-              <span>上传数据集与结果集后发起评测，或直接和 Agent 对话让它帮你完成。</span>
+              <span>在引导工作流阶段 3 发起执行，或直接和 Agent 对话让它帮你完成。</span>
             </div>
           </div>
         ) : (
@@ -955,12 +926,6 @@ function BusinessTab({
               );
             })}
           </div>
-        )}
-        {runs.length === 0 && datasets.length === 0 && (
-          <button className="btn btn-outline btn-sm full-width" onClick={onSeedDemo} disabled={seedingDemo}>
-            {seedingDemo ? <Spinner size={13} /> : <Sparkles size={14} />}
-            {seedingDemo ? "正在生成示例…" : "载入示例评测项目"}
-          </button>
         )}
       </section>
 
@@ -1020,15 +985,10 @@ export default function RightPanel(props: RightPanelProps) {
           resultSets={props.resultSets}
           annotationJobs={props.annotationJobs}
           focusStage={props.focusStage}
-          onUploadDataset={props.onUploadDataset}
           onPreviewDataset={props.onPreviewDataset}
-          onOpenResults={props.onOpenResults}
-          onNewRun={props.onNewRun}
           onOpenRun={props.onOpenRun}
           onOpenReport={props.onOpenReport}
           onProjectUpdated={props.onProjectUpdated}
-          onSeedDemo={props.onSeedDemo}
-          seedingDemo={props.seedingDemo}
           onToast={props.onToast}
           onRefreshData={props.onRefreshData}
           onRefreshProjectData={props.onRefreshProjectData}

@@ -567,22 +567,6 @@ export interface ReportInfo {
   markdown?: string;
 }
 
-export interface LLMJudgeDemoResult {
-  project: Project;
-  dataset: Dataset;
-  results: ResultSet[];
-  created: boolean;
-}
-
-export interface CombinationDemoResult {
-  project: Project;
-  dataset: Dataset;
-  results: ResultSet[];
-  run: EvalRun;
-  report_id: string | null;
-  created: boolean;
-}
-
 export interface WorkflowDemoResult {
   project: Project;
   dataset: Dataset;
@@ -593,13 +577,3 @@ export interface WorkflowDemoResult {
   created: boolean;
 }
 
-export interface DemoSeedResult {
-  projects: {
-    project_id: string;
-    project: Project;
-    baseline_run: EvalRun;
-    candidate_run: EvalRun;
-    report_id: string;
-    created: boolean;
-  }[];
-}

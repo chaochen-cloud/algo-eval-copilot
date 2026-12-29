@@ -1,33 +1,4 @@
-import type {
-  AgentHealth,
-  AgentDiscovery,
-  AgentProfile,
-  AnnotationJob,
-  AssetPreview,
-  CombinationDemoResult,
-  CombinationComparison,
-  Comparison,
-  DataAsset,
-  Dataset,
-  DatasetPreview,
-  DemoSeedResult,
-  EvalRun,
-  Dimension,
-  MetricSpec,
-  LLMJudgeDemoResult,
-  Project,
-  ProjectDeletionPreview,
-  ProjectDeletionResult,
-  ReportInfo,
-  ResultSet,
-  ResultSetPreview,
-  RunBrief,
-  SampleRow,
-  SessionEvent,
-  SessionInfo,
-  TaskType,
-  WorkflowDemoResult,
-} from "./types";
+import type { AgentHealth, AgentDiscovery, AgentProfile, AnnotationJob, AssetPreview, CombinationComparison, Comparison, DataAsset, Dataset, DatasetPreview, EvalRun, Dimension, MetricSpec, Project, ProjectDeletionPreview, ProjectDeletionResult, ReportInfo, ResultSet, ResultSetPreview, RunBrief, SampleRow, SessionEvent, SessionInfo, TaskType, WorkflowDemoResult,  } from "./types";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -118,7 +89,6 @@ export const api = {
   datasets: (projectId?: string) => request<Dataset[]>(`/datasets${qs({ project_id: projectId })}`),
   dataset: (id: string) => request<Dataset>(`/datasets/${id}`),
   datasetPreview: (id: string, limit = 20) => request<DatasetPreview>(`/datasets/${id}/preview${qs({ limit })}`),
-  uploadDataset: (form: FormData) => request<Dataset>("/datasets", { method: "POST", body: form }),
   createDatasetFromAsset: (payload: { project_id: string; asset_id: string; name: string; description?: string; reference_policy?: "required" | "optional"; metadata_fields?: string[] }) =>
     request<Dataset>("/datasets/from-asset", { method: "POST", body: JSON.stringify(payload) }),
 
@@ -204,9 +174,6 @@ export const api = {
   }) => request<ReportInfo>("/reports", { method: "POST", body: JSON.stringify(payload) }),
 
   // demo
-  seedDemo: () => request<DemoSeedResult>("/demo/seed", { method: "POST" }),
-  seedLLMJudgeDemo: () => request<LLMJudgeDemoResult>("/demo/llm-judge", { method: "POST" }),
-  seedCombinationDemo: () => request<CombinationDemoResult>("/demo/combination", { method: "POST" }),
   seedWorkflowDemo: () => request<WorkflowDemoResult>("/demo/workflow", { method: "POST" }),
 };
 
