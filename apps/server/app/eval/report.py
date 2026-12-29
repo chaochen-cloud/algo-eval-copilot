@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from .. import config
+from .. import config as app_config
 from ..events import emit
 from ..models import EvalRun, Project, Report
 from ..serializers import project_dict, report_dict, run_dict
@@ -37,6 +37,14 @@ def fmt_time(dt) -> str:
     if dt is None:
         return "—"
     return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _on(config: dict[str, Any] | None, key: str, default: bool = True) -> bool:
+    if not config:
+        return default
+    sections = config.get("sections") or {}
+    value = sections.get(key)
+    return default if value is None else bool(value)
 
 
 def _md_table(headers: list[str], rows: list[list[Any]]) -> str:
@@ -73,11 +81,12 @@ def _quality_rows(run: EvalRun) -> list[list[Any]]:
     ]
 
 
-def _combination_markdown(project: Project, run: EvalRun, plan: dict) -> str:
+def _combination_markdown(project: Project, run: EvalRun, plan: dict, config: dict[str, Any] | None = None) -> str:
     methods = {"reference": "参考值比对", "agent": "Agent 规则评分", "human": "人工评分"}
+    allowed_metrics = (config or {}).get("metrics")
+    allowed_slices = (config or {}).get("sliceFields")
     lines = [f"# 组合评估报告 · {run.name}", "", f"项目：{project.name} · 运行 `{run.id}` · 修订 **{plan['revision']}**", "",
-             "各维度独立统计，不合成总分。待评、失败和不适用不计为零分；分数仅基于有效评分，离线任务成功率按确定性规则计入任务失败。", "", "## 数据质量", "",
-             _md_table(["项目", "数量"], _quality_rows(run)), "", "## 评分状态", ""]
+             "各维度独立统计，不合成总分。待评、失败和不适用不计为零分；分数仅基于有效评分，离线任务成功率按确定性规则计入任务失败。"]
 
     def status_table(dimensions: list[dict]) -> str:
         return _md_table(["维度", "方式", "适用", "已评分", "待评", "失败", "不适用"], [
@@ -89,58 +98,78 @@ def _combination_markdown(project: Project, run: EvalRun, plan: dict) -> str:
         return _md_table(["维度", "指标", "数值", "计算样本数", "无值原因"], [
             [dim["name"], metric_label(name), fmt_num(value), dim["denominators"][name], dim.get("unavailable_reasons", {}).get(name, "")]
             for dim in dimensions for name, value in dim["metrics"].items()
+            if allowed_metrics is None or name in allowed_metrics
         ])
 
-    lines += [status_table(run.metric_results), "", "## 逐维度指标", "", numeric_table(run.metric_results), "", "## 评分配置", ""]
-    for dim in plan["dimensions"]:
-        lines += [f"### {dim['name']} (`{dim['id']}`)", "", f"方式：{methods[dim['method']]}；范围：`{json.dumps(dim['scope'], ensure_ascii=False)}`", ""]
-        if dim.get("rubric"):
-            lines += [f"规则版本：{dim['rule_version']}；分数范围：{dim['min_score']}–{dim['max_score']}；通过阈值：{fmt_num(dim['pass_threshold'])}", "", dim["rubric"], ""]
-    for field, block in (run.slices or {}).items():
-        lines += [f"## 分桶 · {field}", ""]
-        for value in block["values"]:
-            lines += [f"### {value['value']}（{value['count']} 条）", "", status_table(value["dimensions"]), "", numeric_table(value["dimensions"]), ""]
+    if _on(config, "quality"):
+        lines += ["", "## 数据质量", "", _md_table(["项目", "数量"], _quality_rows(run))]
+    if _on(config, "scoreStatus"):
+        lines += ["", "## 评分状态", "", status_table(run.metric_results)]
+    if _on(config, "perDimension"):
+        lines += ["", "## 逐维度指标", "", numeric_table(run.metric_results)]
+    if _on(config, "rubricConfig"):
+        lines += ["", "## 评分配置", ""]
+        for dim in plan["dimensions"]:
+            lines += [f"### {dim['name']} (`{dim['id']}`)", "", f"方式：{methods[dim['method']]}；范围：`{json.dumps(dim['scope'], ensure_ascii=False)}`", ""]
+            if dim.get("rubric"):
+                lines += [f"规则版本：{dim['rule_version']}；分数范围：{dim['min_score']}–{dim['max_score']}；通过阈值：{fmt_num(dim['pass_threshold'])}", "", dim["rubric"], ""]
+    if _on(config, "slices"):
+        for field, block in (run.slices or {}).items():
+            if allowed_slices is not None and field not in allowed_slices:
+                continue
+            lines += [f"## 分桶 · {field}", ""]
+            for value in block["values"]:
+                lines += [f"### {value['value']}（{value['count']} 条）", "", status_table(value["dimensions"]), "", numeric_table(value["dimensions"]), ""]
     lines += ["逐样本状态、评分来源、版本及原因见导出包的 `candidate_samples.jsonl`。", ""]
     return "\n".join(lines)
 
 
-def _run_markdown(project: Project, run: EvalRun) -> str:
+def _run_markdown(project: Project, run: EvalRun, config: dict[str, Any] | None = None) -> str:
     if plan := (run.summary or {}).get("combination"):
-        return _combination_markdown(project, run, plan)
+        return _combination_markdown(project, run, plan, config)
+    allowed_metrics = (config or {}).get("metrics")
+    allowed_slices = (config or {}).get("sliceFields")
+    sample_limit = (config or {}).get("sampleLimit")
+    if not isinstance(sample_limit, int) or sample_limit <= 0:
+        sample_limit = 20
     lines: list[str] = []
     lines.append(f"# 评测报告 · {run.name}")
     lines.append("")
-    lines.append("## 基本信息")
-    lines.append("")
-    lines.append(
-        _md_table(
-            ["项目", "内容"],
-            [
-                ["评测项目", project.name],
-                ["运行名称", run.name],
-                ["运行 ID", f"`{run.id}`"],
-                ["任务类型", TASK_LABELS.get(run.task_type, run.task_type)],
-                ["数据集", f"{run.dataset_name} (`{run.dataset_id}`)"],
-                ["结果集", f"{run.result_name} (`{run.result_set_id}`)"],
-                ["状态", run.status],
-                ["创建时间", fmt_time(run.created_at)],
-                ["完成时间", fmt_time(run.finished_at)],
-            ],
+    if _on(config, "basic"):
+        lines.append("## 基本信息")
+        lines.append("")
+        lines.append(
+            _md_table(
+                ["项目", "内容"],
+                [
+                    ["评测项目", project.name],
+                    ["运行名称", run.name],
+                    ["运行 ID", f"`{run.id}`"],
+                    ["任务类型", TASK_LABELS.get(run.task_type, run.task_type)],
+                    ["数据集", f"{run.dataset_name} (`{run.dataset_id}`)"],
+                    ["结果集", f"{run.result_name} (`{run.result_set_id}`)"],
+                    ["状态", run.status],
+                    ["创建时间", fmt_time(run.created_at)],
+                    ["完成时间", fmt_time(run.finished_at)],
+                ],
+            )
         )
-    )
-    lines.append("")
-    lines.append("## 数据质量")
-    lines.append("")
-    lines.append(_md_table(["项目", "数量"], _quality_rows(run)))
-    lines.append("")
-    lines.append("## 指标总览")
-    lines.append("")
-    metric_rows = [
-        [f"`{name}`", metric_label(name), fmt_num(value)]
-        for name, value in (run.metrics or {}).items()
-    ]
-    lines.append(_md_table(["指标", "说明", "数值"], metric_rows) if metric_rows else "本次运行没有可用指标。")
-    lines.append("")
+        lines.append("")
+    if _on(config, "quality"):
+        lines.append("## 数据质量")
+        lines.append("")
+        lines.append(_md_table(["项目", "数量"], _quality_rows(run)))
+        lines.append("")
+    if _on(config, "metrics"):
+        lines.append("## 指标总览")
+        lines.append("")
+        metric_rows = [
+            [f"`{name}`", metric_label(name), fmt_num(value)]
+            for name, value in (run.metrics or {}).items()
+            if allowed_metrics is None or name in allowed_metrics
+        ]
+        lines.append(_md_table(["指标", "说明", "数值"], metric_rows) if metric_rows else "本次运行没有可用指标。")
+        lines.append("")
 
     for result in run.metric_results or []:
         if result.get("error"):
@@ -159,14 +188,15 @@ def _run_markdown(project: Project, run: EvalRun) -> str:
                 ]
                 for cls in classes
             ]
-            lines.append("### 分类别指标")
-            lines.append("")
-            lines.append(_md_table(["类别", "Precision", "Recall", "F1", "Support"], rows))
-            lines.append("")
+            if _on(config, "perClass"):
+                lines.append("### 分类别指标")
+                lines.append("")
+                lines.append(_md_table(["类别", "Precision", "Recall", "F1", "Support"], rows))
+                lines.append("")
             matrix = details.get("confusion_matrix") or {}
             labels = matrix.get("labels") or []
             data = matrix.get("matrix") or []
-            if labels and data:
+            if labels and data and _on(config, "confusion"):
                 lines.append("### 混淆矩阵")
                 lines.append("")
                 lines.append(
@@ -184,18 +214,21 @@ def _run_markdown(project: Project, run: EvalRun) -> str:
         else:
             lines.append("检索召回基于标注 ID；回答正确性与忠实度分别评分，模型评分仅汇总可评分样本，请同时检查覆盖情况。")
         lines.extend(["", "完整输入、检索证据、离线轨迹和逐样本判定见报告包中的 candidate_samples.jsonl。", ""])
-        for result in run.metric_results or []:
-            records = (result.get("details") or {}).get("sample_details") or {}
-            if records:
-                lines.extend([f"### {result['type']} 判定明细（前 20 条）", ""])
-                lines.append(_md_table(["样本", "判定证据"], [[sample_id, json.dumps(detail, ensure_ascii=False)] for sample_id, detail in list(records.items())[:20]]))
-                lines.append("")
+        if _on(config, "samples"):
+            for result in run.metric_results or []:
+                records = (result.get("details") or {}).get("sample_details") or {}
+                if records:
+                    lines.extend([f"### {result['type']} 判定明细（前 {sample_limit} 条）", ""])
+                    lines.append(_md_table(["样本", "判定证据"], [[sample_id, json.dumps(detail, ensure_ascii=False)] for sample_id, detail in list(records.items())[:sample_limit]]))
+                    lines.append("")
 
     slices = run.slices or {}
-    if slices:
+    if slices and _on(config, "slices"):
         lines.append("## 分桶指标")
         lines.append("")
         for field, block in slices.items():
+            if allowed_slices is not None and field not in allowed_slices:
+                continue
             values = block.get("values") or []
             if not values:
                 continue
@@ -223,7 +256,7 @@ def _run_markdown(project: Project, run: EvalRun) -> str:
             lines.append("")
 
     warnings = (run.summary or {}).get("warnings") or []
-    if warnings:
+    if warnings and _on(config, "warnings"):
         lines.append("## 告警与说明")
         lines.append("")
         for warning in warnings:
@@ -236,7 +269,7 @@ def _run_markdown(project: Project, run: EvalRun) -> str:
     return "\n".join(lines)
 
 
-def _combination_comparison_markdown(project: Project, comparison: dict[str, Any], candidate: EvalRun, baseline: EvalRun) -> str:
+def _combination_comparison_markdown(project: Project, comparison: dict[str, Any], candidate: EvalRun, baseline: EvalRun, config: dict[str, Any] | None = None) -> str:
     gate = comparison.get("gate") or {}
     counts = comparison.get("counts") or {}
     changes = comparison.get("changes") or {}
@@ -249,18 +282,19 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
                  ["基线运行", f"{baseline.name} (`{baseline.id}`)"],
                  ["候选运行", f"{candidate.name} (`{candidate.id}`) · 修订 {gate.get('revision', '—')}"],
                  ["生成时间", fmt_time(now_utc())],
-             ]), "",
-             "## 晋升门禁", "",
-             f"**{'通过' if gate.get('passed') else '未通过'}**", ""]
-    lines += [_md_table(["项目", "状态"], [
-        ["回归单元（样本 × 维度）", gate.get("regressions") if gate.get("regressions") is not None else "未知"],
-        ["人工批准", f"{promotion.get('reviewer', '—')} · 修订 {promotion.get('revision', '—')} · {promotion.get('approved_at', '—')}" if gate.get("approved") else ("已失效（修订不一致）" if promotion.get("approved") else "未批准")],
-        ["批准备注", promotion.get("note") or "—"],
-    ]), ""]
-    for reason in gate.get("reasons") or []:
-        lines.append(f"- {reason}")
-    if gate.get("passed"):
-        lines.append("- 零回归且已获得当前修订的人工批准，可晋升为新基线。")
+             ]), ""]
+    if _on(config, "gate"):
+        lines += ["## 晋升门禁", "",
+                  f"**{'通过' if gate.get('passed') else '未通过'}**", ""]
+        lines += [_md_table(["项目", "状态"], [
+            ["回归单元（样本 × 维度）", gate.get("regressions") if gate.get("regressions") is not None else "未知"],
+            ["人工批准", f"{promotion.get('reviewer', '—')} · 修订 {promotion.get('revision', '—')} · {promotion.get('approved_at', '—')}" if gate.get("approved") else ("已失效（修订不一致）" if promotion.get("approved") else "未批准")],
+            ["批准备注", promotion.get("note") or "—"],
+        ]), ""]
+        for reason in gate.get("reasons") or []:
+            lines.append(f"- {reason}")
+        if gate.get("passed"):
+            lines.append("- 零回归且已获得当前修订的人工批准，可晋升为新基线。")
     lines += ["", "## 变化统计", "",
               _md_table(["类别", "数量"], [
                   ["回归（regression）", counts.get("regression", 0)],
@@ -312,9 +346,9 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
     return "\n".join(lines)
 
 
-def _comparison_markdown(project: Project, comparison: dict[str, Any], candidate: EvalRun, baseline: EvalRun) -> str:
+def _comparison_markdown(project: Project, comparison: dict[str, Any], candidate: EvalRun, baseline: EvalRun, config: dict[str, Any] | None = None) -> str:
     if comparison.get("kind") == "combination":
-        return _combination_comparison_markdown(project, comparison, candidate, baseline)
+        return _combination_comparison_markdown(project, comparison, candidate, baseline, config)
     lines: list[str] = []
     lines.append(f"# 对比报告 · {baseline.name} → {candidate.name}")
     lines.append("")
@@ -445,6 +479,7 @@ def stage_report_record(
     title: str | None = None,
     session_id: str | None = None,
     report_id: str | None = None,
+    config: dict[str, Any] | None = None,
 ) -> Report:
     if kind not in ("run", "comparison"):
         raise ValueError("报告类型仅支持 run / comparison")
@@ -454,12 +489,12 @@ def stage_report_record(
         raise ValueError("对比报告需要指定基线运行")
 
     report_id = report_id or new_id("rep")
-    work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.REPORTS_DIR / report_id)
+    work_dir = app_config.ensure_dir(app_config.WORKSPACE_DIR / app_config.REPORTS_DIR / report_id)
     if kind == "comparison":
         assert baseline is not None
         if comparison is None:
             raise ValueError("缺少对比结果")
-        markdown = _comparison_markdown(project, comparison, candidate, baseline)
+        markdown = _comparison_markdown(project, comparison, candidate, baseline, config)
         default_title = f"对比报告 · {baseline.name} → {candidate.name}"
         bundle: dict[str, Any] = {
             "meta": {
@@ -467,6 +502,7 @@ def stage_report_record(
                 "kind": kind,
                 "title": title or default_title,
                 "created_at": iso(now_utc()),
+                "config": config,
             },
             "project": project_dict(project),
             "run": run_dict(candidate),
@@ -474,7 +510,7 @@ def stage_report_record(
             "comparison": comparison,
         }
     else:
-        markdown = _run_markdown(project, candidate)
+        markdown = _run_markdown(project, candidate, config)
         default_title = f"评测报告 · {candidate.name}"
         bundle = {
             "meta": {
@@ -482,6 +518,7 @@ def stage_report_record(
                 "kind": kind,
                 "title": title or default_title,
                 "created_at": iso(now_utc()),
+                "config": config,
             },
             "project": project_dict(project),
             "run": run_dict(candidate),

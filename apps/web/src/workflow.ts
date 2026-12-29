@@ -1,5 +1,5 @@
 import { api } from "./api";
-import type { AnnotationJob, Dataset, EvalRun, Project, ProjectWorkflow, ResultSet } from "./types";
+import type { AnnotationJob, Dataset, EvalRun, Project, ProjectWorkflow, ReportConfig, ResultSet, Stage3JudgeJob } from "./types";
 
 export interface WorkflowContext {
   project: Project;
@@ -18,7 +18,7 @@ function jobForResultSet(jobs: AnnotationJob[], resultSetId: string): Annotation
   return jobs.find((job) => job.revisions.some((rev) => rev.result_set_id === resultSetId));
 }
 
-function latestDerivedId(job: AnnotationJob): string | undefined {
+export function latestDerivedId(job: AnnotationJob): string | undefined {
   return job.revisions.length ? job.revisions[job.revisions.length - 1].result_set_id : undefined;
 }
 
@@ -40,12 +40,17 @@ export function stage2Fingerprint(config: Record<string, any> | null | undefined
   return config ? stableStringify(config) : null;
 }
 
-export function stage3Fingerprint(input: { metricSpecs?: any[] | null; combination?: any; sliceFields?: string[] | null }): string {
+export function stage3Fingerprint(input: { metricSpecs?: any[] | null; combination?: any; sliceFields?: string[] | null; judgeJobs?: Stage3JudgeJob[] | null }): string {
   return stableStringify({
     metricSpecs: input.metricSpecs ?? [],
     combination: input.combination ?? null,
     sliceFields: input.sliceFields ?? [],
+    judgeJobs: (input.judgeJobs ?? []).map((j) => j.jobId).sort(),
   });
+}
+
+export function stage4Fingerprint(config: ReportConfig | null | undefined): string {
+  return stableStringify(config ?? null);
 }
 
 export function computeStaleness(
@@ -84,12 +89,21 @@ export function computeStaleness(
       if (job && typeof rev === "number" && job.revision !== rev) sourceStale = true;
     }
     const configChanged = stage3.configFingerprint != null && stage3.configFingerprint !== stage3.appliedFingerprint;
-    stale[3] = stale[2] || !run || run.status === "failed" || run.dataset_id !== workflow.datasetId || sourceStale || configChanged;
+    let judgeStale = false;
+    for (const jj of stage3.judgeJobs ?? []) {
+      const job = annotationJobs.find((j) => j.id === jj.jobId);
+      if (!job) { judgeStale = true; continue; }
+      const snapRev = snapshot[jj.jobId];
+      if (typeof snapRev === "number" && job.revision !== snapRev) judgeStale = true;
+    }
+    stale[3] = stale[2] || !run || run.status === "failed" || run.dataset_id !== workflow.datasetId || sourceStale || judgeStale || configChanged;
   } else {
     stale[3] = stale[2];
   }
 
-  stale[4] = stale[3] || !workflow.stage4?.reportId;
+  const stage4 = workflow.stage4;
+  const reportConfigChanged = stage4?.configFingerprint != null && stage4.configFingerprint !== stage4.appliedFingerprint;
+  stale[4] = stale[3] || !stage4?.reportId || reportConfigChanged;
   return stale;
 }
 
@@ -103,7 +117,7 @@ async function pollResult(rsId: string): Promise<ResultSet> {
   return rs;
 }
 
-async function pollJob(jobId: string): Promise<AnnotationJob> {
+export async function pollJob(jobId: string): Promise<AnnotationJob> {
   let job = await api.annotation(jobId);
   while (job.status === "running" || job.status === "pending") {
     await sleep(700);
@@ -177,8 +191,17 @@ export async function rerunFrom(stage: number, ctx: WorkflowContext): Promise<vo
     if (!resultSetId) throw new Error("缺少结果集，无法发起评测");
     const combination = workflow.stage3?.combination;
     const sliceFields = workflow.stage3?.sliceFields || project.slice_fields || [];
+    const judgeJobsCfg: Stage3JudgeJob[] = workflow.stage3?.judgeJobs ?? [];
+    const judgeRevisions: Record<string, number> = {};
+    const nextJudgeJobs: Stage3JudgeJob[] = [];
+    for (const jj of judgeJobsCfg) {
+      await api.runAnnotation(jj.jobId);
+      const job = await pollJob(jj.jobId);
+      judgeRevisions[job.id] = job.revision;
+      nextJudgeJobs.push({ jobId: jj.jobId, resultSetId: latestDerivedId(job) ?? jj.resultSetId ?? null });
+    }
     let payload: any;
-    const revisionSnapshot: Record<string, number> = {};
+    const revisionSnapshot: Record<string, number> = { ...judgeRevisions };
     if (combination?.dimensions?.length) {
       const jobs = await api.annotations({ project_id: project.id, dataset_id: datasetId as string });
       const dimensions = combination.dimensions.map((dim: any) => {
@@ -204,15 +227,18 @@ export async function rerunFrom(stage: number, ctx: WorkflowContext): Promise<vo
       metricSpecs: combination?.dimensions?.length ? [] : (workflow.stage3?.metricSpecs ?? project.metric_specs),
       combination: combination || null,
       sliceFields,
+      judgeJobs: judgeJobsCfg,
     });
-    await ctx.persist({ stage3: { ...(workflow.stage3 || {}), runId: completed.id, combination: combination || null, revisionSnapshot, sliceFields, appliedFingerprint }, stage: Math.max(workflow.stage || 1, 3), updatedAt: new Date().toISOString() });
+    await ctx.persist({ stage3: { ...(workflow.stage3 || {}), runId: completed.id, combination: combination || null, revisionSnapshot, sliceFields, judgeJobs: judgeJobsCfg.length ? nextJudgeJobs : (workflow.stage3?.judgeJobs ?? null), appliedFingerprint }, stage: Math.max(workflow.stage || 1, 3), updatedAt: new Date().toISOString() });
     await ctx.refresh();
   }
 
   if (stage <= 4) {
     if (!runId) throw new Error("缺少评测运行，无法生成报告");
-    const report = await api.createReport({ project_id: project.id, kind: "run", run_id: runId });
-    await ctx.persist({ stage4: { reportId: report.id }, stage: 4, updatedAt: new Date().toISOString() });
+    const reportConfig = workflow.stage4?.reportConfig ?? null;
+    const fp4 = workflow.stage4?.configFingerprint ?? stage4Fingerprint(reportConfig);
+    const report = await api.createReport({ project_id: project.id, kind: "run", run_id: runId, config: reportConfig });
+    await ctx.persist({ stage4: { ...(workflow.stage4 || {}), reportId: report.id, reportConfig, configFingerprint: fp4, appliedFingerprint: fp4 }, stage: 4, updatedAt: new Date().toISOString() });
     await ctx.refresh();
   }
 }

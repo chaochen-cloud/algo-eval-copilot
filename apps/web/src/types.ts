@@ -145,6 +145,31 @@ export interface ProjectWorkflowStage2 {
   appliedFingerprint?: string | null;
 }
 
+export interface ReportConfig {
+  sections?: {
+    basic?: boolean;
+    quality?: boolean;
+    metrics?: boolean;
+    perClass?: boolean;
+    confusion?: boolean;
+    samples?: boolean;
+    slices?: boolean;
+    warnings?: boolean;
+    scoreStatus?: boolean;
+    perDimension?: boolean;
+    rubricConfig?: boolean;
+    gate?: boolean;
+  };
+  metrics?: string[] | null;
+  sliceFields?: string[] | null;
+  sampleLimit?: number;
+}
+
+export interface Stage3JudgeJob {
+  jobId: string;
+  resultSetId?: string | null;
+}
+
 export interface ProjectWorkflow {
   version?: number;
   stage?: number;
@@ -158,10 +183,16 @@ export interface ProjectWorkflow {
     revisionSnapshot?: Record<string, number> | null;
     sliceFields?: string[] | null;
     metricSpecs?: any[] | null;
+    judgeJobs?: Stage3JudgeJob[] | null;
     configFingerprint?: string | null;
     appliedFingerprint?: string | null;
   } | null;
-  stage4?: { reportId?: string | null } | null;
+  stage4?: {
+    reportId?: string | null;
+    reportConfig?: ReportConfig | null;
+    configFingerprint?: string | null;
+    appliedFingerprint?: string | null;
+  } | null;
   updatedAt?: string | null;
   [key: string]: any;
 }

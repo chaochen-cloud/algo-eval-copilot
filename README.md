@@ -7,7 +7,7 @@
 - **ACP 原生接入**：`qoder --acp`（stdio JSON-RPC），流式消息、工具调用、审批请求、运行模式切换、会话恢复；内置测试 Agent 用于无模型依赖的协议联调。
 - **本地 Agent 发现与自定义入口**：新建会话自动检查已保存入口及 Qoder、Gemini、OpenCode、Cursor、Claude/Codex ACP 适配器的已安装命令，可保存自定义命令、参数与环境引用；发现和健康检查不启动进程，点击创建后才验证 ACP 并按需认证。Cursor 支持默认未勾选的会话级工作区信任确认，已有信任报错可确认后重新连接，不自动重发消息或修改全局审批权限。
 - **三类结果来源**：上传文件（JSONL / CSV / XLSX）、本机命令、HTTP 接口（batch / per_sample）。
-- **数据资产与标注作业（P1）**：原始数据先作为工作区级**数据资产**导入（本地表格 csv/xlsx/json/jsonl 或 HTTP 拉取），项目通过 `datasets/from-asset` 引用资产生成数据集；**标注作业**（agent / human）把 Qoder 规则评分或人工评分落地为可复用的**派生结果集**（带 provenance 与修订），组合评估按维度引用这些派生集。运行内 inline judge 已统一移除，Agent 规则维度必须引用标注派生集（`annotation_source`）。
+- **数据资产与标注作业（P1）**：评测种子（原始数据）先作为工作区级**数据资产**导入（本地表格 csv/xlsx/json/jsonl 或 HTTP 拉取），项目通过 `datasets/from-asset` 引用资产生成数据集；**标注作业**（agent / human）把 Qoder 规则评分或人工评分落地为可复用的**派生结果集**（带 provenance 与修订），组合评估按维度引用这些派生集。运行内 inline judge 已统一移除，Agent 规则维度必须引用标注派生集（`annotation_source`）。
 - **历史结果集**：在业务配置中按项目查看已保存的产品输出，支持名称 / 文件名搜索、数据集与来源筛选、分页预览；原始文件保留附加字段，无需先发起评测。
 - **六类任务 + 结构化对象**：分类、排序 / 推荐、文本生成（含 LLM Judge）、回归、RAG 与离线 Agent；另有 `structured` 结构化对象类型（如 RFQ 的 `{title, description, quantity, quantityUnit}` 输出），仅用组合评估评分。内置指标插件接口。
 - **RAG 第一阶段**：结构化问题、参考答案与检索结果导入，检索 Recall@K、Qoder 回答正确性和忠实度评分；两个模型维度独立配置与缓存，仅开始评测才可能消耗额度。
@@ -153,7 +153,7 @@ LLM Judge 复用 Agent 页面中的 Qoder 配置和本机 `qoder login` 登录�
 
 ## 数据资产 / 标注作业 / 组合引用（P1）
 
-目标流程：先导入原始数据 → 建项目引用数据 → 选评测方式（模板任务，或 LLM/Agent 像人一样再标注产出新结果数据）→ 平台对最终数据做组合评测。
+目标流程：先导入评测种子（原始数据）→ 建项目引用数据 → 选评测方式（模板任务，或 LLM/Agent 像人一样再标注产出新结果数据）→ 平台对最终数据做组合评测。
 
 - **数据资产**（工作区级，不挂项目）：`POST /api/assets`（上传 multipart 或 http JSON）异步归一化为 `{sample_id,label,metadata,record}` 行；`POST /api/assets/preview` 先预览字段供映射向导；`GET /api/assets`、`/assets/{id}`、`/assets/{id}/preview`。支持 csv / xlsx（openpyxl）/ json / jsonl 与 HTTP 拉取（GET/POST + 鉴权 + 重试）。资产阶段不做任务级标注校验。
 - **项目引用**：`POST /api/datasets/from-asset` 复制资产行为新数据集，此时按项目任务类型做标注校验并置 `asset_id`；原 `upload_dataset` 直传保留兼容。

@@ -204,7 +204,7 @@ export function AssetStagePanel({ onCreated, onCancel }: { onCreated: (asset: Da
 
 export default function AssetWizardModal({ onClose, onCreated }: { onClose: () => void; onCreated: (asset: DataAsset) => void }) {
   return (
-    <Modal title="导入数据资产" subtitle="工作区级原始数据快照：先预览字段，再做字段映射导入；资产可被多个项目引用。" onClose={onClose} size="lg" ariaLabel="导入数据资产">
+    <Modal title="导入数据资产" subtitle="工作区级种子数据快照：先预览字段，再做字段映射导入；资产可被多个项目引用。" onClose={onClose} size="lg" ariaLabel="导入数据资产">
       <AssetStagePanel onCreated={onCreated} onCancel={onClose} />
     </Modal>
   );

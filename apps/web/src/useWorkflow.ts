@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { api } from "./api";
-import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet } from "./types";
-import { computeStaleness, rerunFrom, stage2Fingerprint, stage3Fingerprint, type WorkflowContext } from "./workflow";
+import type { AnnotationJob, Dataset, EvalRun, Project, ReportConfig, ResultSet, Stage3JudgeJob } from "./types";
+import { computeStaleness, rerunFrom, stage2Fingerprint, stage3Fingerprint, stage4Fingerprint, type WorkflowContext } from "./workflow";
 
 export interface Stage3Config {
   metricSpecs?: any[] | null;
   combination?: any;
   sliceFields?: string[] | null;
+  judgeJobs?: Stage3JudgeJob[] | null;
 }
 
 export function useWorkflow({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onToast }: {
@@ -97,8 +98,10 @@ export function useWorkflow({ project, datasets, resultSets, annotationJobs, run
     setBusy("stage4");
     setError(null);
     try {
-      const report = await api.createReport({ project_id: project.id, kind: "run", run_id: workflow.stage3.runId });
-      await persist({ stage4: { reportId: report.id }, stage: 4, updatedAt: new Date().toISOString() });
+      const reportConfig = workflow.stage4?.reportConfig ?? null;
+      const fp4 = workflow.stage4?.configFingerprint ?? stage4Fingerprint(reportConfig);
+      const report = await api.createReport({ project_id: project.id, kind: "run", run_id: workflow.stage3.runId, config: reportConfig });
+      await persist({ stage4: { ...(workflow.stage4 || {}), reportId: report.id, reportConfig, configFingerprint: fp4, appliedFingerprint: fp4 }, stage: 4, updatedAt: new Date().toISOString() });
       onToast("success", "评测报告已生成");
       return true;
     } catch (err: any) {
@@ -139,9 +142,24 @@ export function useWorkflow({ project, datasets, resultSets, annotationJobs, run
     }
   };
 
+  const saveStage4Config = async (config: ReportConfig | null): Promise<void> => {
+    setBusy("save-stage4");
+    setError(null);
+    try {
+      const merged = { ...(workflow.stage4 || {}), reportConfig: config, configFingerprint: stage4Fingerprint(config) };
+      await persist({ stage4: merged, updatedAt: new Date().toISOString() });
+      onToast("success", "报告配置已保存；与已生成报告的配置不同时阶段 4 标记 stale，需重新生成报告");
+    } catch (err: any) {
+      setError(err?.message || "保存报告配置失败");
+      onToast("error", err?.message || "保存报告配置失败");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return {
     workflow, stale, busy, error, setError, persist, ctx,
     rerun, onAssetCreated, onStage2, onStage3, generateReport,
-    saveStage2Config, saveStage3Config,
+    saveStage2Config, saveStage3Config, saveStage4Config,
   };
 }

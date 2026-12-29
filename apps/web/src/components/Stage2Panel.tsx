@@ -28,7 +28,8 @@ export default function Stage2Panel({ project, dataset, resultSets, annotationJo
   onSaveConfig?: (config: Record<string, any>) => Promise<void> | void;
 }) {
   const initialKind = initial?.kind === "generate" || initial?.kind === "judge" ? "agent"
-    : initial?.kind === "upload" || initial?.kind === "http" ? initial.kind : "existing";
+    : initial?.kind === "existing" ? "existing"
+    : initial?.kind === "http" ? "http" : "upload";
   const [kind, setKind] = useState<"existing" | "upload" | "http" | "agent">(initialKind);
   const [existingId, setExistingId] = useState(initialKind === "existing" ? initial?.resultSetId || "" : "");
   const [file, setFile] = useState<File | null>(null);
@@ -121,12 +122,12 @@ export default function Stage2Panel({ project, dataset, resultSets, annotationJo
   return (
     <div className="form-stack">
       <div className="field">
-        <span className="field-label">处理方式</span>
+        <span className="field-label">获取方式</span>
         <div className="segmented">
+          <button type="button" className={kind === "upload" ? "active" : ""} onClick={() => setKind("upload")}><FileUp size={14} /> 上传被测系统输出</button>
+          <button type="button" className={kind === "http" ? "active" : ""} onClick={() => setKind("http")}><Globe size={14} /> 调用被测接口</button>
           <button type="button" className={kind === "existing" ? "active" : ""} onClick={() => setKind("existing")}>已有结果集</button>
-          <button type="button" className={kind === "upload" ? "active" : ""} onClick={() => setKind("upload")}><FileUp size={14} /> 上传</button>
-          <button type="button" className={kind === "http" ? "active" : ""} onClick={() => setKind("http")}><Globe size={14} /> HTTP</button>
-          <button type="button" className={kind === "agent" ? "active" : ""} onClick={() => setKind("agent")}><Play size={14} /> Agent</button>
+          <button type="button" className={kind === "agent" ? "active" : ""} onClick={() => setKind("agent")}><Play size={14} /> 模拟被测系统（演示）</button>
         </div>
       </div>
 
@@ -146,10 +147,10 @@ export default function Stage2Panel({ project, dataset, resultSets, annotationJo
         <div className="form-stack">
           <input ref={fileRef} type="file" accept=".csv,.json,.jsonl" hidden onChange={(e) => setFile(e.target.files?.[0] || null)} />
           <button type="button" className="dropzone compact" onClick={() => fileRef.current?.click()} disabled={busy}>
-            <FileUp size={18} />{file ? <strong>{file.name}</strong> : <strong>选择预测结果文件</strong>}
+            <FileUp size={18} />{file ? <strong>{file.name}</strong> : <strong>选择被测系统输出文件</strong>}
           </button>
           <Field label="结果集名称"><input className="input" value={uploadName} onChange={(e) => setUploadName(e.target.value)} disabled={busy} /></Field>
-          <div className="modal-actions"><button className="btn btn-primary btn-sm" onClick={() => void doUpload()} disabled={busy || !file}>{busy ? <Spinner size={14} /> : <FileUp size={14} />} 上传并用作待评结果</button></div>
+          <div className="modal-actions"><button className="btn btn-primary btn-sm" onClick={() => void doUpload()} disabled={busy || !file}>{busy ? <Spinner size={14} /> : <FileUp size={14} />} 上传输出并用作待评数据</button></div>
         </div>
       )}
 
@@ -166,7 +167,7 @@ export default function Stage2Panel({ project, dataset, resultSets, annotationJo
                 {savingConfig ? <Spinner size={14} /> : <Save size={14} />} 仅保存设置
               </button>
             )}
-            <button className="btn btn-primary btn-sm" onClick={() => void doHttp()} disabled={busy || savingConfig || !httpUrl.trim()}>{busy ? <Spinner size={14} /> : <Globe size={14} />} 拉取并用作待评结果</button>
+            <button className="btn btn-primary btn-sm" onClick={() => void doHttp()} disabled={busy || savingConfig || !httpUrl.trim()}>{busy ? <Spinner size={14} /> : <Globe size={14} />} 调用接口并用作待评数据</button>
           </div>
           {onSaveConfig && <span className="field-hint">仅保存设置不创建结果集；与已执行配置不同时下游标记 stale，需手动重跑。</span>}
         </div>
@@ -174,8 +175,8 @@ export default function Stage2Panel({ project, dataset, resultSets, annotationJo
 
       {kind === "agent" && (
         <div className="form-stack">
-          <InfoBox>创建并运行 agent 作业（judge 评判 / generate 生成），得到派生结果集后选为待评结果。运行才调用 Qoder。</InfoBox>
-          <AnnotationStagePanel project={project} dataset={dataset} resultSets={readyResults} onChanged={onRefresh} initialJobId={initial?.jobId} />
+          <InfoBox>模拟被测系统输出（演示用，不调用真实系统）：创建并运行 generate 生成作业得到派生结果集，选为待评数据。评判（judge）作业已移至阶段 3「评测配置」；已有 judge 派生集可经「已有结果集」选用。</InfoBox>
+          <AnnotationStagePanel project={project} dataset={dataset} resultSets={readyResults} onChanged={onRefresh} initialJobId={initial?.jobId} modeLock="generate" />
           <Field label="选择派生结果集">
             <select className="select" value={derivedId} onChange={(e) => setDerivedId(e.target.value)}>
               <option value="">选择派生结果集</option>

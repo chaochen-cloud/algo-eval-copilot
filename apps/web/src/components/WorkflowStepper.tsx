@@ -5,13 +5,14 @@ import { useWorkflow } from "../useWorkflow";
 import { AssetStagePanel } from "./AssetWizardModal";
 import Stage2Panel from "./Stage2Panel";
 import Stage3Panel from "./Stage3Panel";
+import Stage4ConfigPanel from "./Stage4ConfigPanel";
 import { ErrorBox, InfoBox, Spinner } from "./ui";
 
 const STAGES = [
-  { n: 1, title: "原始数据", desc: "导入资产并引用为数据集" },
-  { n: 2, title: "处理方式", desc: "上传 / HTTP / Agent 产出结果" },
-  { n: 3, title: "指标统计", desc: "模板指标或组合评估" },
-  { n: 4, title: "汇总报告", desc: "生成并查看评测报告" },
+  { n: 1, title: "评测种子", desc: "导入项目级原始种子资产并引用为数据集" },
+  { n: 2, title: "评测数据", desc: "上传被测系统输出 / 调用被测接口获取待评数据" },
+  { n: 3, title: "评测配置", desc: "配置指标、组合维度与评判规则，发起执行" },
+  { n: 4, title: "汇总报告", desc: "配置报告结构并生成报告" },
 ];
 
 export default function WorkflowStepper({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onOpenReport, onToast, onEditStage }: {
@@ -98,7 +99,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
       {activeStage === 3 && (
         dataset && workflow.stage2?.resultSetId ? (
           busy === "stage3" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> :
-          <Stage3Panel project={project} dataset={dataset} resultSets={resultSets} annotationJobs={annotationJobs} resultSetId={workflow.stage2.resultSetId} onDone={(s3) => void onStage3(s3)} onRefresh={() => void onRefresh()} />
+          <Stage3Panel project={project} dataset={dataset} resultSets={resultSets} annotationJobs={annotationJobs} resultSetId={workflow.stage2.resultSetId} initialStage3={workflow.stage3} initialStage2={workflow.stage2} onDone={(s3) => void onStage3(s3)} onRefresh={() => void onRefresh()} />
         ) : <InfoBox>请先在阶段 2 产出待评结果集。</InfoBox>
       )}
 
@@ -120,8 +121,9 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
                 </div>
               </div>
               {stale[4] && <InfoBox>上游已变化（stale），建议重跑后重新生成报告。</InfoBox>}
+              <Stage4ConfigPanel run={runs.find((r) => r.id === workflow.stage3!.runId) ?? null} initial={workflow.stage4?.reportConfig} onSave={wf.saveStage4Config} saving={busy === "save-stage4"} />
             </>
-          ) : <InfoBox>请先在阶段 3 发起评测。</InfoBox>}
+          ) : <InfoBox>请先在阶段 3 发起执行。</InfoBox>}
         </div>
       )}
     </div>

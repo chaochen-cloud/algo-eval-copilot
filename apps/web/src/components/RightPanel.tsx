@@ -45,6 +45,7 @@ import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusDot, StatusPill } from 
 import AssetWizardModal, { AssetStagePanel } from "./AssetWizardModal";
 import Stage2Panel from "./Stage2Panel";
 import Stage3Panel from "./Stage3Panel";
+import Stage4ConfigPanel from "./Stage4ConfigPanel";
 import { useWorkflow } from "../useWorkflow";
 
 function FromAssetModal({ project, asset, onClose, onCreated }: { project: Project; asset: DataAsset; onClose: () => void; onCreated: (dataset: Dataset) => void }) {
@@ -401,9 +402,9 @@ function AgentTab({
 }
 
 const STAGE_CONFIG_STAGES = [
-  { n: 1, title: "原始数据" },
-  { n: 2, title: "处理方式" },
-  { n: 3, title: "指标统计" },
+  { n: 1, title: "评测种子" },
+  { n: 2, title: "评测数据" },
+  { n: 3, title: "评测配置" },
   { n: 4, title: "汇总报告" },
 ] as const;
 
@@ -490,7 +491,7 @@ function StageConfigSection({ project, datasets, resultSets, annotationJobs, run
                     busy === "stage3" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> : (
                       <Stage3Panel
                         project={project} dataset={dataset} resultSets={resultSets} annotationJobs={annotationJobs}
-                        resultSetId={workflow.stage2.resultSetId} initialStage3={workflow.stage3} onSaveConfig={wf.saveStage3Config}
+                        resultSetId={workflow.stage2.resultSetId} initialStage3={workflow.stage3} initialStage2={workflow.stage2} onSaveConfig={wf.saveStage3Config}
                         onDone={(s3) => void wf.onStage3(s3)} onRefresh={() => void onRefreshProjectData()}
                       />
                     )
@@ -513,8 +514,9 @@ function StageConfigSection({ project, datasets, resultSets, annotationJobs, run
                         </div>
                       </div>
                       {stale[4] && <InfoBox>上游已变化（stale），建议重跑后重新生成报告。</InfoBox>}
+                      <Stage4ConfigPanel run={runs.find((r) => r.id === workflow.stage3!.runId) ?? null} initial={workflow.stage4?.reportConfig} onSave={wf.saveStage4Config} saving={busy === "save-stage4"} />
                     </div>
-                  ) : <InfoBox>未配置：请先在阶段 3 发起评测。</InfoBox>
+                  ) : <InfoBox>未配置：请先在阶段 3 发起执行。</InfoBox>
                 )}
               </div>
             )}
@@ -763,7 +765,7 @@ function BusinessTab({
             <div className="section-title">
               数据资产 <span className="section-count">{assets.length}</span>
             </div>
-            <div className="section-desc">工作区级原始数据（表格 / HTTP），可被多个项目引用为数据集。</div>
+            <div className="section-desc">工作区级种子数据（表格 / HTTP），可被多个项目引用为数据集。</div>
           </div>
           <button className="btn btn-outline btn-sm" onClick={() => setShowAssetWizard(true)}>
             <Upload size={14} />

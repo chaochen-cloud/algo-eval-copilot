@@ -100,7 +100,7 @@ export default function HelpGuideModal({ project, onClose }: { project: Project 
               <ArrowUpRight size={16} aria-hidden="true" />
             </a>
             <a href={`${HELP_SITE}guide/getting-started.html#载入全流程示例-四阶段完成`} target="_blank" rel="noopener noreferrer">
-              <span><strong>载入全流程示例</strong><small>结构化 RFQ 项目的端到端工作流示例：原始数据 → 模拟 generate/judge → 三维组合评估（含模拟人工回填）→ 报告，四阶段全部完成、配置卡预填、无 stale。全程不调用真实模型；structured 的参考比对按人工规则评分。</small></span>
+              <span><strong>载入全流程示例</strong><small>结构化 RFQ 项目的端到端工作流示例：评测种子 → 模拟被测系统输出（演示）→ 评测配置（模拟 judge + 三维组合评估，含模拟人工回填）→ 汇总报告，四阶段全部完成、配置卡预填、无 stale。全程不调用真实模型；structured 的参考比对按人工规则评分。</small></span>
               <ArrowUpRight size={16} aria-hidden="true" />
             </a>
           </div>

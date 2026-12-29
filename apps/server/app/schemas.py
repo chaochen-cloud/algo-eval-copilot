@@ -130,6 +130,7 @@ class ReportCreate(BaseModel):
     baseline_run_id: str | None = None
     title: str | None = None
     session_id: str | None = None
+    config: dict[str, Any] | None = None
 
 
 class PromotionDecision(BaseModel):

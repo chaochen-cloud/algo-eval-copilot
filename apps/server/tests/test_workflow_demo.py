@@ -62,7 +62,8 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     assert stage2["kind"] == "generate"
     assert stage2["resultSetId"] == gen_rs["id"] and stage2["jobId"] == gen_job["id"]
     assert stage2["annotationRevision"] == gen_job["revision"]
-    assert stage2["judgeJobId"] == judge_job["id"] and stage2["judgeResultSetId"] == judge_rs["id"]
+    assert stage2["config"]["simulated"] is True
+    assert "judgeJobId" not in stage2 and "judgeResultSetId" not in stage2
     assert stage2["configFingerprint"] == stage2["appliedFingerprint"] is not None
     assert gen_rs["dataset_id"] == wf["datasetId"]
 
@@ -89,12 +90,15 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     assert stage3["runId"] == run["id"]
     assert stage3["combination"]["dimensions"] == plan["dimensions"]
     assert stage3["sliceFields"] == ["topic"]
+    assert stage3["judgeJobs"] == [{"jobId": judge_job["id"], "resultSetId": judge_rs["id"]}]
     assert stage3["revisionSnapshot"] == {judge_job["id"]: judge_job["revision"]}
     assert stage3["configFingerprint"] == stage3["appliedFingerprint"] is not None
     assert run["dataset_id"] == wf["datasetId"]
 
-    # Stage 4: report exists and is readable.
+    # Stage 4: report exists and is readable; reportConfig null means all sections.
     assert wf["stage4"]["reportId"] == demo["report_id"]
+    assert wf["stage4"]["reportConfig"] is None
+    assert wf["stage4"]["configFingerprint"] == wf["stage4"]["appliedFingerprint"] is not None
     report = (await client.get(f"/api/reports/{demo['report_id']}")).json()
     assert report["run_id"] == run["id"]
     assert report["markdown"].strip()

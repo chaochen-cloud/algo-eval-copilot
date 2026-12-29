@@ -367,7 +367,7 @@ export default function App() {
     setRuns([]);
     setRightTab("business");
     setMainView("workflow");
-    toast("success", `项目「${created.name}」已创建，已进入引导工作流：从阶段 1 导入原始数据开始`);
+    toast("success", `项目「${created.name}」已创建，已进入引导工作流：从阶段 1 导入评测种子开始`);
   };
 
   const handleEditStage = (stage: number) => {

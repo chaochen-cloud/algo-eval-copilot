@@ -200,6 +200,7 @@ export const api = {
     baseline_run_id?: string | null;
     title?: string | null;
     session_id?: string | null;
+    config?: Record<string, any> | null;
   }) => request<ReportInfo>("/reports", { method: "POST", body: JSON.stringify(payload) }),
 
   // demo

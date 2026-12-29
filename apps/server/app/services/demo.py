@@ -1208,12 +1208,19 @@ async def _execute_workflow_demo_run(
         return run_id, report.id
 
 
+def _workflow_judge_job_id(wf: dict[str, Any]) -> str | None:
+    judge_jobs = (wf.get("stage3") or {}).get("judgeJobs") or []
+    if judge_jobs:
+        return judge_jobs[0].get("jobId")
+    return (wf.get("stage2") or {}).get("judgeJobId")
+
+
 def _workflow_demo_payload(db, project: Project, created: bool) -> dict[str, Any]:
     wf = project.workflow or {}
     dataset = db.get(Dataset, wf["datasetId"])
     asset = db.get(DataAsset, wf["assetId"])
     gen_job = db.get(AnnotationJob, wf["stage2"]["jobId"])
-    judge_job = db.get(AnnotationJob, wf["stage2"]["judgeJobId"])
+    judge_job = db.get(AnnotationJob, _workflow_judge_job_id(wf))
     run = db.get(EvalRun, wf["stage3"]["runId"])
     assert dataset is not None and asset is not None and gen_job is not None and judge_job is not None and run is not None
     return {
@@ -1229,15 +1236,16 @@ async def seed_workflow_demo() -> dict[str, Any]:
             project = db.get(Project, WORKFLOW_DEMO_ID)
             if project is not None and (project.workflow or {}).get("stage") == 4:
                 wf = project.workflow
+                judge_job_id = _workflow_judge_job_id(wf)
                 complete = (
                     wf.get("assetId") and wf.get("datasetId") and wf.get("stage2", {}).get("jobId")
-                    and wf.get("stage2", {}).get("judgeJobId") and wf.get("stage3", {}).get("runId")
+                    and judge_job_id and wf.get("stage3", {}).get("runId")
                     and wf.get("stage4", {}).get("reportId")
                     and all(db.get(model, wf[key]) is not None for model, key in (
                         (DataAsset, "assetId"), (Dataset, "datasetId"),
                     ))
                     and db.get(AnnotationJob, wf["stage2"]["jobId"]) is not None
-                    and db.get(AnnotationJob, wf["stage2"]["judgeJobId"]) is not None
+                    and db.get(AnnotationJob, judge_job_id) is not None
                     and db.get(EvalRun, wf["stage3"]["runId"]) is not None
                     and db.get(Report, wf["stage4"]["reportId"]) is not None
                 )
@@ -1269,24 +1277,27 @@ async def seed_workflow_demo() -> dict[str, Any]:
             judge_job = db.get(AnnotationJob, judge_job_id)
             gen_rs = db.get(ResultSet, gen_rs_id)
             assert project is not None and dataset is not None and gen_job is not None and judge_job is not None and gen_rs is not None
-            stage2_config = {"mode": "generate", "output_schema": WORKFLOW_GENERATE_SCHEMA}
+            stage2_config = {"mode": "generate", "output_schema": WORKFLOW_GENERATE_SCHEMA, "simulated": True}
             fp2 = _stable_fingerprint(stage2_config)
             combination = {"dimensions": dims}
-            fp3 = _stable_fingerprint({"metricSpecs": [], "combination": combination, "sliceFields": ["topic"]})
+            judge_jobs = [{"jobId": judge_job_id, "resultSetId": judge_rs_id}]
+            fp3 = _stable_fingerprint({"metricSpecs": [], "combination": combination, "sliceFields": ["topic"], "judgeJobs": [judge_job_id]})
+            fp4 = _stable_fingerprint(None)
             project.combination_defaults = dims
             project.workflow = {
                 "version": 1, "stage": 4,
                 "assetId": asset_id, "datasetId": dataset_id, "datasetChecksum": dataset.checksum,
                 "stage2": {
                     "kind": "generate", "resultSetId": gen_rs_id, "jobId": gen_job_id,
-                    "annotationRevision": gen_job.revision, "judgeJobId": judge_job_id, "judgeResultSetId": judge_rs_id,
+                    "annotationRevision": gen_job.revision,
                     "name": gen_rs.name, "config": stage2_config, "configFingerprint": fp2, "appliedFingerprint": fp2,
                 },
                 "stage3": {
                     "runId": run_id, "combination": combination, "revisionSnapshot": {judge_job_id: judge_job.revision},
-                    "sliceFields": ["topic"], "metricSpecs": [], "configFingerprint": fp3, "appliedFingerprint": fp3,
+                    "sliceFields": ["topic"], "metricSpecs": [], "judgeJobs": judge_jobs,
+                    "configFingerprint": fp3, "appliedFingerprint": fp3,
                 },
-                "stage4": {"reportId": report_id},
+                "stage4": {"reportId": report_id, "reportConfig": None, "configFingerprint": fp4, "appliedFingerprint": fp4},
                 "updatedAt": iso(now_utc()),
             }
             db.commit()

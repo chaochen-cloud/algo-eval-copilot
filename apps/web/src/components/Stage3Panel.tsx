@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Play, Save } from "lucide-react";
+import { ChevronRight, Play, Save } from "lucide-react";
 import { api } from "../api";
-import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet } from "../types";
-import { stage3Fingerprint } from "../workflow";
+import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet, Stage3JudgeJob } from "../types";
+import { latestDerivedId, pollJob, stage3Fingerprint } from "../workflow";
 import type { Stage3Config } from "../useWorkflow";
+import { AnnotationStagePanel } from "./AnnotationJobModal";
 import {
   CombinationForm, MetricFormFields, dimensionsToPayload, draftsFromPlan,
   metricFormFromSpecs, metricFormToSpecs, newDimension, jobForResultSet,
@@ -13,7 +14,7 @@ import { ErrorBox, Field, InfoBox, Spinner } from "./ui";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export default function Stage3Panel({ project, dataset, resultSets, annotationJobs, resultSetId, onDone, onRefresh, initialStage3, onSaveConfig }: {
+export default function Stage3Panel({ project, dataset, resultSets, annotationJobs, resultSetId, onDone, onRefresh, initialStage3, initialStage2, onSaveConfig }: {
   project: Project;
   dataset: Dataset;
   resultSets: ResultSet[];
@@ -22,6 +23,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
   onDone: (stage3: Record<string, any>, run: EvalRun) => void;
   onRefresh: () => void;
   initialStage3?: Record<string, any> | null;
+  initialStage2?: Record<string, any> | null;
   onSaveConfig?: (config: Stage3Config) => Promise<void> | void;
 }) {
   const requiresCombination = dataset.reference_policy === "optional" || project.task_type === "structured";
@@ -37,12 +39,25 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
   const resultMetaFields = (resultSets.find((r) => r.id === resultSetId)?.provider_config?.metadata_fields as string[] | undefined) || [];
   const availableSlices = Array.from(new Set([...(dataset.metadata_available || []), ...resultMetaFields]));
   const [sliceFields, setSliceFields] = useState<string[]>(initialStage3?.sliceFields ?? project.slice_fields ?? []);
+  const [judgeJobIds, setJudgeJobIds] = useState<string[]>(() => {
+    const ids = ((initialStage3?.judgeJobs as Stage3JudgeJob[] | null | undefined) ?? []).map((j) => j.jobId);
+    if (ids.length) return ids;
+    return initialStage2?.judgeJobId ? [initialStage2.judgeJobId] : [];
+  });
+  const [judgeOpen, setJudgeOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sourceOptions = resultSets.filter((rs) => rs.status === "ready");
+  const judgeOptions = annotationJobs.filter((j) => j.mode === "judge");
 
   const toggleSlice = (field: string) => setSliceFields((prev) => prev.includes(field) ? prev.filter((f) => f !== field) : [...prev, field]);
+  const toggleJudgeJob = (jobId: string) => setJudgeJobIds((prev) => prev.includes(jobId) ? prev.filter((id) => id !== jobId) : [...prev, jobId]);
+
+  const judgeJobsPayload = (): Stage3JudgeJob[] => judgeJobIds.map((jobId) => {
+    const job = annotationJobs.find((j) => j.id === jobId);
+    return { jobId, resultSetId: (job && latestDerivedId(job)) || null };
+  });
 
   const buildPayload = () => {
     const specs = isCombination ? [] : metricFormToSpecs(project.task_type, metricForm);
@@ -62,7 +77,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
     }
     setSavingConfig(true);
     try {
-      await onSaveConfig({ metricSpecs: payload.specs, combination: payload.combination ?? null, sliceFields });
+      await onSaveConfig({ metricSpecs: payload.specs, combination: payload.combination ?? null, sliceFields, judgeJobs: judgeJobIds.length ? judgeJobsPayload() : null });
     } catch (err: any) {
       setError(err?.message || "保存配置失败");
     } finally {
@@ -79,9 +94,29 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
       setError(err?.message || "指标配置无效");
       return;
     }
-    const { specs, combination } = payload;
+    const { specs } = payload;
+    let combination = payload.combination;
     setBusy(true);
     try {
+      const executedJudgeJobs: Stage3JudgeJob[] = [];
+      const updatedJobs = new Map<string, AnnotationJob>();
+      for (const jobId of judgeJobIds) {
+        await api.runAnnotation(jobId);
+        const job = await pollJob(jobId);
+        updatedJobs.set(jobId, job);
+        executedJudgeJobs.push({ jobId, resultSetId: latestDerivedId(job) ?? null });
+      }
+      if (combination) {
+        combination = {
+          dimensions: combination.dimensions.map((dim: any) => {
+            if (!dim.annotation_source) return dim;
+            const job = jobForResultSet(annotationJobs, dim.annotation_source);
+            const updated = job ? updatedJobs.get(job.id) : undefined;
+            const derived = updated ? latestDerivedId(updated) : undefined;
+            return derived ? { ...dim, annotation_source: derived } : dim;
+          }),
+        };
+      }
       const run = await api.createRun({
         project_id: project.id, dataset_id: dataset.id, result_set_id: resultSetId,
         name: "引导评测", metric_specs: specs, combination,
@@ -94,19 +129,21 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
       }
       if (current.status !== "completed") throw new Error(current.error || "评测运行失败");
       const revisionSnapshot: Record<string, number> = {};
+      for (const [jobId, job] of updatedJobs) revisionSnapshot[jobId] = job.revision;
       if (combination) {
         for (const dim of combination.dimensions) {
           if (dim.annotation_source) {
             const job = jobForResultSet(annotationJobs, dim.annotation_source);
-            if (job) revisionSnapshot[job.id] = job.revision;
+            if (job) revisionSnapshot[job.id] = updatedJobs.get(job.id)?.revision ?? job.revision;
           }
         }
       }
-      const fingerprint = stage3Fingerprint({ metricSpecs: specs, combination: combination ?? null, sliceFields });
-      onDone({ runId: current.id, combination: combination || null, revisionSnapshot, sliceFields, metricSpecs: specs, configFingerprint: fingerprint, appliedFingerprint: fingerprint }, current);
+      const judgeJobs = executedJudgeJobs.length ? executedJudgeJobs : null;
+      const fingerprint = stage3Fingerprint({ metricSpecs: specs, combination: combination ?? null, sliceFields, judgeJobs });
+      onDone({ runId: current.id, combination: combination || null, revisionSnapshot, sliceFields, metricSpecs: specs, judgeJobs, configFingerprint: fingerprint, appliedFingerprint: fingerprint }, current);
       onRefresh();
     } catch (err: any) {
-      setError(err?.message || "发起评测失败");
+      setError(err?.message || "发起执行失败");
     } finally {
       setBusy(false);
     }
@@ -114,6 +151,31 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
 
   return (
     <div className="form-stack">
+      <div className="detail-card form-stack">
+        <button type="button" className="stage-config-toggle" onClick={() => setJudgeOpen((open) => !open)}>
+          <ChevronRight size={14} className={`stage-config-chevron ${judgeOpen ? "open" : ""}`} />
+          <span className="stage-config-name">Agent 评判作业{judgeJobIds.length ? ` · 已选 ${judgeJobIds.length}` : ""}</span>
+        </button>
+        {judgeOpen && (
+          <div className="form-stack">
+            <InfoBox>在此创建 / 运行 judge 评判作业并勾选参与执行的作业。「发起执行」会先顺序运行选中的评判作业，再发起组合统计；组合维度的标注来源自动指向最新派生集。</InfoBox>
+            <div className="field">
+              <span className="field-label">参与执行的评判作业</span>
+              {judgeOptions.length > 0 ? (
+                <div className="chip-select">
+                  {judgeOptions.map((job) => (
+                    <button key={job.id} type="button" className={`select-chip ${judgeJobIds.includes(job.id) ? "active" : ""}`} onClick={() => toggleJudgeJob(job.id)} disabled={busy || savingConfig}>
+                      {job.name} · 修订 {job.revision}
+                    </button>
+                  ))}
+                </div>
+              ) : <div className="field-hint">还没有 judge 评判作业，可在下方创建。</div>}
+            </div>
+            <AnnotationStagePanel project={project} dataset={dataset} resultSets={sourceOptions} onChanged={onRefresh} />
+          </div>
+        )}
+      </div>
+
       <div className="field">
         <span className="field-label">评测模式</span>
         <div className="segmented">
@@ -128,6 +190,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
           task={project.task_type} specs={project.metric_specs} drafts={dimensions} onChange={setDimensions}
           onAdd={() => { setDimensions((prev) => [...prev, newDimension(project.task_type, project.metric_specs, nextId)]); setNextId((n) => n + 1); }}
           metadataFields={availableSlices} disabled={busy || savingConfig} sourceOptions={sourceOptions} annotationJobs={annotationJobs}
+          onCreateJob={() => setJudgeOpen(true)}
         />
       ) : (
         <div className="field"><span className="field-label">评测指标</span><MetricFormFields task={project.task_type} value={metricForm} onChange={setMetricForm} /></div>
@@ -152,10 +215,10 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
           </button>
         )}
         <button className="btn btn-primary btn-sm" onClick={() => void run()} disabled={busy || savingConfig}>
-          {busy ? <Spinner size={14} /> : <Play size={14} />} {busy ? "正在评测…" : "发起评测"}
+          {busy ? <Spinner size={14} /> : <Play size={14} />} {busy ? "正在执行评判与评测…" : "发起执行"}
         </button>
       </div>
-      {onSaveConfig && <span className="field-hint">保存配置只记录设置，不发起评测；与已执行配置不同时本阶段及报告标记 stale，需手动重跑。</span>}
+      {onSaveConfig && <span className="field-hint">保存配置只记录设置，不发起执行；与已执行配置不同时本阶段及报告标记 stale，需手动重跑。</span>}
     </div>
   );
 }

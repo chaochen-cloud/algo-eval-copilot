@@ -1387,6 +1387,7 @@ async def create_report(payload: ReportCreate, db: DbSession = Depends(get_db)):
             comparison=comparison,
             title=payload.title,
             session_id=payload.session_id,
+            config=payload.config,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

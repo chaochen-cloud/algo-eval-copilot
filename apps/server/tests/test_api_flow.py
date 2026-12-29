@@ -1159,3 +1159,44 @@ async def test_combination_demo_seed_is_idempotent_and_model_free(client, monkey
     assert reused["project"]["id"] == demo["project"]["id"]
     assert reused["run"]["id"] == run["id"]
     assert reused["report_id"] == demo["report_id"]
+
+
+async def test_report_config_gates_sections_and_filters_metrics(client):
+    project = await create_project(client, name="报告配置项目")
+    pid = project["id"]
+    dataset = await upload_csv_dataset(client, pid)
+    rs = await upload_result(
+        client, pid, dataset["id"],
+        [
+            {"sample_id": "s1", "prediction": "a"},
+            {"sample_id": "s2", "prediction": "a"},
+            {"sample_id": "s3", "prediction": "a"},
+            {"sample_id": "s4", "prediction": "b"},
+        ],
+        name="报告配置预测",
+    )
+    resp = await client.post("/api/runs", json={
+        "project_id": pid, "dataset_id": dataset["id"], "result_set_id": rs["id"],
+        "name": "报告配置运行", "metric_specs": [{"type": "classification", "params": {"average": "macro"}}],
+        "slice_fields": ["channel"],
+    })
+    assert resp.status_code == 201, resp.text
+    run = await wait_run(client, resp.json()["id"])
+    assert run["status"] == "completed", run
+
+    default_report = (await client.post("/api/reports", json={"project_id": pid, "run_id": run["id"]})).json()
+    assert "## 基本信息" in default_report["markdown"]
+    assert "## 分桶指标" in default_report["markdown"]
+    assert "`f1`" in default_report["markdown"]
+
+    cfg = {"sections": {"slices": False, "basic": False}, "metrics": ["accuracy"], "sliceFields": None, "sampleLimit": 5}
+    resp = await client.post("/api/reports", json={"project_id": pid, "run_id": run["id"], "config": cfg})
+    assert resp.status_code == 201, resp.text
+    report = resp.json()
+    markdown = report["markdown"]
+    assert "## 分桶指标" not in markdown
+    assert "## 基本信息" not in markdown
+    assert "## 指标总览" in markdown and "`accuracy`" in markdown
+    assert "`f1`" not in markdown
+    bundle = zipfile.ZipFile(io.BytesIO((await client.get(report["download_url"])).content))
+    assert json.loads(bundle.read("report.json"))["meta"]["config"] == cfg

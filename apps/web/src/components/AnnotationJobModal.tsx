@@ -8,20 +8,21 @@ import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusPill } from "./ui";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, onClose, initialJobId }: {
+export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, onClose, initialJobId, modeLock }: {
   project: Project;
   dataset: Dataset;
   resultSets: ResultSet[];
   onChanged?: () => void;
   onClose?: () => void;
   initialJobId?: string | null;
+  modeLock?: "generate";
 }) {
   const [jobs, setJobs] = useState<AnnotationJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [annotator, setAnnotator] = useState<"agent" | "human">("agent");
-  const [mode, setMode] = useState<"judge" | "generate">("judge");
+  const [mode, setMode] = useState<"judge" | "generate">(modeLock === "generate" ? "generate" : "judge");
   const [rubric, setRubric] = useState("");
   const [schemaText, setSchemaText] = useState('{\n  "title": "string",\n  "quantity": "integer"\n}');
   const [version, setVersion] = useState("v1");
@@ -35,7 +36,7 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
   const importRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const prefilledJobRef = useRef<string | null>(null);
 
-  const effectiveMode = annotator === "human" ? "judge" : mode;
+  const effectiveMode = modeLock === "generate" ? "generate" : annotator === "human" ? "judge" : mode;
 
   const prefillFromJob = (list: AnnotationJob[]) => {
     if (!initialJobId || prefilledJobRef.current === initialJobId) return;
@@ -43,8 +44,8 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
     if (!job) return;
     prefilledJobRef.current = initialJobId;
     setName(job.name);
-    setAnnotator(job.annotator_type === "human" ? "human" : "agent");
-    setMode(job.mode === "generate" ? "generate" : "judge");
+    setAnnotator(modeLock === "generate" ? "agent" : job.annotator_type === "human" ? "human" : "agent");
+    setMode(modeLock === "generate" ? "generate" : job.mode === "generate" ? "generate" : "judge");
     setRubric(job.rubric || "");
     setVersion(job.rule_version || "v1");
     setMin(String(job.min_score ?? 0));
@@ -145,14 +146,16 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
         <div className="detail-section-title">新建标注作业</div>
         <div className="form-grid two">
           <Field label="作业名称" required><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：清晰性标注" disabled={creating} /></Field>
-          <Field label="标注者">
-            <div className="segmented">
-              <button type="button" className={annotator === "agent" ? "active" : ""} onClick={() => setAnnotator("agent")} disabled={creating}>Agent（Qoder）</button>
-              <button type="button" className={annotator === "human" ? "active" : ""} onClick={() => { setAnnotator("human"); setMode("judge"); }} disabled={creating}>Human（导入）</button>
-            </div>
-          </Field>
+          {!modeLock && (
+            <Field label="标注者">
+              <div className="segmented">
+                <button type="button" className={annotator === "agent" ? "active" : ""} onClick={() => setAnnotator("agent")} disabled={creating}>Agent（Qoder）</button>
+                <button type="button" className={annotator === "human" ? "active" : ""} onClick={() => { setAnnotator("human"); setMode("judge"); }} disabled={creating}>Human（导入）</button>
+              </div>
+            </Field>
+          )}
         </div>
-        {annotator === "agent" && (
+        {annotator === "agent" && !modeLock && (
           <Field label="模式" hint="judge 评判标注产出评分派生集；generate 按 output_schema 生产结构化预测派生集。">
             <div className="segmented">
               <button type="button" className={mode === "judge" ? "active" : ""} onClick={() => setMode("judge")} disabled={creating}>judge 评判</button>
