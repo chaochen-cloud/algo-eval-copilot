@@ -1,8 +1,7 @@
 import { useRef, useState } from "react";
-import { FileUp, Globe, Play, Save, Terminal } from "lucide-react";
+import { FileUp, Globe, Save, Terminal } from "lucide-react";
 import { api } from "../api";
 import type { AnnotationJob, Dataset, Project, ResultSet } from "../types";
-import { AnnotationStagePanel } from "./AnnotationJobModal";
 import ResultBrowser from "./ResultBrowser";
 import { ErrorBox, Field, InfoBox, Spinner } from "./ui";
 
@@ -18,13 +17,12 @@ async function pollResult(rsId: string): Promise<ResultSet> {
   return rs;
 }
 
-type Stage2Kind = "existing" | "upload" | "http" | "command" | "agent";
+type Stage2Kind = "existing" | "upload" | "http" | "command";
 
-export default function Stage2Panel({ project, dataset, datasets, resultSets, annotationJobs, onPick, onRefresh, initial, onSaveConfig, sessionId }: {
+export default function Stage2Panel({ project, dataset, datasets, annotationJobs, onPick, onRefresh, initial, onSaveConfig, sessionId }: {
   project: Project;
   dataset: Dataset;
   datasets?: Dataset[];
-  resultSets: ResultSet[];
   annotationJobs: AnnotationJob[];
   onPick: (stage2: Record<string, any>) => void;
   onRefresh: () => void;
@@ -32,8 +30,7 @@ export default function Stage2Panel({ project, dataset, datasets, resultSets, an
   onSaveConfig?: (config: Record<string, any>) => Promise<void> | void;
   sessionId?: string | null;
 }) {
-  const initialKind: Stage2Kind = initial?.kind === "generate" || initial?.kind === "judge" ? "agent"
-    : initial?.kind === "existing" ? "existing"
+  const initialKind: Stage2Kind = initial?.kind === "generate" || initial?.kind === "judge" || initial?.kind === "existing" ? "existing"
     : initial?.kind === "http" ? "http"
     : initial?.kind === "command" ? "command" : "upload";
   const [kind, setKind] = useState<Stage2Kind>(initialKind);
@@ -64,10 +61,7 @@ export default function Stage2Panel({ project, dataset, datasets, resultSets, an
   const [busy, setBusy] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [derivedId, setDerivedId] = useState(initialKind === "agent" ? initial?.resultSetId || "" : "");
 
-  const readyResults = resultSets.filter((rs) => rs.status === "ready");
-  const derivedResults = readyResults.filter((rs) => rs.provider_type === "annotation" || rs.provider_type === "generation");
   const sid = sessionId || undefined;
 
   const pickExisting = (rs: ResultSet) => {
@@ -210,13 +204,6 @@ export default function Stage2Panel({ project, dataset, datasets, resultSets, an
     }
   };
 
-  const pickDerived = () => {
-    const rs = derivedResults.find((r) => r.id === derivedId);
-    if (!rs) { setError("请选择一个派生结果集（先运行下方作业）"); return; }
-    const job = annotationJobs.find((j) => j.revisions.some((rev) => rev.result_set_id === rs.id));
-    onPick({ kind: rs.provider_type === "generation" ? "generate" : "judge", resultSetId: rs.id, jobId: job?.id || null, annotationRevision: job?.revision ?? null, name: rs.name });
-  };
-
   return (
     <div className="form-stack">
       <div className="field">
@@ -228,7 +215,6 @@ export default function Stage2Panel({ project, dataset, datasets, resultSets, an
             <button type="button" className={kind === "command" ? "active" : ""} onClick={() => setKind("command")}><Terminal size={14} /> 本机命令</button>
           )}
           <button type="button" className={kind === "existing" ? "active" : ""} onClick={() => setKind("existing")}>已有结果集</button>
-          <button type="button" className={kind === "agent" ? "active" : ""} onClick={() => setKind("agent")}><Play size={14} /> 模拟被测系统（演示）</button>
         </div>
         {project.task_type === "agent" && <span className="field-hint">Agent（离线）任务仅上传轨迹快照，不执行或重放工具。</span>}
       </div>
@@ -326,20 +312,6 @@ export default function Stage2Panel({ project, dataset, datasets, resultSets, an
           </div>
           <Field label="额外环境变量（JSON 对象）"><input className="input mono-input" value={cmdEnvText} onChange={(e) => setCmdEnvText(e.target.value)} disabled={busy} spellCheck={false} /></Field>
           <div className="modal-actions"><button className="btn btn-primary btn-sm" onClick={() => void doCommand()} disabled={busy || !command.trim()}>{busy ? <Spinner size={14} /> : <Terminal size={14} />} 执行命令并用作待评数据</button></div>
-        </div>
-      )}
-
-      {kind === "agent" && (
-        <div className="form-stack">
-          <InfoBox>模拟被测系统输出（演示用，不调用真实系统）：创建并运行 generate 生成作业得到派生结果集，选为待评数据。评判（judge）作业已移至阶段 3「评测配置」；已有 judge 派生集可经「已有结果集」选用。</InfoBox>
-          <AnnotationStagePanel project={project} dataset={dataset} resultSets={readyResults} onChanged={onRefresh} initialJobId={initial?.jobId} modeLock="generate" />
-          <Field label="选择派生结果集">
-            <select className="select" value={derivedId} onChange={(e) => setDerivedId(e.target.value)}>
-              <option value="">选择派生结果集</option>
-              {derivedResults.map((rs) => <option key={rs.id} value={rs.id}>{rs.name} · {rs.provider_type} · 修订 {rs.annotation_revision ?? "—"}</option>)}
-            </select>
-          </Field>
-          <div className="modal-actions"><button className="btn btn-primary btn-sm" onClick={pickDerived} disabled={!derivedId}>用作待评结果</button></div>
         </div>
       )}
 

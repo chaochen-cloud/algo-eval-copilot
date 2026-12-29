@@ -116,7 +116,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
       {activeStage === 2 && (
         dataset ? (
           busy === "stage2" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> :
-          <Stage2Panel project={project} dataset={dataset} datasets={datasets} resultSets={resultSets} annotationJobs={annotationJobs} sessionId={sessionId} onPick={(s2) => void onStage2(s2)} onRefresh={() => void onRefresh()} />
+          <Stage2Panel project={project} dataset={dataset} datasets={datasets} annotationJobs={annotationJobs} sessionId={sessionId} initial={workflow.stage2} onSaveConfig={wf.saveStage2Config} onPick={(s2) => void onStage2(s2)} onRefresh={() => void onRefresh()} />
         ) : <InfoBox>请先在阶段 1 导入或选用数据集。</InfoBox>
       )}
 
