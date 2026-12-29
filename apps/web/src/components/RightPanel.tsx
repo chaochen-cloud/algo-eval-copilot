@@ -39,12 +39,7 @@ import {
   type MetricFormState,
 } from "./MetricConfig";
 import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusDot, StatusPill } from "./ui";
-import AssetWizardModal, { AssetStagePanel } from "./AssetWizardModal";
-import ProjectCreateForm from "./ProjectCreateForm";
-import Stage2Panel from "./Stage2Panel";
-import Stage3Panel from "./Stage3Panel";
-import Stage4ConfigPanel from "./Stage4ConfigPanel";
-import { useWorkflow } from "../useWorkflow";
+import AssetWizardModal from "./AssetWizardModal";
 
 function FromAssetModal({ project, asset, onClose, onCreated }: { project: Project; asset: DataAsset; onClose: () => void; onCreated: (dataset: Dataset) => void }) {
   const [name, setName] = useState(asset.name);
@@ -92,7 +87,6 @@ function FromAssetModal({ project, asset, onClose, onCreated }: { project: Proje
 interface RightPanelProps {
   tab: "agent" | "business";
   onTabChange: (tab: "agent" | "business") => void;
-  focusStage?: { stage: number; seq: number } | null;
   project: Project | null;
   agents: AgentProfile[];
   onAgentsChange: (agents: AgentProfile[]) => void;
@@ -397,161 +391,12 @@ function AgentTab({
   );
 }
 
-const STAGE_CONFIG_STAGES = [
-  { n: 1, title: "评测种子" },
-  { n: 2, title: "评测数据" },
-  { n: 3, title: "评测配置" },
-  { n: 4, title: "汇总报告" },
-] as const;
-
-function StageConfigSection({ project, datasets, resultSets, annotationJobs, runs, focusStage, onRefreshProjectData, onOpenReport, onToast, onCreateProject, createProjectSignal, sessionId }: {
-  project: Project;
-  datasets: Dataset[];
-  resultSets: ResultSet[];
-  annotationJobs: AnnotationJob[];
-  runs: EvalRun[];
-  focusStage?: { stage: number; seq: number } | null;
-  onRefreshProjectData: () => Promise<void>;
-  onOpenReport: (payload: { runId: string; reportId: string }) => void;
-  onToast: (kind: "info" | "success" | "error", text: string) => void;
-  onCreateProject?: (project: Project) => void;
-  createProjectSignal?: number;
-  sessionId?: string | null;
-}) {
-  const wf = useWorkflow({ project, datasets, resultSets, annotationJobs, runs, onRefresh: onRefreshProjectData, onToast });
-  const { workflow, stale, busy, error } = wf;
-  const [openStage, setOpenStage] = useState<number | null>(focusStage?.stage ?? null);
-  const [showCreateProject, setShowCreateProject] = useState(false);
-  const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
-  const dataset = datasets.find((d) => d.id === workflow.datasetId) || null;
-
-  useEffect(() => {
-    if (!focusStage) return;
-    setOpenStage(focusStage.stage);
-    cardRefs.current[focusStage.stage]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [focusStage?.seq]);
-
-  useEffect(() => {
-    if (!createProjectSignal) return;
-    setOpenStage(1);
-    setShowCreateProject(true);
-    cardRefs.current[1]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [createProjectSignal]);
-
-  const configured = (n: number) =>
-    n === 1 ? !!workflow.datasetId
-      : n === 2 ? !!workflow.stage2
-        : n === 3 ? !!workflow.stage3
-          : !!workflow.stage4?.reportId;
-
-  return (
-    <section className="panel-section">
-      <div className="section-head">
-        <div>
-          <div className="section-title">阶段配置</div>
-          <div className="section-desc">回改引导工作流各阶段设置。保存只记录配置；与已执行配置不同时下游标记 stale，需手动重跑。</div>
-        </div>
-      </div>
-      {error && <ErrorBox>{error}</ErrorBox>}
-      <div className="stage-config-list">
-        {STAGE_CONFIG_STAGES.map((s) => (
-          <div key={s.n} className={`stage-config-card ${stale[s.n as 1 | 2 | 3 | 4] ? "stale" : ""}`} ref={(el) => { cardRefs.current[s.n] = el; }}>
-            <div className="stage-config-head">
-              <button type="button" className="stage-config-toggle" onClick={() => setOpenStage(openStage === s.n ? null : s.n)}>
-                <ChevronRight size={14} className={`stage-config-chevron ${openStage === s.n ? "open" : ""}`} />
-                <span className="stage-config-name">阶段 {s.n} · {s.title}</span>
-                {!!workflow.stage && workflow.stage >= s.n && <Check size={13} className="stage-config-done" />}
-                {!configured(s.n) && <span className="mini-tag">未配置</span>}
-                {stale[s.n as 1 | 2 | 3 | 4] && <span className="stage-config-stale-badge">stale</span>}
-              </button>
-              {stale[s.n as 1 | 2 | 3 | 4] && (
-                <button className="mini-btn" onClick={() => void wf.rerun(s.n)} disabled={!!busy} title="按已保存配置重跑此阶段及下游">
-                  {busy === `rerun-${s.n}` ? <Spinner size={12} /> : <RefreshCw size={12} />} 重跑此阶段及下游
-                </button>
-              )}
-            </div>
-            {openStage === s.n && (
-              <div className="stage-config-body">
-                {s.n === 1 && (
-                  <div className="form-stack">
-                    {onCreateProject && (
-                      <div className="detail-card form-stack">
-                        <button type="button" className="stage-config-toggle" onClick={() => setShowCreateProject((v) => !v)}>
-                          <ChevronRight size={14} className={`stage-config-chevron ${showCreateProject ? "open" : ""}`} />
-                          <span className="stage-config-name">新建项目</span>
-                        </button>
-                        {showCreateProject && (
-                          <ProjectCreateForm onCreated={onCreateProject} onCancel={() => setShowCreateProject(false)} />
-                        )}
-                      </div>
-                    )}
-                    {dataset ? (
-                      <InfoBox>当前数据集：{dataset.name}（{dataset.row_count} 行{workflow.assetId ? ` · 资产 ${workflow.assetId}` : ""}）。重新导入资产会创建新数据集并标记下游 stale。</InfoBox>
-                    ) : (
-                      <InfoBox>尚未配置：导入资产并引用为数据集，或在下方「数据资产 / 数据集」操作后到主视图工作流引用。</InfoBox>
-                    )}
-                    {busy === "stage1" ? <div className="loading-row"><Spinner size={16} /> 正在引用资产…</div> : <AssetStagePanel onCreated={(asset) => void wf.onAssetCreated(asset)} />}
-                  </div>
-                )}
-                {s.n === 2 && (
-                  dataset ? (
-                    busy === "stage2" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> : (
-                      <Stage2Panel
-                        project={project} dataset={dataset} datasets={datasets} resultSets={resultSets} annotationJobs={annotationJobs}
-                        initial={workflow.stage2} onSaveConfig={wf.saveStage2Config} sessionId={sessionId}
-                        onPick={(s2) => void wf.onStage2(s2)} onRefresh={() => void onRefreshProjectData()}
-                      />
-                    )
-                  ) : <InfoBox>未配置：请先在阶段 1 导入资产并引用为数据集。</InfoBox>
-                )}
-                {s.n === 3 && (
-                  dataset && workflow.stage2?.resultSetId ? (
-                    busy === "stage3" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> : (
-                      <Stage3Panel
-                        project={project} dataset={dataset} resultSets={resultSets} annotationJobs={annotationJobs}
-                        resultSetId={workflow.stage2.resultSetId} initialStage3={workflow.stage3} initialStage2={workflow.stage2} onSaveConfig={wf.saveStage3Config} sessionId={sessionId}
-                        onDone={(s3) => void wf.onStage3(s3)} onRefresh={() => void onRefreshProjectData()}
-                      />
-                    )
-                  ) : <InfoBox>未配置：请先在阶段 2 产出待评结果集。</InfoBox>
-                )}
-                {s.n === 4 && (
-                  workflow.stage3?.runId ? (
-                    <div className="form-stack">
-                      <div className="combination-toolbar">
-                        <span className="detail-note">评测运行 {workflow.stage3.runId}{workflow.stage4?.reportId ? ` · 报告 ${workflow.stage4.reportId}` : " · 尚未生成报告"}</span>
-                        <div className="report-toolbar-actions">
-                          <button className="btn btn-primary btn-sm" onClick={() => void wf.generateReport()} disabled={!!busy}>
-                            {busy === "stage4" ? <Spinner size={13} /> : <FileText size={13} />} 生成报告
-                          </button>
-                          {workflow.stage4?.reportId && (
-                            <button className="btn btn-outline btn-sm" onClick={() => onOpenReport({ runId: workflow.stage3!.runId!, reportId: workflow.stage4!.reportId! })}>
-                              <FileText size={13} /> 查看报告
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      {stale[4] && <InfoBox>上游已变化（stale），建议重跑后重新生成报告。</InfoBox>}
-                      <Stage4ConfigPanel run={runs.find((r) => r.id === workflow.stage3!.runId) ?? null} initial={workflow.stage4?.reportConfig} onSave={wf.saveStage4Config} saving={busy === "save-stage4"} />
-                    </div>
-                  ) : <InfoBox>未配置：请先在阶段 3 发起执行。</InfoBox>
-                )}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
 function BusinessTab({
   project,
   datasets,
   runs,
   resultSets,
   annotationJobs,
-  focusStage,
   onPreviewDataset,
   onOpenRun,
   onOpenReport,
@@ -568,7 +413,6 @@ function BusinessTab({
   runs: EvalRun[];
   resultSets: ResultSet[];
   annotationJobs: AnnotationJob[];
-  focusStage?: { stage: number; seq: number } | null;
   onPreviewDataset: (id: string) => void;
   onOpenRun: (id: string) => void;
   onOpenReport: (payload: { runId: string; reportId: string }) => void;
@@ -757,21 +601,6 @@ function BusinessTab({
           </div>
         </div>
       </section>
-
-      <StageConfigSection
-        project={project}
-        datasets={datasets}
-        resultSets={resultSets}
-        annotationJobs={annotationJobs}
-        runs={runs}
-        focusStage={focusStage}
-        onRefreshProjectData={onRefreshProjectData}
-        onOpenReport={onOpenReport}
-        onToast={onToast}
-        onCreateProject={onCreateProject}
-        createProjectSignal={createProjectSignal}
-        sessionId={sessionId}
-      />
 
       <section className="panel-section">
         <div className="section-head">
@@ -984,7 +813,6 @@ export default function RightPanel(props: RightPanelProps) {
           runs={props.runs}
           resultSets={props.resultSets}
           annotationJobs={props.annotationJobs}
-          focusStage={props.focusStage}
           onPreviewDataset={props.onPreviewDataset}
           onOpenRun={props.onOpenRun}
           onOpenReport={props.onOpenReport}

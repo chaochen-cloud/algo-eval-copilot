@@ -356,8 +356,7 @@ export default function App() {
   };
 
   const handleEditStage = (stage: number) => {
-    setRightTab("business");
-    setRightOpen(true);
+    setMainView("workflow");
     setStageFocus({ stage, seq: Date.now() });
   };
 
@@ -617,7 +616,7 @@ export default function App() {
                 onRefresh={refreshProjectData}
                 onOpenReport={openReport}
                 onToast={toast}
-                onEditStage={handleEditStage}
+                focusStage={stageFocus}
                 onCreateProject={handleProjectCreated}
                 createProjectSignal={createProjectSeq}
                 sessionId={sessionDetail?.id ?? null}
@@ -661,7 +660,6 @@ export default function App() {
           <RightPanel
             tab={rightTab}
             onTabChange={setRightTab}
-            focusStage={stageFocus}
             project={project}
             agents={agents}
             onAgentsChange={handleAgentsChange}

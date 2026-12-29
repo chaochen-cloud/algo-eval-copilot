@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronRight, FileText, Play, RefreshCw, Settings2 } from "lucide-react";
+import { Check, ChevronRight, FileText, Play, RefreshCw } from "lucide-react";
 import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet } from "../types";
 import { useWorkflow } from "../useWorkflow";
 import { AssetStagePanel } from "./AssetWizardModal";
@@ -16,7 +16,7 @@ const STAGES = [
   { n: 4, title: "汇总报告", desc: "配置报告结构并生成报告" },
 ];
 
-export default function WorkflowStepper({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onOpenReport, onToast, onEditStage, onCreateProject, createProjectSignal, sessionId }: {
+export default function WorkflowStepper({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onOpenReport, onToast, focusStage, onCreateProject, createProjectSignal, sessionId }: {
   project: Project;
   datasets: Dataset[];
   resultSets: ResultSet[];
@@ -25,7 +25,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
   onRefresh: () => Promise<void>;
   onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
-  onEditStage?: (stage: number) => void;
+  focusStage?: { stage: number; seq: number } | null;
   onCreateProject?: (project: Project) => void;
   createProjectSignal?: number;
   sessionId?: string | null;
@@ -41,6 +41,14 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
     setActiveStage(1);
     setShowCreateProject(true);
   }, [createProjectSignal]);
+
+  useEffect(() => {
+    if (!focusStage) return;
+    setActiveStage(focusStage.stage);
+    requestAnimationFrame(() => {
+      document.getElementById(`workflow-step-${focusStage.stage}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }, [focusStage?.seq]);
 
   const rerun = async (stage: number) => {
     if (await wf.rerun(stage)) setActiveStage(4);
@@ -62,7 +70,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
     <div className="form-stack">
       <div className="workflow-header">
         {STAGES.map((s) => (
-          <button key={s.n} type="button" className={`workflow-step ${activeStage === s.n ? "active" : ""} ${stale[s.n as 1 | 2 | 3 | 4] ? "stale" : ""}`} onClick={() => setActiveStage(s.n)}>
+          <button key={s.n} id={`workflow-step-${s.n}`} type="button" className={`workflow-step ${activeStage === s.n ? "active" : ""} ${stale[s.n as 1 | 2 | 3 | 4] ? "stale" : ""}`} onClick={() => setActiveStage(s.n)}>
             <span className="workflow-step-num">{stale[s.n as 1 | 2 | 3 | 4] ? "!" : workflow.stage && workflow.stage >= s.n ? <Check size={13} /> : s.n}</span>
             <span className="workflow-step-text"><strong>{s.title}</strong><em>{s.desc}</em></span>
             {stale[s.n as 1 | 2 | 3 | 4] && <span className="workflow-stale-badge">stale</span>}
@@ -73,11 +81,6 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
       <div className="combination-toolbar">
         <span className="detail-note">阶段 {activeStage} · {STAGES[activeStage - 1].desc}{workflow.stage ? ` · 已完成至阶段 ${workflow.stage}` : ""}</span>
         <div className="report-toolbar-actions">
-          {onEditStage && (
-            <button className="btn btn-ghost btn-sm" onClick={() => onEditStage(activeStage)} disabled={!!busy}>
-              <Settings2 size={13} /> 在配置区编辑
-            </button>
-          )}
           {activeStage > 1 && workflow.datasetId && (
             <button className="btn btn-outline btn-sm" onClick={() => void rerun(activeStage)} disabled={!!busy}>
               {busy === `rerun-${activeStage}` ? <Spinner size={13} /> : <RefreshCw size={13} />} 重跑此阶段及下游
