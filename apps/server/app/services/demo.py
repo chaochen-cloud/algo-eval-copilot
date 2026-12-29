@@ -10,11 +10,11 @@ from sqlalchemy import select
 
 from .. import config
 from ..db import SessionLocal
-from ..models import AnnotationJob, DataAsset, Dataset, EvalRun, Project, Report, ResultSet
-from ..serializers import annotation_job_dict, asset_dict, dataset_dict, project_dict, run_dict
+from ..models import AnnotationJob, Dataset, EvalRun, Project, Report, ResultSet
+from ..serializers import annotation_job_dict, dataset_dict, project_dict, run_dict
 from ..utils import iso, new_id, now_utc, read_jsonl, write_jsonl
 from ..eval.annotation import materialize_annotation_result, materialize_generation_result, record_annotation_revision
-from ..eval.assets import normalize_dataset_rows
+from ..eval.datasets import normalize_dataset_rows
 from ..eval.combination import import_human_scores, normalize_combination, refresh_human_summaries, run_combination
 from ..eval.report import create_report_record
 
@@ -136,12 +136,11 @@ def _workflow_dimensions(gen_rs_id: str, judge_rs_id: str) -> list[dict[str, Any
     return plan["dimensions"]
 
 
-def _seed_workflow_asset_and_dataset(project_id: str) -> tuple[str, str]:
-    asset_id = f"{WORKFLOW_DEMO_ID}-asset"
+def _seed_workflow_dataset(project_id: str) -> str:
     dataset_id = f"{WORKFLOW_DEMO_ID}-ds"
     with SessionLocal() as db:
-        asset = db.get(DataAsset, asset_id)
-        if asset is None:
+        dataset = db.get(Dataset, dataset_id)
+        if dataset is None:
             raw_rows = []
             for index, (title, question, reference, topic, channel, _, _) in enumerate(_WORKFLOW_SAMPLES, start=1):
                 row: dict[str, Any] = {"sample_id": f"wf-{index:03d}", "input": {"title": title, "question": question}}
@@ -149,43 +148,28 @@ def _seed_workflow_asset_and_dataset(project_id: str) -> tuple[str, str]:
                     row["label"] = reference
                 row.update(topic=topic, channel=channel)
                 raw_rows.append(row)
-            normalized, fields, _ = normalize_dataset_rows(raw_rows, task_type=None)
-            work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.ASSETS_DIR / asset_id)
-            source_path = work_dir / "source.jsonl"
-            write_jsonl(source_path, raw_rows)
-            artifact = work_dir / "rows.jsonl"
-            write_jsonl(artifact, normalized)
-            asset = DataAsset(
-                id=asset_id, name="RFQ 原始需求表（全流程示例）",
-                description="10 条 RFQ 需求与客服问题，前 5 条含结构化参考答案；模拟数据，不调用模型。",
-                source_type="upload", source_config={"filename": "demo_workflow_rfq.jsonl", "suffix": ".jsonl"},
-                field_mapping={}, fields=fields, row_count=len(normalized), format="jsonl",
-                checksum=hashlib.sha256(source_path.read_bytes()).hexdigest(), status="ready",
-                artifact_path=str(artifact),
-            )
-            db.add(asset)
-            db.flush()
-        dataset = db.get(Dataset, dataset_id)
-        if dataset is None:
-            records = [row["record"] for row in read_jsonl(Path(asset.artifact_path))]
             normalized, fields, meta_names = normalize_dataset_rows(
-                records, task_type="structured", reference_policy="optional", metadata_fields=["topic", "channel"],
+                raw_rows, task_type="structured", reference_policy="optional", metadata_fields=["topic", "channel"],
             )
             ds_dir = config.ensure_dir(config.WORKSPACE_DIR / config.DATASETS_DIR / dataset_id)
-            write_jsonl(ds_dir / "source.jsonl", records)
+            source_path = ds_dir / "source.jsonl"
+            write_jsonl(source_path, raw_rows)
             artifact = ds_dir / "rows.jsonl"
             write_jsonl(artifact, normalized)
             dataset = Dataset(
-                id=dataset_id, project_id=project_id, asset_id=asset.id, name="RFQ 全流程引导数据集",
-                description="来自示例资产的引导数据集：混合有/无参考值，保留 topic / channel 分桶。",
-                filename=(asset.source_config or {}).get("filename") or asset.name, format=asset.format,
+                id=dataset_id, project_id=project_id, name="RFQ 全流程引导数据集",
+                description="全流程示例引导数据集：混合有/无参考值，保留 topic / channel 分桶。",
+                filename="demo_workflow_rfq.jsonl", format="jsonl",
+                source_type="upload", source_config={"filename": "demo_workflow_rfq.jsonl", "suffix": ".jsonl"},
+                field_mapping={}, status="ready",
                 row_count=len(normalized), sample_id_field="sample_id", label_field="label",
                 reference_policy="optional", metadata_fields=meta_names, metadata_available=meta_names,
-                fields=fields, checksum=asset.checksum, artifact_path=str(artifact),
+                fields=fields, checksum=hashlib.sha256(source_path.read_bytes()).hexdigest(),
+                artifact_path=str(artifact),
             )
             db.add(dataset)
         db.commit()
-        return asset_id, dataset_id
+        return dataset_id
 
 
 def _seed_workflow_generation(project_id: str, dataset_id: str) -> tuple[str, str]:
@@ -366,13 +350,12 @@ def _workflow_judge_job_id(wf: dict[str, Any]) -> str | None:
 def _workflow_demo_payload(db, project: Project, created: bool) -> dict[str, Any]:
     wf = project.workflow or {}
     dataset = db.get(Dataset, wf["datasetId"])
-    asset = db.get(DataAsset, wf["assetId"])
     gen_job = db.get(AnnotationJob, wf["stage2"]["jobId"])
     judge_job = db.get(AnnotationJob, _workflow_judge_job_id(wf))
     run = db.get(EvalRun, wf["stage3"]["runId"])
-    assert dataset is not None and asset is not None and gen_job is not None and judge_job is not None and run is not None
+    assert dataset is not None and gen_job is not None and judge_job is not None and run is not None
     return {
-        "project": project_dict(project), "dataset": dataset_dict(dataset), "asset": asset_dict(asset),
+        "project": project_dict(project), "dataset": dataset_dict(dataset),
         "jobs": [annotation_job_dict(gen_job), annotation_job_dict(judge_job)],
         "run": run_dict(run), "report_id": wf["stage4"]["reportId"], "created": created,
     }
@@ -386,12 +369,10 @@ async def seed_workflow_demo() -> dict[str, Any]:
                 wf = project.workflow
                 judge_job_id = _workflow_judge_job_id(wf)
                 complete = (
-                    wf.get("assetId") and wf.get("datasetId") and wf.get("stage2", {}).get("jobId")
+                    wf.get("datasetId") and wf.get("stage2", {}).get("jobId")
                     and judge_job_id and wf.get("stage3", {}).get("runId")
                     and wf.get("stage4", {}).get("reportId")
-                    and all(db.get(model, wf[key]) is not None for model, key in (
-                        (DataAsset, "assetId"), (Dataset, "datasetId"),
-                    ))
+                    and db.get(Dataset, wf["datasetId"]) is not None
                     and db.get(AnnotationJob, wf["stage2"]["jobId"]) is not None
                     and db.get(AnnotationJob, judge_job_id) is not None
                     and db.get(EvalRun, wf["stage3"]["runId"]) is not None
@@ -411,7 +392,7 @@ async def seed_workflow_demo() -> dict[str, Any]:
                 db.add(project)
                 db.commit()
 
-        asset_id, dataset_id = _seed_workflow_asset_and_dataset(WORKFLOW_DEMO_ID)
+        dataset_id = _seed_workflow_dataset(WORKFLOW_DEMO_ID)
         gen_job_id, gen_rs_id = _seed_workflow_generation(WORKFLOW_DEMO_ID, dataset_id)
         judge_job_id, judge_rs_id = _seed_workflow_judge(WORKFLOW_DEMO_ID, dataset_id, gen_rs_id)
         dims = _workflow_dimensions(gen_rs_id, judge_rs_id)
@@ -434,7 +415,7 @@ async def seed_workflow_demo() -> dict[str, Any]:
             project.combination_defaults = dims
             project.workflow = {
                 "version": 1, "stage": 4,
-                "assetId": asset_id, "datasetId": dataset_id, "datasetChecksum": dataset.checksum,
+                "datasetId": dataset_id, "datasetChecksum": dataset.checksum,
                 "stage2": {
                     "kind": "generate", "resultSetId": gen_rs_id, "jobId": gen_job_id,
                     "annotationRevision": gen_job.revision,
