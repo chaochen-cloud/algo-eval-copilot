@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, Play, Save } from "lucide-react";
+import { Play, Save } from "lucide-react";
 import { api } from "../api";
 import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet, Stage3JudgeJob } from "../types";
 import { latestDerivedId, pollJob, stage3Fingerprint } from "../workflow";
@@ -46,7 +46,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
     if (ids.length) return ids;
     return initialStage2?.judgeJobId ? [initialStage2.judgeJobId] : [];
   });
-  const [judgeOpen, setJudgeOpen] = useState(false);
+  const [configTab, setConfigTab] = useState<"mode" | "jobs">("mode");
   const [busy, setBusy] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -157,61 +157,64 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
       <Field label="运行名称（可选）" hint="留空使用「引导评测」；重跑此阶段时沿用已保存的名称。">
         <input className="input" value={runName} onChange={(e) => setRunName(e.target.value)} placeholder="例如：候选 v2.0 评测" disabled={busy || savingConfig} />
       </Field>
-      <div className="detail-card form-stack">
-        <button type="button" className="stage-config-toggle" onClick={() => setJudgeOpen((open) => !open)}>
-          <ChevronRight size={14} className={`stage-config-chevron ${judgeOpen ? "open" : ""}`} />
-          <span className="stage-config-name">Agent 评判作业{judgeJobIds.length ? ` · 已选 ${judgeJobIds.length}` : ""}</span>
-        </button>
-        {judgeOpen && (
-          <div className="form-stack">
-            <InfoBox>在此创建 / 运行 judge 评判作业并勾选参与执行的作业。「发起执行」会先顺序运行选中的评判作业，再发起组合统计；组合维度的标注来源自动指向最新派生集。</InfoBox>
-            <div className="field">
-              <span className="field-label">参与执行的评判作业</span>
-              {judgeOptions.length > 0 ? (
-                <div className="chip-select">
-                  {judgeOptions.map((job) => (
-                    <button key={job.id} type="button" className={`select-chip ${judgeJobIds.includes(job.id) ? "active" : ""}`} onClick={() => toggleJudgeJob(job.id)} disabled={busy || savingConfig}>
-                      {job.name} · 修订 {job.revision}
-                    </button>
-                  ))}
-                </div>
-              ) : <div className="field-hint">还没有 judge 评判作业，可在下方创建。</div>}
-            </div>
-            <AnnotationStagePanel project={project} dataset={dataset} resultSets={sourceOptions} onChanged={onRefresh} />
+      <div className="segmented" role="tablist" aria-label="评测配置视图">
+        <button type="button" role="tab" aria-selected={configTab === "mode"} className={configTab === "mode" ? "active" : ""} onClick={() => setConfigTab("mode")}>评测模式</button>
+        <button type="button" role="tab" aria-selected={configTab === "jobs"} className={configTab === "jobs" ? "active" : ""} onClick={() => setConfigTab("jobs")}>评判作业{judgeJobIds.length ? ` · 已选 ${judgeJobIds.length}` : ""}</button>
+      </div>
+
+      {configTab === "jobs" && (
+        <div className="form-stack">
+          <InfoBox>在此创建 / 运行 judge 评判作业并勾选参与执行的作业。「发起执行」会先顺序运行选中的评判作业，再发起组合统计；组合维度的标注来源自动指向最新派生集。</InfoBox>
+          <div className="field">
+            <span className="field-label">参与执行的评判作业</span>
+            {judgeOptions.length > 0 ? (
+              <div className="chip-select">
+                {judgeOptions.map((job) => (
+                  <button key={job.id} type="button" className={`select-chip ${judgeJobIds.includes(job.id) ? "active" : ""}`} onClick={() => toggleJudgeJob(job.id)} disabled={busy || savingConfig}>
+                    {job.name} · 修订 {job.revision}
+                  </button>
+                ))}
+              </div>
+            ) : <div className="field-hint">还没有 judge 评判作业，可在下方创建。</div>}
           </div>
-        )}
-      </div>
-
-      <div className="field">
-        <span className="field-label">评测模式</span>
-        <div className="segmented">
-          <button type="button" className={!isCombination ? "active" : ""} disabled={requiresCombination || busy || savingConfig} onClick={() => setEvaluationMode("standard")}>普通评测</button>
-          <button type="button" className={isCombination ? "active" : ""} disabled={busy || savingConfig} onClick={() => setEvaluationMode("combination")}>组合评估</button>
+          <AnnotationStagePanel project={project} dataset={dataset} resultSets={sourceOptions} onChanged={onRefresh} />
         </div>
-        {requiresCombination && <span className="field-hint">{project.task_type === "structured" ? "结构化任务须使用组合评估。" : "此数据集允许缺少参考值，须使用组合评估。"}</span>}
-      </div>
-
-      {isCombination ? (
-        <CombinationForm
-          task={project.task_type} specs={project.metric_specs} drafts={dimensions} onChange={setDimensions}
-          onAdd={() => { setDimensions((prev) => [...prev, newDimension(project.task_type, project.metric_specs, nextId)]); setNextId((n) => n + 1); }}
-          metadataFields={availableSlices} disabled={busy || savingConfig} sourceOptions={sourceOptions} annotationJobs={annotationJobs}
-          onCreateJob={() => setJudgeOpen(true)}
-        />
-      ) : (
-        <div className="field"><span className="field-label">评测指标</span><MetricFormFields task={project.task_type} value={metricForm} onChange={setMetricForm} /></div>
       )}
 
-      <div className="field">
-        <span className="field-label">分桶字段</span>
-        {availableSlices.length > 0 ? (
-          <div className="chip-select">
-            {availableSlices.map((field) => (
-              <button key={field} type="button" className={`select-chip ${sliceFields.includes(field) ? "active" : ""}`} onClick={() => toggleSlice(field)} disabled={busy || savingConfig}>{field}</button>
-            ))}
+      {configTab === "mode" && (
+        <div className="form-stack">
+          <div className="field">
+            <span className="field-label">评测模式</span>
+            <div className="segmented">
+              <button type="button" className={!isCombination ? "active" : ""} disabled={requiresCombination || busy || savingConfig} onClick={() => setEvaluationMode("standard")}>普通评测</button>
+              <button type="button" className={isCombination ? "active" : ""} disabled={busy || savingConfig} onClick={() => setEvaluationMode("combination")}>组合评估</button>
+            </div>
+            {requiresCombination && <span className="field-hint">{project.task_type === "structured" ? "结构化任务须使用组合评估。" : "此数据集允许缺少参考值，须使用组合评估。"}</span>}
           </div>
-        ) : <div className="field-hint">该数据集没有可用的 metadata 分桶字段。</div>}
-      </div>
+
+          {isCombination ? (
+            <CombinationForm
+              task={project.task_type} specs={project.metric_specs} drafts={dimensions} onChange={setDimensions}
+              onAdd={() => { setDimensions((prev) => [...prev, newDimension(project.task_type, project.metric_specs, nextId)]); setNextId((n) => n + 1); }}
+              metadataFields={availableSlices} disabled={busy || savingConfig} sourceOptions={sourceOptions} annotationJobs={annotationJobs}
+              onCreateJob={() => setConfigTab("jobs")}
+            />
+          ) : (
+            <div className="field"><span className="field-label">评测指标</span><MetricFormFields task={project.task_type} value={metricForm} onChange={setMetricForm} /></div>
+          )}
+
+          <div className="field">
+            <span className="field-label">分桶字段</span>
+            {availableSlices.length > 0 ? (
+              <div className="chip-select">
+                {availableSlices.map((field) => (
+                  <button key={field} type="button" className={`select-chip ${sliceFields.includes(field) ? "active" : ""}`} onClick={() => toggleSlice(field)} disabled={busy || savingConfig}>{field}</button>
+                ))}
+              </div>
+            ) : <div className="field-hint">该数据集没有可用的 metadata 分桶字段。</div>}
+          </div>
+        </div>
+      )}
 
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="modal-actions">
