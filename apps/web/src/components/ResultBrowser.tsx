@@ -22,7 +22,6 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
   const [listError, setListError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [datasetId, setDatasetId] = useState(currentDatasetId || "");
-  const [provider, setProvider] = useState("");
   const [listPage, setListPage] = useState(1);
   const [focusId, setFocusId] = useState(initialSelectedId || "");
   const [preview, setPreview] = useState<ResultSetPreview | null>(null);
@@ -51,11 +50,10 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
     const text = query.trim().toLowerCase();
     return results.filter((result) =>
       (!datasetId || result.dataset_id === datasetId) &&
-      (!provider || result.provider_type === provider) &&
       (!text || [result.name, result.id, result.provider_config.filename || "", datasetNames.get(result.dataset_id) || ""]
         .some((value) => String(value).toLowerCase().includes(text))),
     );
-  }, [results, datasetId, provider, query, datasetNames]);
+  }, [results, datasetId, query, datasetNames]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / LIST_PAGE_SIZE));
   const page = Math.min(listPage, totalPages);
   const pageResults = useMemo(() => filtered.slice((page - 1) * LIST_PAGE_SIZE, page * LIST_PAGE_SIZE), [filtered, page]);
@@ -106,14 +104,6 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
         <select className="select" aria-label="筛选数据集" value={datasetId} onChange={(e) => { setDatasetId(e.target.value); setListPage(1); }}>
           <option value="">全部数据集</option>
           {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
-        <select className="select" aria-label="筛选结果来源" value={provider} onChange={(e) => { setProvider(e.target.value); setListPage(1); }}>
-          <option value="">全部来源</option>
-          <option value="upload">上传文件</option>
-          <option value="command">本机命令</option>
-          <option value="http">HTTP 接口</option>
-          <option value="annotation">标注派生</option>
-          <option value="generation">Agent 生成</option>
         </select>
         <button className="btn btn-outline btn-sm" onClick={() => setRefreshCount((v) => v + 1)} disabled={loading}>
           {loading ? <Spinner size={14} /> : <RefreshCw size={14} />} 刷新
