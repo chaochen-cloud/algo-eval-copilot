@@ -17,7 +17,7 @@ async function pollResult(rsId: string): Promise<ResultSet> {
   return rs;
 }
 
-type Stage2Kind = "existing" | "upload" | "http" | "command";
+type Stage2Kind = "upload" | "http" | "command";
 
 export default function Stage2Panel({ project, dataset, datasets, annotationJobs, onPick, onRefresh, initial, onSaveConfig, sessionId }: {
   project: Project;
@@ -30,10 +30,10 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
   onSaveConfig?: (config: Record<string, any>) => Promise<void> | void;
   sessionId?: string | null;
 }) {
-  const initialKind: Stage2Kind = initial?.kind === "generate" || initial?.kind === "judge" || initial?.kind === "existing" ? "existing"
-    : initial?.kind === "http" ? "http"
+  const initialKind: Stage2Kind = initial?.kind === "http" ? "http"
     : initial?.kind === "command" ? "command" : "upload";
   const [kind, setKind] = useState<Stage2Kind>(initialKind);
+  const [dataTab, setDataTab] = useState<"history" | "acquire">(initial?.resultSetId ? "history" : "acquire");
   const [file, setFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadName, setUploadName] = useState("引导预测");
@@ -206,112 +206,121 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
 
   return (
     <div className="form-stack">
-      <div className="field">
-        <span className="field-label">获取方式</span>
-        <div className="segmented">
-          <button type="button" className={kind === "upload" ? "active" : ""} onClick={() => setKind("upload")}><FileUp size={14} /> 上传被测系统输出</button>
-          <button type="button" className={kind === "http" ? "active" : ""} onClick={() => setKind("http")}><Globe size={14} /> 调用被测接口</button>
-          {project.task_type !== "agent" && (
-            <button type="button" className={kind === "command" ? "active" : ""} onClick={() => setKind("command")}><Terminal size={14} /> 本机命令</button>
-          )}
-          <button type="button" className={kind === "existing" ? "active" : ""} onClick={() => setKind("existing")}>已有结果集</button>
-        </div>
-        {project.task_type === "agent" && <span className="field-hint">Agent（离线）任务仅上传轨迹快照，不执行或重放工具。</span>}
+      <div className="segmented" role="tablist" aria-label="评测数据视图">
+        <button type="button" role="tab" aria-selected={dataTab === "history"} className={dataTab === "history" ? "active" : ""} onClick={() => setDataTab("history")}>历史结果集</button>
+        <button type="button" role="tab" aria-selected={dataTab === "acquire"} className={dataTab === "acquire" ? "active" : ""} onClick={() => setDataTab("acquire")}>获取数据</button>
       </div>
 
-      {kind === "existing" && (
+      {dataTab === "history" && (
         <ResultBrowser project={project} datasets={datasets ?? [dataset]} initialSelectedId={initial?.resultSetId} onSelect={pickExisting} disabled={busy} />
       )}
 
-      {kind === "upload" && (
+      {dataTab === "acquire" && (
         <div className="form-stack">
-          <input ref={fileRef} type="file" accept=".csv,.json,.jsonl" hidden onChange={(e) => setFile(e.target.files?.[0] || null)} />
-          <button type="button" className="dropzone compact" onClick={() => fileRef.current?.click()} disabled={busy}>
-            <FileUp size={18} />{file ? <strong>{file.name}</strong> : <strong>选择被测系统输出文件</strong>}
-          </button>
-          <Field label="结果集名称"><input className="input" value={uploadName} onChange={(e) => setUploadName(e.target.value)} disabled={busy} /></Field>
-          <details className="detail-details">
-            <summary>字段映射（可选，默认 sample_id / prediction）</summary>
-            <div className="form-stack">
-              <div className="form-grid two">
-                <Field label="样本 ID 字段"><input className="input mono-input" value={sampleIdField} onChange={(e) => setSampleIdField(e.target.value)} placeholder="sample_id" disabled={busy} /></Field>
-                <Field label="预测值字段"><input className="input mono-input" value={valueField} onChange={(e) => setValueField(e.target.value)} placeholder="prediction" disabled={busy} /></Field>
-              </div>
-              <Field label="对象字段映射（JSON）" hint='留空使用单字段。对象映射如 {"title":"title","quantity":"quantity"}；数组如 ["title","quantity"] 按同名取值。'>
-                <textarea className="textarea mono-input" rows={2} value={valueFieldsText} onChange={(e) => setValueFieldsText(e.target.value)} disabled={busy} spellCheck={false} placeholder='{"title":"title","description":"description","quantity":"quantity","quantityUnit":"quantityUnit"}' />
-              </Field>
-              <Field label="结果附加 metadata 字段" hint="逗号分隔，如 elapsed,http_code,retries；并入样本 metadata，可用于分桶与维度范围。">
-                <input className="input mono-input" value={metadataFields} onChange={(e) => setMetadataFields(e.target.value)} disabled={busy} placeholder="elapsed,http_code,retries" />
-              </Field>
+          <div className="field">
+            <span className="field-label">获取方式</span>
+            <div className="segmented">
+              <button type="button" className={kind === "upload" ? "active" : ""} onClick={() => setKind("upload")}><FileUp size={14} /> 上传被测系统输出</button>
+              <button type="button" className={kind === "http" ? "active" : ""} onClick={() => setKind("http")}><Globe size={14} /> 调用被测接口</button>
+              {project.task_type !== "agent" && (
+                <button type="button" className={kind === "command" ? "active" : ""} onClick={() => setKind("command")}><Terminal size={14} /> 本机命令</button>
+              )}
             </div>
-          </details>
-          <div className="modal-actions"><button className="btn btn-primary btn-sm" onClick={() => void doUpload()} disabled={busy || !file}>{busy ? <Spinner size={14} /> : <FileUp size={14} />} 上传输出并用作待评数据</button></div>
-        </div>
-      )}
-
-      {kind === "http" && (
-        <div className="form-stack">
-          <div className="form-grid two">
-            <Field label="接口地址" required><input className="input mono-input" value={httpUrl} onChange={(e) => setHttpUrl(e.target.value)} placeholder="http://127.0.0.1:9000/predict" disabled={busy || savingConfig} /></Field>
-            <Field label="调用模式">
-              <select className="select" value={httpMode} onChange={(e) => setHttpMode(e.target.value as "batch" | "per_sample")} disabled={busy || savingConfig}>
-                <option value="per_sample">per_sample（逐条 POST）</option>
-                <option value="batch">batch（整批 POST）</option>
-              </select>
-            </Field>
+            {project.task_type === "agent" && <span className="field-hint">Agent（离线）任务仅上传轨迹快照，不执行或重放工具。</span>}
           </div>
-          {httpMode === "per_sample" && (
-            <Field label="响应字段名（可选）" hint="逐条响应中取值字段，缺省 prediction。"><input className="input mono-input" value={responseField} onChange={(e) => setResponseField(e.target.value)} disabled={busy || savingConfig} /></Field>
-          )}
-          <details className="detail-details">
-            <summary>高级（headers / 密钥 / 并发 / 超时 / 重试）</summary>
+
+          {kind === "upload" && (
             <div className="form-stack">
-              <Field label="自定义 Headers（JSON 对象）" hint="支持 ${ENV_VAR} 引用环境变量。">
-                <textarea className="textarea mono-input" rows={2} value={httpHeadersText} onChange={(e) => setHttpHeadersText(e.target.value)} disabled={busy || savingConfig} spellCheck={false} />
-              </Field>
-              <div className="form-grid two">
-                <Field label="密钥环境变量名（可选）" hint="读取后作为 Bearer Token。"><input className="input mono-input" value={httpApiKeyEnv} onChange={(e) => setHttpApiKeyEnv(e.target.value)} placeholder="ALGO_API_KEY" disabled={busy || savingConfig} /></Field>
-                <Field label="并发数"><input className="input" type="number" min={1} max={32} value={httpConcurrency} onChange={(e) => setHttpConcurrency(e.target.value)} disabled={busy || savingConfig} /></Field>
-              </div>
-              <div className="form-grid two">
-                <Field label="超时（秒）"><input className="input" type="number" min={1} value={httpTimeout} onChange={(e) => setHttpTimeout(e.target.value)} disabled={busy || savingConfig} /></Field>
-                <Field label="失败重试次数"><input className="input" type="number" min={0} max={5} value={httpRetries} onChange={(e) => setHttpRetries(e.target.value)} disabled={busy || savingConfig} /></Field>
-              </div>
-            </div>
-          </details>
-          <div className="modal-actions">
-            {onSaveConfig && (
-              <button className="btn btn-outline btn-sm" onClick={() => void saveHttpConfig()} disabled={busy || savingConfig || !httpUrl.trim()}>
-                {savingConfig ? <Spinner size={14} /> : <Save size={14} />} 仅保存设置
+              <input ref={fileRef} type="file" accept=".csv,.json,.jsonl" hidden onChange={(e) => setFile(e.target.files?.[0] || null)} />
+              <button type="button" className="dropzone compact" onClick={() => fileRef.current?.click()} disabled={busy}>
+                <FileUp size={18} />{file ? <strong>{file.name}</strong> : <strong>选择被测系统输出文件</strong>}
               </button>
-            )}
-            <button className="btn btn-primary btn-sm" onClick={() => void doHttp()} disabled={busy || savingConfig || !httpUrl.trim()}>{busy ? <Spinner size={14} /> : <Globe size={14} />} 调用接口并用作待评数据</button>
-          </div>
-          {onSaveConfig && <span className="field-hint">仅保存设置不创建结果集；与已执行配置不同时下游标记 stale，需手动重跑。</span>}
-        </div>
-      )}
+              <Field label="结果集名称"><input className="input" value={uploadName} onChange={(e) => setUploadName(e.target.value)} disabled={busy} /></Field>
+              <details className="detail-details">
+                <summary>字段映射（可选，默认 sample_id / prediction）</summary>
+                <div className="form-stack">
+                  <div className="form-grid two">
+                    <Field label="样本 ID 字段"><input className="input mono-input" value={sampleIdField} onChange={(e) => setSampleIdField(e.target.value)} placeholder="sample_id" disabled={busy} /></Field>
+                    <Field label="预测值字段"><input className="input mono-input" value={valueField} onChange={(e) => setValueField(e.target.value)} placeholder="prediction" disabled={busy} /></Field>
+                  </div>
+                  <Field label="对象字段映射（JSON）" hint='留空使用单字段。对象映射如 {"title":"title","quantity":"quantity"}；数组如 ["title","quantity"] 按同名取值。'>
+                    <textarea className="textarea mono-input" rows={2} value={valueFieldsText} onChange={(e) => setValueFieldsText(e.target.value)} disabled={busy} spellCheck={false} placeholder='{"title":"title","description":"description","quantity":"quantity","quantityUnit":"quantityUnit"}' />
+                  </Field>
+                  <Field label="结果附加 metadata 字段" hint="逗号分隔，如 elapsed,http_code,retries；并入样本 metadata，可用于分桶与维度范围。">
+                    <input className="input mono-input" value={metadataFields} onChange={(e) => setMetadataFields(e.target.value)} disabled={busy} placeholder="elapsed,http_code,retries" />
+                  </Field>
+                </div>
+              </details>
+              <div className="modal-actions"><button className="btn btn-primary btn-sm" onClick={() => void doUpload()} disabled={busy || !file}>{busy ? <Spinner size={14} /> : <FileUp size={14} />} 上传输出并用作待评数据</button></div>
+            </div>
+          )}
 
-      {kind === "command" && (
-        <div className="form-stack">
-          <InfoBox>
-            平台在结果工作目录执行命令，不经过 shell；注入 <code>EVAL_DATASET_PATH</code>（标准化数据集 JSONL）、
-            <code>EVAL_OUTPUT_PATH</code>（默认 predictions.jsonl）与 <code>EVAL_WORKSPACE</code>。参数中可用{" "}
-            <code>{"{dataset_path}"}</code>、<code>{"{output_path}"}</code> 占位符。
-          </InfoBox>
-          <div className="form-grid two">
-            <Field label="执行命令" required hint="例如 python3 / node / 可执行脚本绝对路径"><input className="input mono-input" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="python3" disabled={busy} /></Field>
-            <Field label="结果集名称"><input className="input" value={commandName} onChange={(e) => setCommandName(e.target.value)} disabled={busy} /></Field>
-          </div>
-          <Field label="命令参数（JSON 数组）" hint='例如 ["predict.py", "--model", "v2"]；留空则无参数。'>
-            <textarea className="textarea mono-input" rows={2} value={argsText} onChange={(e) => setArgsText(e.target.value)} disabled={busy} spellCheck={false} />
-          </Field>
-          <div className="form-grid three">
-            <Field label="输出文件名" hint="位于结果工作目录下"><input className="input mono-input" value={outputFile} onChange={(e) => setOutputFile(e.target.value)} disabled={busy} /></Field>
-            <Field label="工作目录（可选）"><input className="input mono-input" value={cmdCwd} onChange={(e) => setCmdCwd(e.target.value)} placeholder="留空使用结果工作目录" disabled={busy} /></Field>
-            <Field label="超时（秒）"><input className="input" type="number" min={1} value={cmdTimeout} onChange={(e) => setCmdTimeout(e.target.value)} disabled={busy} /></Field>
-          </div>
-          <Field label="额外环境变量（JSON 对象）"><input className="input mono-input" value={cmdEnvText} onChange={(e) => setCmdEnvText(e.target.value)} disabled={busy} spellCheck={false} /></Field>
-          <div className="modal-actions"><button className="btn btn-primary btn-sm" onClick={() => void doCommand()} disabled={busy || !command.trim()}>{busy ? <Spinner size={14} /> : <Terminal size={14} />} 执行命令并用作待评数据</button></div>
+          {kind === "http" && (
+            <div className="form-stack">
+              <div className="form-grid two">
+                <Field label="接口地址" required><input className="input mono-input" value={httpUrl} onChange={(e) => setHttpUrl(e.target.value)} placeholder="http://127.0.0.1:9000/predict" disabled={busy || savingConfig} /></Field>
+                <Field label="调用模式">
+                  <select className="select" value={httpMode} onChange={(e) => setHttpMode(e.target.value as "batch" | "per_sample")} disabled={busy || savingConfig}>
+                    <option value="per_sample">per_sample（逐条 POST）</option>
+                    <option value="batch">batch（整批 POST）</option>
+                  </select>
+                </Field>
+              </div>
+              {httpMode === "per_sample" && (
+                <Field label="响应字段名（可选）" hint="逐条响应中取值字段，缺省 prediction。"><input className="input mono-input" value={responseField} onChange={(e) => setResponseField(e.target.value)} disabled={busy || savingConfig} /></Field>
+              )}
+              <details className="detail-details">
+                <summary>高级（headers / 密钥 / 并发 / 超时 / 重试）</summary>
+                <div className="form-stack">
+                  <Field label="自定义 Headers（JSON 对象）" hint="支持 ${ENV_VAR} 引用环境变量。">
+                    <textarea className="textarea mono-input" rows={2} value={httpHeadersText} onChange={(e) => setHttpHeadersText(e.target.value)} disabled={busy || savingConfig} spellCheck={false} />
+                  </Field>
+                  <div className="form-grid two">
+                    <Field label="密钥环境变量名（可选）" hint="读取后作为 Bearer Token。"><input className="input mono-input" value={httpApiKeyEnv} onChange={(e) => setHttpApiKeyEnv(e.target.value)} placeholder="ALGO_API_KEY" disabled={busy || savingConfig} /></Field>
+                    <Field label="并发数"><input className="input" type="number" min={1} max={32} value={httpConcurrency} onChange={(e) => setHttpConcurrency(e.target.value)} disabled={busy || savingConfig} /></Field>
+                  </div>
+                  <div className="form-grid two">
+                    <Field label="超时（秒）"><input className="input" type="number" min={1} value={httpTimeout} onChange={(e) => setHttpTimeout(e.target.value)} disabled={busy || savingConfig} /></Field>
+                    <Field label="失败重试次数"><input className="input" type="number" min={0} max={5} value={httpRetries} onChange={(e) => setHttpRetries(e.target.value)} disabled={busy || savingConfig} /></Field>
+                  </div>
+                </div>
+              </details>
+              <div className="modal-actions">
+                {onSaveConfig && (
+                  <button className="btn btn-outline btn-sm" onClick={() => void saveHttpConfig()} disabled={busy || savingConfig || !httpUrl.trim()}>
+                    {savingConfig ? <Spinner size={14} /> : <Save size={14} />} 仅保存设置
+                  </button>
+                )}
+                <button className="btn btn-primary btn-sm" onClick={() => void doHttp()} disabled={busy || savingConfig || !httpUrl.trim()}>{busy ? <Spinner size={14} /> : <Globe size={14} />} 调用接口并用作待评数据</button>
+              </div>
+              {onSaveConfig && <span className="field-hint">仅保存设置不创建结果集；与已执行配置不同时下游标记 stale，需手动重跑。</span>}
+            </div>
+          )}
+
+          {kind === "command" && (
+            <div className="form-stack">
+              <InfoBox>
+                平台在结果工作目录执行命令，不经过 shell；注入 <code>EVAL_DATASET_PATH</code>（标准化数据集 JSONL）、
+                <code>EVAL_OUTPUT_PATH</code>（默认 predictions.jsonl）与 <code>EVAL_WORKSPACE</code>。参数中可用{" "}
+                <code>{"{dataset_path}"}</code>、<code>{"{output_path}"}</code> 占位符。
+              </InfoBox>
+              <div className="form-grid two">
+                <Field label="执行命令" required hint="例如 python3 / node / 可执行脚本绝对路径"><input className="input mono-input" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="python3" disabled={busy} /></Field>
+                <Field label="结果集名称"><input className="input" value={commandName} onChange={(e) => setCommandName(e.target.value)} disabled={busy} /></Field>
+              </div>
+              <Field label="命令参数（JSON 数组）" hint='例如 ["predict.py", "--model", "v2"]；留空则无参数。'>
+                <textarea className="textarea mono-input" rows={2} value={argsText} onChange={(e) => setArgsText(e.target.value)} disabled={busy} spellCheck={false} />
+              </Field>
+              <div className="form-grid three">
+                <Field label="输出文件名" hint="位于结果工作目录下"><input className="input mono-input" value={outputFile} onChange={(e) => setOutputFile(e.target.value)} disabled={busy} /></Field>
+                <Field label="工作目录（可选）"><input className="input mono-input" value={cmdCwd} onChange={(e) => setCmdCwd(e.target.value)} placeholder="留空使用结果工作目录" disabled={busy} /></Field>
+                <Field label="超时（秒）"><input className="input" type="number" min={1} value={cmdTimeout} onChange={(e) => setCmdTimeout(e.target.value)} disabled={busy} /></Field>
+              </div>
+              <Field label="额外环境变量（JSON 对象）"><input className="input mono-input" value={cmdEnvText} onChange={(e) => setCmdEnvText(e.target.value)} disabled={busy} spellCheck={false} /></Field>
+              <div className="modal-actions"><button className="btn btn-primary btn-sm" onClick={() => void doCommand()} disabled={busy || !command.trim()}>{busy ? <Spinner size={14} /> : <Terminal size={14} />} 执行命令并用作待评数据</button></div>
+            </div>
+          )}
+
         </div>
       )}
 
