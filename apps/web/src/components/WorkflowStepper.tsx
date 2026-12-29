@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronRight, FileText, Play, RefreshCw } from "lucide-react";
+import { Check, FileText, Play, RefreshCw } from "lucide-react";
 import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet } from "../types";
 import { useWorkflow } from "../useWorkflow";
 import { AssetStagePanel } from "./AssetWizardModal";
-import ProjectCreateForm from "./ProjectCreateForm";
+import SeedBrowser from "./SeedBrowser";
 import Stage2Panel from "./Stage2Panel";
 import Stage3Panel from "./Stage3Panel";
 import Stage4ConfigPanel from "./Stage4ConfigPanel";
@@ -16,7 +16,7 @@ const STAGES = [
   { n: 4, title: "汇总报告", desc: "配置报告结构并生成报告" },
 ];
 
-export default function WorkflowStepper({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onOpenReport, onToast, focusStage, onCreateProject, createProjectSignal, sessionId }: {
+export default function WorkflowStepper({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onOpenReport, onToast, focusStage, sessionId }: {
   project: Project;
   datasets: Dataset[];
   resultSets: ResultSet[];
@@ -26,21 +26,12 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
   onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   focusStage?: { stage: number; seq: number } | null;
-  onCreateProject?: (project: Project) => void;
-  createProjectSignal?: number;
   sessionId?: string | null;
 }) {
   const wf = useWorkflow({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onToast });
   const { workflow, stale, busy, error } = wf;
   const [activeStage, setActiveStage] = useState<number>(workflow.stage || 1);
-  const [showCreateProject, setShowCreateProject] = useState(false);
   const dataset = datasets.find((d) => d.id === workflow.datasetId) || null;
-
-  useEffect(() => {
-    if (!createProjectSignal) return;
-    setActiveStage(1);
-    setShowCreateProject(true);
-  }, [createProjectSignal]);
 
   useEffect(() => {
     if (!focusStage) return;
@@ -98,19 +89,15 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
 
       {activeStage === 1 && (
         <div className="form-stack">
-          {onCreateProject && (
-            <div className="detail-card form-stack">
-              <button type="button" className="stage-config-toggle" onClick={() => setShowCreateProject((v) => !v)}>
-                <ChevronRight size={14} className={`stage-config-chevron ${showCreateProject ? "open" : ""}`} />
-                <span className="stage-config-name">新建项目</span>
-              </button>
-              {showCreateProject && (
-                <ProjectCreateForm onCreated={onCreateProject} onCancel={() => setShowCreateProject(false)} />
-              )}
-            </div>
-          )}
-          {dataset && <InfoBox>当前数据集：{dataset.name}（{dataset.row_count} 行）。重新导入资产会创建新数据集并标记下游 stale。</InfoBox>}
-          {busy === "stage1" ? <div className="loading-row"><Spinner size={16} /> 正在引用资产…</div> : <AssetStagePanel onCreated={(asset) => void onAssetCreated(asset)} />}
+          {dataset && <InfoBox>当前种子数据集：{dataset.name}（{dataset.row_count} 行）。可在下方历史记录中直接选用已有数据集，或重新导入资产；数据集变化会把下游标记 stale。</InfoBox>}
+          <SeedBrowser
+            datasets={datasets}
+            currentDatasetId={workflow.datasetId}
+            onPickSeed={(ds) => void wf.pickSeed(ds)}
+            picking={busy === "pick-seed"}
+            onRefresh={onRefresh}
+          />
+          {busy === "stage1" ? <div className="loading-row"><Spinner size={16} /> 正在引用资产…</div> : busy === "pick-seed" ? <div className="loading-row"><Spinner size={16} /> 正在选用种子…</div> : <AssetStagePanel onCreated={(asset) => void onAssetCreated(asset)} />}
         </div>
       )}
 

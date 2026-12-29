@@ -73,7 +73,7 @@ export default function ProjectCreateForm({ onCreated, onCancel }: {
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="modal-actions">
         {onCancel && (
-          <button className="btn btn-ghost btn-sm" onClick={onCancel} disabled={submitting}>收起</button>
+          <button className="btn btn-ghost btn-sm" onClick={onCancel} disabled={submitting}>取消</button>
         )}
         <button className="btn btn-primary btn-sm" onClick={() => void submit()} disabled={submitting}>
           {submitting ? <Spinner size={14} /> : <FolderPlus size={14} />}

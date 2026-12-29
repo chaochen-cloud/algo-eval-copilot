@@ -105,8 +105,6 @@ interface RightPanelProps {
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onRefreshData: () => void;
   onRefreshProjectData: () => Promise<void>;
-  onCreateProject?: (project: Project) => void;
-  createProjectSignal?: number;
   sessionId?: string | null;
 }
 
@@ -404,8 +402,6 @@ function BusinessTab({
   onToast,
   onRefreshData,
   onRefreshProjectData,
-  onCreateProject,
-  createProjectSignal,
   sessionId,
 }: {
   project: Project | null;
@@ -420,8 +416,6 @@ function BusinessTab({
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onRefreshData: () => void;
   onRefreshProjectData: () => Promise<void>;
-  onCreateProject?: (project: Project) => void;
-  createProjectSignal?: number;
   sessionId?: string | null;
 }) {
   const [name, setName] = useState(project?.name || "");
@@ -820,8 +814,6 @@ export default function RightPanel(props: RightPanelProps) {
           onToast={props.onToast}
           onRefreshData={props.onRefreshData}
           onRefreshProjectData={props.onRefreshProjectData}
-          onCreateProject={props.onCreateProject}
-          createProjectSignal={props.createProjectSignal}
           sessionId={props.sessionId}
         />
       )}

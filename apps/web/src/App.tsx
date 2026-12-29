@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { FolderPlus, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { api } from "./api";
 import type { AgentProfile, AnnotationJob, Dataset, EvalRun, Project, ProjectDeletionResult, ResultSet, SessionEvent, SessionInfo } from "./types";
 import ChatPanel from "./components/ChatPanel";
@@ -7,7 +7,7 @@ import DeleteProjectModal from "./components/DeleteProjectModal";
 import DatasetPreviewModal from "./components/DatasetPreviewModal";
 import HelpGuideModal from "./components/HelpGuideModal";
 import NewSessionModal from "./components/NewSessionModal";
-import ProjectCreateForm from "./components/ProjectCreateForm";
+import NewProjectModal from "./components/NewProjectModal";
 import RightPanel from "./components/RightPanel";
 import RunDetailModal from "./components/RunDetailModal";
 import Sidebar from "./components/Sidebar";
@@ -41,7 +41,7 @@ export default function App() {
   const [mainView, setMainView] = useState<"chat" | "workflow">(() =>
     localStorage.getItem("aec.mainView") === "chat" ? "chat" : "workflow");
   const [stageFocus, setStageFocus] = useState<{ stage: number; seq: number } | null>(null);
-  const [createProjectSeq, setCreateProjectSeq] = useState(0);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -345,6 +345,7 @@ export default function App() {
   };
 
   const handleProjectCreated = (created: Project) => {
+    setNewProjectOpen(false);
     setProjects((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
     setProjectId(created.id);
     setSessionId(null);
@@ -361,8 +362,7 @@ export default function App() {
   };
 
   const handleNewProject = () => {
-    setMainView("workflow");
-    setCreateProjectSeq(Date.now());
+    setNewProjectOpen(true);
   };
 
   const handleSessionCreated = (session: SessionInfo) => {
@@ -617,8 +617,6 @@ export default function App() {
                 onOpenReport={openReport}
                 onToast={toast}
                 focusStage={stageFocus}
-                onCreateProject={handleProjectCreated}
-                createProjectSignal={createProjectSeq}
                 sessionId={sessionDetail?.id ?? null}
               />
             </div>
@@ -634,7 +632,7 @@ export default function App() {
                     <PanelLeftOpen size={18} />
                   </button>
                 )}
-                <span className="topbar-crumb">新建项目 · 引导工作流</span>
+                <span className="topbar-crumb">引导工作流 · 尚无项目</span>
               </div>
               <div className="topbar-right">
                 <div className="segmented topbar-view-switch" role="tablist" aria-label="主视图切换">
@@ -648,9 +646,18 @@ export default function App() {
             </header>
             <div className="workflow-main-scroll">
               <div className="detail-card form-stack">
-                <div className="detail-section-title">新建评测项目</div>
-                <p className="detail-note">项目代表一类算法评测任务。创建后进入四阶段引导工作流：① 评测种子 → ② 评测数据 → ③ 评测配置 → ④ 汇总报告。</p>
-                <ProjectCreateForm onCreated={handleProjectCreated} />
+                <div className="empty-card">
+                  <FolderPlus size={20} />
+                  <div>
+                    <strong>还没有评测项目</strong>
+                    <span>项目代表一类算法评测任务。新建后进入四阶段引导工作流：① 评测种子 → ② 评测数据 → ③ 评测配置 → ④ 汇总报告。</span>
+                  </div>
+                </div>
+                <div className="modal-actions">
+                  <button className="btn btn-primary btn-sm" onClick={() => setNewProjectOpen(true)}>
+                    <FolderPlus size={14} /> 新建项目
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -678,14 +685,16 @@ export default function App() {
             onToast={toast}
             onRefreshData={() => void refreshProjectData()}
             onRefreshProjectData={refreshProjectData}
-            onCreateProject={handleProjectCreated}
-            createProjectSignal={createProjectSeq}
             sessionId={sessionDetail?.id ?? null}
           />
         )}
       </div>
 
       {helpGuideOpen && <HelpGuideModal project={project} onClose={() => setHelpGuideOpen(false)} />}
+
+      {newProjectOpen && (
+        <NewProjectModal onClose={() => setNewProjectOpen(false)} onCreated={handleProjectCreated} />
+      )}
 
       {newSessionOpen && (
         <NewSessionModal

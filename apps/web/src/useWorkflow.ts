@@ -64,6 +64,23 @@ export function useWorkflow({ project, datasets, resultSets, annotationJobs, run
     }
   };
 
+  const pickSeed = async (dataset: Dataset): Promise<boolean> => {
+    setBusy("pick-seed");
+    setError(null);
+    try {
+      const seed = { assetId: dataset.asset_id ?? null, datasetId: dataset.id, datasetChecksum: dataset.checksum };
+      await persist({ stage1: seed, ...seed, stage: Math.max(workflow.stage || 0, 1), updatedAt: new Date().toISOString() });
+      onToast("success", `已选用历史数据集「${dataset.name}」作为评测种子，未重新导入`);
+      return true;
+    } catch (err: any) {
+      setError(err?.message || "选用种子失败");
+      onToast("error", err?.message || "选用种子失败");
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const onStage2 = async (stage2: Record<string, any>): Promise<boolean> => {
     setBusy("stage2");
     setError(null);
@@ -160,7 +177,7 @@ export function useWorkflow({ project, datasets, resultSets, annotationJobs, run
 
   return {
     workflow, stale, busy, error, setError, persist, ctx,
-    rerun, onAssetCreated, onStage2, onStage3, generateReport,
+    rerun, onAssetCreated, pickSeed, onStage2, onStage3, generateReport,
     saveStage2Config, saveStage3Config, saveStage4Config,
   };
 }
