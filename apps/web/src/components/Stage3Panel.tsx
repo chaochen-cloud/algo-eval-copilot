@@ -14,7 +14,7 @@ import { ErrorBox, Field, InfoBox, Spinner } from "./ui";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export default function Stage3Panel({ project, dataset, resultSets, annotationJobs, resultSetId, onDone, onRefresh, initialStage3, initialStage2, onSaveConfig }: {
+export default function Stage3Panel({ project, dataset, resultSets, annotationJobs, resultSetId, onDone, onRefresh, initialStage3, initialStage2, onSaveConfig, sessionId }: {
   project: Project;
   dataset: Dataset;
   resultSets: ResultSet[];
@@ -25,6 +25,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
   initialStage3?: Record<string, any> | null;
   initialStage2?: Record<string, any> | null;
   onSaveConfig?: (config: Stage3Config) => Promise<void> | void;
+  sessionId?: string | null;
 }) {
   const requiresCombination = dataset.reference_policy === "optional" || project.task_type === "structured";
   const hasInitialCombination = !!initialStage3?.combination?.dimensions?.length;
@@ -39,6 +40,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
   const resultMetaFields = (resultSets.find((r) => r.id === resultSetId)?.provider_config?.metadata_fields as string[] | undefined) || [];
   const availableSlices = Array.from(new Set([...(dataset.metadata_available || []), ...resultMetaFields]));
   const [sliceFields, setSliceFields] = useState<string[]>(initialStage3?.sliceFields ?? project.slice_fields ?? []);
+  const [runName, setRunName] = useState<string>(initialStage3?.name ?? "");
   const [judgeJobIds, setJudgeJobIds] = useState<string[]>(() => {
     const ids = ((initialStage3?.judgeJobs as Stage3JudgeJob[] | null | undefined) ?? []).map((j) => j.jobId);
     if (ids.length) return ids;
@@ -77,7 +79,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
     }
     setSavingConfig(true);
     try {
-      await onSaveConfig({ metricSpecs: payload.specs, combination: payload.combination ?? null, sliceFields, judgeJobs: judgeJobIds.length ? judgeJobsPayload() : null });
+      await onSaveConfig({ metricSpecs: payload.specs, combination: payload.combination ?? null, sliceFields, judgeJobs: judgeJobIds.length ? judgeJobsPayload() : null, name: runName.trim() || null });
     } catch (err: any) {
       setError(err?.message || "保存配置失败");
     } finally {
@@ -119,8 +121,9 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
       }
       const run = await api.createRun({
         project_id: project.id, dataset_id: dataset.id, result_set_id: resultSetId,
-        name: "引导评测", metric_specs: specs, combination,
+        name: runName.trim() || "引导评测", metric_specs: specs, combination,
         slice_fields: sliceFields.filter((f) => availableSlices.includes(f)),
+        session_id: sessionId || undefined,
       });
       let current = run;
       while (current.status === "queued" || current.status === "running") {
@@ -140,7 +143,7 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
       }
       const judgeJobs = executedJudgeJobs.length ? executedJudgeJobs : null;
       const fingerprint = stage3Fingerprint({ metricSpecs: specs, combination: combination ?? null, sliceFields, judgeJobs });
-      onDone({ runId: current.id, combination: combination || null, revisionSnapshot, sliceFields, metricSpecs: specs, judgeJobs, configFingerprint: fingerprint, appliedFingerprint: fingerprint }, current);
+      onDone({ runId: current.id, name: runName.trim() || null, combination: combination || null, revisionSnapshot, sliceFields, metricSpecs: specs, judgeJobs, configFingerprint: fingerprint, appliedFingerprint: fingerprint }, current);
       onRefresh();
     } catch (err: any) {
       setError(err?.message || "发起执行失败");
@@ -151,6 +154,9 @@ export default function Stage3Panel({ project, dataset, resultSets, annotationJo
 
   return (
     <div className="form-stack">
+      <Field label="运行名称（可选）" hint="留空使用「引导评测」；重跑此阶段时沿用已保存的名称。">
+        <input className="input" value={runName} onChange={(e) => setRunName(e.target.value)} placeholder="例如：候选 v2.0 评测" disabled={busy || savingConfig} />
+      </Field>
       <div className="detail-card form-stack">
         <button type="button" className="stage-config-toggle" onClick={() => setJudgeOpen((open) => !open)}>
           <ChevronRight size={14} className={`stage-config-chevron ${judgeOpen ? "open" : ""}`} />

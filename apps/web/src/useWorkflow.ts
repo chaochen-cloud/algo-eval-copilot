@@ -8,6 +8,7 @@ export interface Stage3Config {
   combination?: any;
   sliceFields?: string[] | null;
   judgeJobs?: Stage3JudgeJob[] | null;
+  name?: string | null;
 }
 
 export function useWorkflow({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onToast }: {

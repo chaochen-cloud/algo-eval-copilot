@@ -9,6 +9,7 @@ import DatasetUploadModal from "./components/DatasetUploadModal";
 import HelpGuideModal from "./components/HelpGuideModal";
 import NewProjectModal from "./components/NewProjectModal";
 import NewSessionModal from "./components/NewSessionModal";
+import ProjectCreateForm from "./components/ProjectCreateForm";
 import RightPanel from "./components/RightPanel";
 import RunDetailModal from "./components/RunDetailModal";
 import ResultHistoryModal from "./components/ResultHistoryModal";
@@ -44,6 +45,7 @@ export default function App() {
   const [mainView, setMainView] = useState<"chat" | "workflow">(() =>
     localStorage.getItem("aec.mainView") === "chat" ? "chat" : "workflow");
   const [stageFocus, setStageFocus] = useState<{ stage: number; seq: number } | null>(null);
+  const [createProjectSeq, setCreateProjectSeq] = useState(0);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -376,6 +378,11 @@ export default function App() {
     setStageFocus({ stage, seq: Date.now() });
   };
 
+  const handleNewProject = () => {
+    setMainView("workflow");
+    setCreateProjectSeq(Date.now());
+  };
+
   const handleSessionCreated = (session: SessionInfo) => {
     setNewSessionOpen(false);
     setMainView("chat");
@@ -662,7 +669,7 @@ export default function App() {
           currentSessionId={sessionId}
           onSelectSession={(id) => setSessionId(id)}
           onNewSession={() => setNewSessionOpen(true)}
-          onNewProject={() => setNewProjectOpen(true)}
+          onNewProject={handleNewProject}
           onDeleteProject={() => project && setDeleteProject(project)}
           onSeedDemo={() => void handleSeedDemo()}
           seedingDemo={seedingDemo}
@@ -677,7 +684,7 @@ export default function App() {
       )}
 
       <div className="workspace">
-        <div className={`main-view ${mainView === "workflow" && project ? "main-view-hidden" : ""}`}>
+        <div className={`main-view ${mainView === "workflow" ? "main-view-hidden" : ""}`}>
           <ChatPanel
             session={sessionDetail}
             project={project}
@@ -741,7 +748,41 @@ export default function App() {
                 onOpenReport={openReport}
                 onToast={toast}
                 onEditStage={handleEditStage}
+                onCreateProject={handleProjectCreated}
+                createProjectSignal={createProjectSeq}
+                sessionId={sessionDetail?.id ?? null}
               />
+            </div>
+          </div>
+        )}
+
+        {mainView === "workflow" && !project && (
+          <div className="workflow-main">
+            <header className="chat-topbar">
+              <div className="topbar-left">
+                {!leftOpen && (
+                  <button className="icon-btn" onClick={() => setLeftOpen(true)} title="展开侧栏">
+                    <PanelLeftOpen size={18} />
+                  </button>
+                )}
+                <span className="topbar-crumb">新建项目 · 引导工作流</span>
+              </div>
+              <div className="topbar-right">
+                <div className="segmented topbar-view-switch" role="tablist" aria-label="主视图切换">
+                  <button type="button" onClick={() => setMainView("chat")}>对话</button>
+                  <button type="button" className="active" onClick={() => setMainView("workflow")}>引导工作流</button>
+                </div>
+                <button className="icon-btn" onClick={() => setRightOpen((v) => !v)} title={rightOpen ? "收起右侧配置" : "展开右侧配置"}>
+                  {rightOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
+                </button>
+              </div>
+            </header>
+            <div className="workflow-main-scroll">
+              <div className="detail-card form-stack">
+                <div className="detail-section-title">新建评测项目</div>
+                <p className="detail-note">项目代表一类算法评测任务。创建后进入四阶段引导工作流：① 评测种子 → ② 评测数据 → ③ 评测配置 → ④ 汇总报告。</p>
+                <ProjectCreateForm onCreated={handleProjectCreated} />
+              </div>
             </div>
           </div>
         )}
@@ -774,6 +815,9 @@ export default function App() {
             onToast={toast}
             onRefreshData={() => void refreshProjectData()}
             onRefreshProjectData={refreshProjectData}
+            onCreateProject={handleProjectCreated}
+            createProjectSignal={createProjectSeq}
+            sessionId={sessionDetail?.id ?? null}
           />
         )}
       </div>

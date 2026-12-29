@@ -179,6 +179,7 @@ export interface ProjectWorkflow {
   stage2?: ProjectWorkflowStage2 | null;
   stage3?: {
     runId?: string | null;
+    name?: string | null;
     combination?: any;
     revisionSnapshot?: Record<string, number> | null;
     sliceFields?: string[] | null;

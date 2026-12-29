@@ -43,6 +43,7 @@ import {
 } from "./MetricConfig";
 import { ErrorBox, Field, InfoBox, Modal, Spinner, StatusDot, StatusPill } from "./ui";
 import AssetWizardModal, { AssetStagePanel } from "./AssetWizardModal";
+import ProjectCreateForm from "./ProjectCreateForm";
 import Stage2Panel from "./Stage2Panel";
 import Stage3Panel from "./Stage3Panel";
 import Stage4ConfigPanel from "./Stage4ConfigPanel";
@@ -118,6 +119,9 @@ interface RightPanelProps {
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onRefreshData: () => void;
   onRefreshProjectData: () => Promise<void>;
+  onCreateProject?: (project: Project) => void;
+  createProjectSignal?: number;
+  sessionId?: string | null;
 }
 
 function AgentTab({
@@ -408,7 +412,7 @@ const STAGE_CONFIG_STAGES = [
   { n: 4, title: "汇总报告" },
 ] as const;
 
-function StageConfigSection({ project, datasets, resultSets, annotationJobs, runs, focusStage, onRefreshProjectData, onOpenReport, onToast }: {
+function StageConfigSection({ project, datasets, resultSets, annotationJobs, runs, focusStage, onRefreshProjectData, onOpenReport, onToast, onCreateProject, createProjectSignal, sessionId }: {
   project: Project;
   datasets: Dataset[];
   resultSets: ResultSet[];
@@ -418,10 +422,14 @@ function StageConfigSection({ project, datasets, resultSets, annotationJobs, run
   onRefreshProjectData: () => Promise<void>;
   onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
+  onCreateProject?: (project: Project) => void;
+  createProjectSignal?: number;
+  sessionId?: string | null;
 }) {
   const wf = useWorkflow({ project, datasets, resultSets, annotationJobs, runs, onRefresh: onRefreshProjectData, onToast });
   const { workflow, stale, busy, error } = wf;
   const [openStage, setOpenStage] = useState<number | null>(focusStage?.stage ?? null);
+  const [showCreateProject, setShowCreateProject] = useState(false);
   const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const dataset = datasets.find((d) => d.id === workflow.datasetId) || null;
 
@@ -430,6 +438,13 @@ function StageConfigSection({ project, datasets, resultSets, annotationJobs, run
     setOpenStage(focusStage.stage);
     cardRefs.current[focusStage.stage]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [focusStage?.seq]);
+
+  useEffect(() => {
+    if (!createProjectSignal) return;
+    setOpenStage(1);
+    setShowCreateProject(true);
+    cardRefs.current[1]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [createProjectSignal]);
 
   const configured = (n: number) =>
     n === 1 ? !!workflow.datasetId
@@ -467,6 +482,17 @@ function StageConfigSection({ project, datasets, resultSets, annotationJobs, run
               <div className="stage-config-body">
                 {s.n === 1 && (
                   <div className="form-stack">
+                    {onCreateProject && (
+                      <div className="detail-card form-stack">
+                        <button type="button" className="stage-config-toggle" onClick={() => setShowCreateProject((v) => !v)}>
+                          <ChevronRight size={14} className={`stage-config-chevron ${showCreateProject ? "open" : ""}`} />
+                          <span className="stage-config-name">新建项目</span>
+                        </button>
+                        {showCreateProject && (
+                          <ProjectCreateForm onCreated={onCreateProject} onCancel={() => setShowCreateProject(false)} />
+                        )}
+                      </div>
+                    )}
                     {dataset ? (
                       <InfoBox>当前数据集：{dataset.name}（{dataset.row_count} 行{workflow.assetId ? ` · 资产 ${workflow.assetId}` : ""}）。重新导入资产会创建新数据集并标记下游 stale。</InfoBox>
                     ) : (
@@ -479,8 +505,8 @@ function StageConfigSection({ project, datasets, resultSets, annotationJobs, run
                   dataset ? (
                     busy === "stage2" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> : (
                       <Stage2Panel
-                        project={project} dataset={dataset} resultSets={resultSets} annotationJobs={annotationJobs}
-                        initial={workflow.stage2} onSaveConfig={wf.saveStage2Config}
+                        project={project} dataset={dataset} datasets={datasets} resultSets={resultSets} annotationJobs={annotationJobs}
+                        initial={workflow.stage2} onSaveConfig={wf.saveStage2Config} sessionId={sessionId}
                         onPick={(s2) => void wf.onStage2(s2)} onRefresh={() => void onRefreshProjectData()}
                       />
                     )
@@ -491,7 +517,7 @@ function StageConfigSection({ project, datasets, resultSets, annotationJobs, run
                     busy === "stage3" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> : (
                       <Stage3Panel
                         project={project} dataset={dataset} resultSets={resultSets} annotationJobs={annotationJobs}
-                        resultSetId={workflow.stage2.resultSetId} initialStage3={workflow.stage3} initialStage2={workflow.stage2} onSaveConfig={wf.saveStage3Config}
+                        resultSetId={workflow.stage2.resultSetId} initialStage3={workflow.stage3} initialStage2={workflow.stage2} onSaveConfig={wf.saveStage3Config} sessionId={sessionId}
                         onDone={(s3) => void wf.onStage3(s3)} onRefresh={() => void onRefreshProjectData()}
                       />
                     )
@@ -546,6 +572,9 @@ function BusinessTab({
   onToast,
   onRefreshData,
   onRefreshProjectData,
+  onCreateProject,
+  createProjectSignal,
+  sessionId,
 }: {
   project: Project | null;
   datasets: Dataset[];
@@ -565,6 +594,9 @@ function BusinessTab({
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onRefreshData: () => void;
   onRefreshProjectData: () => Promise<void>;
+  onCreateProject?: (project: Project) => void;
+  createProjectSignal?: number;
+  sessionId?: string | null;
 }) {
   const [name, setName] = useState(project?.name || "");
   const [description, setDescription] = useState(project?.description || "");
@@ -757,6 +789,9 @@ function BusinessTab({
         onRefreshProjectData={onRefreshProjectData}
         onOpenReport={onOpenReport}
         onToast={onToast}
+        onCreateProject={onCreateProject}
+        createProjectSignal={createProjectSignal}
+        sessionId={sessionId}
       />
 
       <section className="panel-section">
@@ -997,6 +1032,9 @@ export default function RightPanel(props: RightPanelProps) {
           onToast={props.onToast}
           onRefreshData={props.onRefreshData}
           onRefreshProjectData={props.onRefreshProjectData}
+          onCreateProject={props.onCreateProject}
+          createProjectSignal={props.createProjectSignal}
+          sessionId={props.sessionId}
         />
       )}
     </aside>

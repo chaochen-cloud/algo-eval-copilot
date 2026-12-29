@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { Check, FileText, Play, RefreshCw, Settings2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, ChevronRight, FileText, Play, RefreshCw, Settings2 } from "lucide-react";
 import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet } from "../types";
 import { useWorkflow } from "../useWorkflow";
 import { AssetStagePanel } from "./AssetWizardModal";
+import ProjectCreateForm from "./ProjectCreateForm";
 import Stage2Panel from "./Stage2Panel";
 import Stage3Panel from "./Stage3Panel";
 import Stage4ConfigPanel from "./Stage4ConfigPanel";
@@ -15,7 +16,7 @@ const STAGES = [
   { n: 4, title: "汇总报告", desc: "配置报告结构并生成报告" },
 ];
 
-export default function WorkflowStepper({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onOpenReport, onToast, onEditStage }: {
+export default function WorkflowStepper({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onOpenReport, onToast, onEditStage, onCreateProject, createProjectSignal, sessionId }: {
   project: Project;
   datasets: Dataset[];
   resultSets: ResultSet[];
@@ -25,11 +26,21 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
   onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onEditStage?: (stage: number) => void;
+  onCreateProject?: (project: Project) => void;
+  createProjectSignal?: number;
+  sessionId?: string | null;
 }) {
   const wf = useWorkflow({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onToast });
   const { workflow, stale, busy, error } = wf;
   const [activeStage, setActiveStage] = useState<number>(workflow.stage || 1);
+  const [showCreateProject, setShowCreateProject] = useState(false);
   const dataset = datasets.find((d) => d.id === workflow.datasetId) || null;
+
+  useEffect(() => {
+    if (!createProjectSignal) return;
+    setActiveStage(1);
+    setShowCreateProject(true);
+  }, [createProjectSignal]);
 
   const rerun = async (stage: number) => {
     if (await wf.rerun(stage)) setActiveStage(4);
@@ -84,6 +95,17 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
 
       {activeStage === 1 && (
         <div className="form-stack">
+          {onCreateProject && (
+            <div className="detail-card form-stack">
+              <button type="button" className="stage-config-toggle" onClick={() => setShowCreateProject((v) => !v)}>
+                <ChevronRight size={14} className={`stage-config-chevron ${showCreateProject ? "open" : ""}`} />
+                <span className="stage-config-name">新建项目</span>
+              </button>
+              {showCreateProject && (
+                <ProjectCreateForm onCreated={onCreateProject} onCancel={() => setShowCreateProject(false)} />
+              )}
+            </div>
+          )}
           {dataset && <InfoBox>当前数据集：{dataset.name}（{dataset.row_count} 行）。重新导入资产会创建新数据集并标记下游 stale。</InfoBox>}
           {busy === "stage1" ? <div className="loading-row"><Spinner size={16} /> 正在引用资产…</div> : <AssetStagePanel onCreated={(asset) => void onAssetCreated(asset)} />}
         </div>
@@ -92,14 +114,14 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
       {activeStage === 2 && (
         dataset ? (
           busy === "stage2" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> :
-          <Stage2Panel project={project} dataset={dataset} resultSets={resultSets} annotationJobs={annotationJobs} onPick={(s2) => void onStage2(s2)} onRefresh={() => void onRefresh()} />
+          <Stage2Panel project={project} dataset={dataset} datasets={datasets} resultSets={resultSets} annotationJobs={annotationJobs} sessionId={sessionId} onPick={(s2) => void onStage2(s2)} onRefresh={() => void onRefresh()} />
         ) : <InfoBox>请先在阶段 1 导入资产并引用为数据集。</InfoBox>
       )}
 
       {activeStage === 3 && (
         dataset && workflow.stage2?.resultSetId ? (
           busy === "stage3" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> :
-          <Stage3Panel project={project} dataset={dataset} resultSets={resultSets} annotationJobs={annotationJobs} resultSetId={workflow.stage2.resultSetId} initialStage3={workflow.stage3} initialStage2={workflow.stage2} onDone={(s3) => void onStage3(s3)} onRefresh={() => void onRefresh()} />
+          <Stage3Panel project={project} dataset={dataset} resultSets={resultSets} annotationJobs={annotationJobs} resultSetId={workflow.stage2.resultSetId} initialStage3={workflow.stage3} initialStage2={workflow.stage2} sessionId={sessionId} onDone={(s3) => void onStage3(s3)} onRefresh={() => void onRefresh()} />
         ) : <InfoBox>请先在阶段 2 产出待评结果集。</InfoBox>
       )}
 

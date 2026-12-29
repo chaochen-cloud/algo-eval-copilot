@@ -179,6 +179,13 @@ export async function rerunFrom(stage: number, ctx: WorkflowContext): Promise<vo
       const ready = await pollResult(rs.id);
       resultSetId = ready.id;
       stage2 = { ...stage2, resultSetId };
+    } else if (kind === "command") {
+      const config = stage2.config;
+      if (!config?.command) throw new Error("缺少命令配置，无法重跑");
+      const rs = await api.createResult({ project_id: project.id, dataset_id: datasetId, name: stage2.name || "引导命令结果", task_type: project.task_type, provider_type: "command", provider_config: config, sample_id_field: "sample_id", value_field: "prediction" });
+      const ready = await pollResult(rs.id);
+      resultSetId = ready.id;
+      stage2 = { ...stage2, resultSetId };
     } else {
       throw new Error("上传结果需重新上传文件，请在阶段 2 面板操作");
     }
@@ -220,7 +227,7 @@ export async function rerunFrom(stage: number, ctx: WorkflowContext): Promise<vo
     } else {
       payload = { metric_specs: workflow.stage3?.metricSpecs ?? project.metric_specs, combination: undefined };
     }
-    const run = await api.createRun({ project_id: project.id, dataset_id: datasetId, result_set_id: resultSetId, name: "引导评测", slice_fields: sliceFields, ...payload });
+    const run = await api.createRun({ project_id: project.id, dataset_id: datasetId, result_set_id: resultSetId, name: workflow.stage3?.name || "引导评测", slice_fields: sliceFields, ...payload });
     const completed = await pollRun(run.id);
     runId = completed.id;
     const appliedFingerprint = workflow.stage3?.configFingerprint ?? stage3Fingerprint({
