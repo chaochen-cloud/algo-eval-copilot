@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,8 @@ from .. import config as app_config
 from ..events import emit
 from ..models import EvalRun, Project, Report
 from ..serializers import project_dict, report_dict, run_dict
-from ..utils import iso, new_id, now_utc, write_json
+from ..utils import iso, new_id, now_utc, read_jsonl, write_json
+from .combination import slice_groups
 from .metrics import LOWER_BETTER, TASK_LABELS, metric_label
 
 VERDICT_CN = {"better": "提升", "worse": "下降", "same": "持平", "unknown": "—"}
@@ -81,26 +83,73 @@ def _quality_rows(run: EvalRun) -> list[list[Any]]:
     ]
 
 
+def _threshold_overrides(plan: dict, config: dict[str, Any] | None) -> dict[str, float]:
+    raw = (config or {}).get("thresholds")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("thresholds 必须是非空 JSON 对象（评分列 ID → 通过阈值）")
+    by_id = {dim["id"]: dim for dim in plan["dimensions"]}
+    overrides: dict[str, float] = {}
+    for ident, value in raw.items():
+        dim = by_id.get(ident)
+        if dim is None or dim["method"] not in ("agent", "human"):
+            raise ValueError(f"阈值覆盖的评分列不存在或不支持评分：{ident}")
+        if type(value) not in (int, float) or not math.isfinite(value) or not dim["min_score"] <= value <= dim["max_score"]:
+            raise ValueError(f"评分列 {ident} 的覆盖阈值必须是 {dim['min_score']}–{dim['max_score']} 范围内的有限数字")
+        overrides[ident] = float(value)
+    return overrides
+
+
+def _apply_thresholds(dimensions: list[dict], rows: list[dict], overrides: dict[str, float]) -> list[dict]:
+    adjusted = []
+    for dim in dimensions:
+        threshold = overrides.get(dim["id"])
+        if threshold is None:
+            adjusted.append(dim)
+            continue
+        scores = [row["dimensions"][dim["id"]]["score"] for row in rows
+                  if (row["dimensions"].get(dim["id"]) or {}).get("status") == "scored"]
+        count = len(scores)
+        metrics = {**dim["metrics"], "pass_rate": sum(score >= threshold for score in scores) / count if count else None}
+        denominators = {**dim["denominators"], "pass_rate": count}
+        unavailable = {name: reason for name, reason in (dim.get("unavailable_reasons") or {}).items() if name != "pass_rate"}
+        if metrics["pass_rate"] is None:
+            unavailable["pass_rate"] = "没有可用于此指标的评分"
+        adjusted.append({**dim, "metrics": metrics, "denominators": denominators, "unavailable_reasons": unavailable})
+    return adjusted
+
+
 def _combination_markdown(project: Project, run: EvalRun, plan: dict, config: dict[str, Any] | None = None) -> str:
     methods = {"reference": "参考值比对", "agent": "Agent 规则评分", "human": "人工评分"}
     allowed_metrics = (config or {}).get("metrics")
     allowed_slices = (config or {}).get("sliceFields")
     allowed_dims = (config or {}).get("dimensions")
+    overrides = _threshold_overrides(plan, config)
+    sample_rows: list[dict] = []
+    if overrides:
+        if not run.samples_path or not Path(run.samples_path).exists():
+            raise ValueError("缺少样本文件，无法应用阈值覆盖")
+        sample_rows = read_jsonl(Path(run.samples_path))
 
     def keep(dim: dict) -> bool:
         return allowed_dims is None or dim["id"] in allowed_dims
 
-    lines = [f"# 组合评估报告 · {run.name}", "", f"项目：{project.name} · 运行 `{run.id}` · 修订 **{plan['revision']}**", "",
-             "各维度独立统计，不合成总分。待评、失败和不适用不计为零分；分数仅基于有效评分，离线任务成功率按确定性规则计入任务失败。"]
+    lines = [f"# 宽表快照报告 · {run.name}", "", f"项目：{project.name} · 运行 `{run.id}` · 修订 **{plan['revision']}**", "",
+             "各评分列独立统计，不合成总分。待评、失败和不适用不计为零分；分数仅基于有效评分。"]
+    if overrides:
+        plan_by_id = {dim["id"]: dim for dim in plan["dimensions"]}
+        notes = "；".join(f"{plan_by_id[ident]['name']}（`{ident}`）{fmt_num(plan_by_id[ident]['pass_threshold'])}→{fmt_num(value)}" for ident, value in overrides.items())
+        lines += ["", f"阈值覆盖（仅影响本报告展示，不改运行存储指标与晋升门禁）：{notes}。"]
 
     def status_table(dimensions: list[dict]) -> str:
-        return _md_table(["维度", "方式", "适用", "已评分", "待评", "失败", "不适用"], [
+        return _md_table(["评分列", "方式", "适用", "已评分", "待评", "失败", "不适用"], [
             [f"{dim['name']} (`{dim['id']}`)", methods[dim["method"]], *(dim["counts"][key] for key in ("applicable", "scored", "pending", "failed", "not_applicable"))]
             for dim in dimensions
         ])
 
     def numeric_table(dimensions: list[dict]) -> str:
-        return _md_table(["维度", "指标", "数值", "计算样本数", "无值原因"], [
+        return _md_table(["评分列", "指标", "数值", "计算样本数", "无值原因"], [
             [dim["name"], metric_label(name), fmt_num(value), dim["denominators"][name], dim.get("unavailable_reasons", {}).get(name, "")]
             for dim in dimensions for name, value in dim["metrics"].items()
             if allowed_metrics is None or name in allowed_metrics
@@ -111,20 +160,24 @@ def _combination_markdown(project: Project, run: EvalRun, plan: dict, config: di
     if _on(config, "scoreStatus"):
         lines += ["", "## 评分状态", "", status_table([dim for dim in run.metric_results if keep(dim)])]
     if _on(config, "perDimension"):
-        lines += ["", "## 逐维度指标", "", numeric_table([dim for dim in run.metric_results if keep(dim)])]
+        lines += ["", "## 逐列指标", "", numeric_table(_apply_thresholds([dim for dim in run.metric_results if keep(dim)], sample_rows, overrides))]
     if _on(config, "rubricConfig"):
         lines += ["", "## 评分配置", ""]
         for dim in [d for d in plan["dimensions"] if keep(d)]:
             lines += [f"### {dim['name']} (`{dim['id']}`)", "", f"方式：{methods[dim['method']]}；范围：`{json.dumps(dim['scope'], ensure_ascii=False)}`", ""]
             if dim.get("rubric"):
-                lines += [f"规则版本：{dim['rule_version']}；分数范围：{dim['min_score']}–{dim['max_score']}；通过阈值：{fmt_num(dim['pass_threshold'])}", "", dim["rubric"], ""]
+                threshold = overrides.get(dim["id"], dim["pass_threshold"])
+                note = f"（覆盖自 {fmt_num(dim['pass_threshold'])}，仅影响本报告）" if dim["id"] in overrides else ""
+                lines += [f"规则版本：{dim['rule_version']}；分数范围：{dim['min_score']}–{dim['max_score']}；通过阈值：{fmt_num(threshold)}{note}", "", dim["rubric"], ""]
     if _on(config, "slices"):
         for field, block in (run.slices or {}).items():
             if allowed_slices is not None and field not in allowed_slices:
                 continue
+            groups = slice_groups(sample_rows, field) if overrides else {}
             lines += [f"## 分桶 · {field}", ""]
             for value in block["values"]:
-                lines += [f"### {value['value']}（{value['count']} 条）", "", status_table([dim for dim in value["dimensions"] if keep(dim)]), "", numeric_table([dim for dim in value["dimensions"] if keep(dim)]), ""]
+                dims = _apply_thresholds([dim for dim in value["dimensions"] if keep(dim)], groups.get(value["value"], []), overrides)
+                lines += [f"### {value['value']}（{value['count']} 条）", "", status_table(dims), "", numeric_table(dims), ""]
     lines += ["逐样本状态、评分来源、版本及原因见导出包的 `candidate_samples.jsonl`。", ""]
     return "\n".join(lines)
 
@@ -284,7 +337,7 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
     counts = comparison.get("counts") or {}
     changes = comparison.get("changes") or {}
     promotion = gate.get("promotion") or {}
-    lines = [f"# 组合评估对比报告 · {baseline.name} → {candidate.name}", "",
+    lines = [f"# 宽表快照对比报告 · {baseline.name} → {candidate.name}", "",
              _md_table(["项目", "内容"], [
                  ["评测项目", project.name],
                  ["任务类型", TASK_LABELS.get(candidate.task_type, candidate.task_type)],
@@ -297,7 +350,7 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
         lines += ["## 晋升门禁", "",
                   f"**{'通过' if gate.get('passed') else '未通过'}**", ""]
         lines += [_md_table(["项目", "状态"], [
-            ["回归单元（样本 × 维度）", gate.get("regressions") if gate.get("regressions") is not None else "未知"],
+            ["回归单元（样本 × 评分列）", gate.get("regressions") if gate.get("regressions") is not None else "未知"],
             ["人工批准", f"{promotion.get('reviewer', '—')} · 修订 {promotion.get('revision', '—')} · {promotion.get('approved_at', '—')}" if gate.get("approved") else ("已失效（修订不一致）" if promotion.get("approved") else "未批准")],
             ["批准备注", promotion.get("note") or "—"],
         ]), ""]
@@ -312,7 +365,7 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
                   ["输出变化（changed_output）", counts.get("changed_output", 0)],
                   ["新增单元 / 样本（new）", counts.get("new", 0)],
                   ["移除单元 / 样本（removed）", counts.get("removed", 0)],
-              ]), "", "## 逐维度指标对比", ""]
+              ]), "", "## 逐列指标对比", ""]
     for dim in [d for d in (comparison.get("dimensions") or []) if keep_id(d["id"])]:
         scope_note = "" if dim.get("in_baseline") and dim.get("in_candidate") else "（仅存在于单次运行，单元计入新增 / 移除清单）"
         lines += [f"### {dim['name']} (`{dim['id']}`){scope_note}", ""]
@@ -331,7 +384,7 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
             b_scores = "、".join(f"{metric_label(k)}={fmt_num(v)}" for k, v in (item.get("baseline_scores") or {}).items()) or "—"
             c_scores = "、".join(f"{metric_label(k)}={fmt_num(v)}" for k, v in (item.get("candidate_scores") or {}).items()) or "—"
             rows.append([item["sample_id"], item.get("dimension_id"), f"{item.get('baseline_status')} → {item.get('candidate_status')}", b_scores, c_scores, item.get("reason") or ""])
-        return [f"## {title}", "", _md_table(["样本", "维度", "状态转移", "基线得分", "候选得分", "原因"], rows), ""]
+        return [f"## {title}", "", _md_table(["样本", "评分列", "状态转移", "基线得分", "候选得分", "原因"], rows), ""]
 
     lines += cell_table("回归清单", changes.get("regression") or [])
     lines += cell_table("修复 / 提升清单", changes.get("fix") or [])
@@ -347,7 +400,7 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
             for item in items
         ]
         lines += [f"## {title}", ""]
-        lines += [_md_table(["样本", "维度", "状态", "预测"], rows) if rows else "无。", ""]
+        lines += [_md_table(["样本", "评分列", "状态", "预测"], rows) if rows else "无。", ""]
     warnings = comparison.get("warnings") or []
     if warnings:
         lines += ["## 告警与说明", ""]
@@ -494,6 +547,8 @@ def stage_report_record(
 ) -> Report:
     if kind not in ("run", "comparison"):
         raise ValueError("报告类型仅支持 run / comparison")
+    if kind == "comparison" and (config or {}).get("thresholds"):
+        raise ValueError("对比报告不支持阈值覆盖（thresholds 仅用于单运行报告）")
     if candidate.status != "completed":
         raise ValueError("只有已完成的评测运行才能生成报告")
     if kind == "comparison" and baseline is None:

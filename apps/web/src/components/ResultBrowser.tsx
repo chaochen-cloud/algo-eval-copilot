@@ -105,7 +105,7 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
           {loading ? <Spinner size={14} /> : <RefreshCw size={14} />} 刷新
         </button>
       </div>
-      <div className="detail-note">当前种子数据集的获取类结果集（上传 / 接口 / 命令），含 failed / pending；仅 ready 可选用。评判 / 生成派生集不在此列，在阶段③维度来源中引用。</div>
+      <div className="detail-note">当前种子数据集的获取类结果集（上传 / 接口 / 命令），含 failed / pending；仅 ready 可选用。评判 / 生成派生集不在此列：生成派生集可在阶段②选为主结果集，评判派生集由阶段③作业自动引用。</div>
       {listError && <ErrorBox>{listError}</ErrorBox>}
       {loading ? (
         <div className="loading-row"><Spinner size={16} /> 正在加载结果集…</div>

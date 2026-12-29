@@ -355,7 +355,7 @@ function DimensionTable({ entries, label, showBuckets = false }: {
     <table className="data-table combination-table">
       <thead><tr>
         {showBuckets && <th scope="col">取值 / 样本数</th>}
-        <th scope="col">维度</th>
+        <th scope="col">评分列</th>
         {COUNT_COLUMNS.map(([key, title]) => <th key={key} scope="col" className="combination-count">{title}</th>)}
         <th scope="col">指标 / 实际分母</th>
       </tr></thead>
@@ -389,13 +389,13 @@ function CombinationOverview({ run }: { run: EvalRun }) {
     {run.status === "failed" && <ErrorBox><strong>评测运行失败：</strong>{run.error || "未知错误"}</ErrorBox>}
     <section className="detail-stack tight">
       <div className="detail-section-head">
-        <h3 className="detail-section-title">维度结果</h3>
+        <h3 className="detail-section-title">评分列结果</h3>
         <span className="mini-tag">修订 {run.summary?.combination?.revision ?? "—"}</span>
       </div>
-      <div className="detail-note">各维度独立统计，不计算总分。待评、不适用和无法评分的样本不当作零分；离线任务成功率按原有失败计数口径计算。「对比」页提供逐单元回归清单与晋升门禁。</div>
-      {dimensions.length > 0 ? <DimensionTable label="维度结果" entries={dimensionEntries(run, dimensions)} /> : <InfoBox>暂无维度配置。</InfoBox>}
+      <div className="detail-note">各评分列独立统计，不计算总分。待评和无法评分的样本不当作零分。「对比」页提供逐单元回归清单与晋升门禁。</div>
+      {dimensions.length > 0 ? <DimensionTable label="评分列结果" entries={dimensionEntries(run, dimensions)} /> : <InfoBox>暂无评分列。</InfoBox>}
       {dimensions.length > 0 && <details className="detail-details combination-config">
-        <summary>查看维度配置与评分规则</summary>
+        <summary>查看评分列配置与评分规则</summary>
         <div className="mini-list">{dimensions.map((item) => <div key={item.id} className="mini-list-row combination-rule">
           <strong>{item.name} · <code>{item.id}</code> · {DIMENSION_METHOD_LABELS[item.method]}</strong>
           <span>范围：{scopeLabel(item)}{item.method === "reference" && item.metric ? ` · 指标 ${item.metric.type}` : ""}{item.method !== "reference" ? ` · 规则 ${item.rule_version || "—"} · ${fmtNumber(item.min_score)} 至 ${fmtNumber(item.max_score)}${item.pass_threshold != null ? ` · 通过阈值 ${fmtNumber(item.pass_threshold)}` : ""}` : ""}</span>
@@ -413,7 +413,7 @@ function CombinationOverview({ run }: { run: EvalRun }) {
         })));
         return <div className="detail-stack tight" key={field}>
           <div className="detail-card-title">{field}{block.truncated && <span className="muted">（展示前 {values.length} / {block.total_values} 个取值）</span>}</div>
-          {entries.length ? <DimensionTable label={`按 ${field} 分桶的维度结果`} entries={entries} showBuckets /> : <InfoBox>此字段没有分桶维度结果。</InfoBox>}
+          {entries.length ? <DimensionTable label={`按 ${field} 分桶的评分列结果`} entries={entries} showBuckets /> : <InfoBox>此字段没有分桶评分列结果。</InfoBox>}
         </div>;
       })}
     </section>}
@@ -461,9 +461,9 @@ function CombinationSamples({ run, samples, loading, error, offset, onPage, onRe
   if (run.status !== "completed") return <InfoBox>评测运行完成后才能查看样本级结果。</InfoBox>;
   return <div className="detail-stack tight">
     <div className="combination-toolbar">
-      <label className="compare-baseline"><span>查看维度</span>
+      <label className="compare-baseline"><span>查看评分列</span>
         <select className="select select-sm" value={dimension?.id || ""} onChange={(e) => setSelectedId(e.target.value)}>
-          <option value="">全部维度</option>
+          <option value="">全部评分列</option>
           {dimensions.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.id}</option>)}
         </select>
       </label>
@@ -478,9 +478,9 @@ function CombinationSamples({ run, samples, loading, error, offset, onPage, onRe
       <div><button className="btn btn-outline btn-sm" onClick={onRetry}><RefreshCw size={14} /> 重新加载样本</button></div>
     </> : loading || !samples ? <div className="loading-row"><Spinner size={16} /> 正在加载样本结果…</div>
       : samples.items.length === 0 ? <InfoBox>没有样本级结果。</InfoBox>
-      : <div className="table-scroll tall" tabIndex={0} role="region" aria-label="组合评估样本">
+      : <div className="table-scroll tall" tabIndex={0} role="region" aria-label="宽表快照样本">
         <table className="data-table combination-table combination-samples">
-          <thead><tr><th scope="col">样本 ID</th><th scope="col" className="combination-sample-result">维度结果</th><th scope="col">参考值</th><th scope="col">预测</th></tr></thead>
+          <thead><tr><th scope="col">样本 ID</th><th scope="col" className="combination-sample-result">评分列结果</th><th scope="col">参考值</th><th scope="col">预测</th></tr></thead>
           <tbody>{samples.items.map((row) => <tr key={row.sample_id}>
             <td>
               <code>{row.sample_id}</code>
@@ -531,7 +531,7 @@ function ReviewTab({ run, busy, error, success, revisionConflict, onImport, onRe
   const [fileError, setFileError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   if (run.status !== "completed") return <InfoBox>评测运行完成后才能导入人工评分。</InfoBox>;
-  if (!dimensions.length) return <InfoBox>此运行没有人工评分维度。</InfoBox>;
+  if (!dimensions.length) return <InfoBox>此运行没有人工评分列。</InfoBox>;
   const submit = async () => {
     if (!file) return;
     if (!/\.(csv|jsonl|json)$/i.test(file.name) || file.size === 0) {
@@ -551,10 +551,10 @@ function ReviewTab({ run, busy, error, success, revisionConflict, onImport, onRe
   return <div className="detail-stack">
     <section className="detail-stack tight">
       <div className="detail-section-head">
-        <h3 className="detail-section-title">人工评分维度</h3>
+        <h3 className="detail-section-title">人工评分列</h3>
         <button className="btn btn-outline btn-sm" onClick={onSamples}><Table2 size={14} /> 查看样本 ID</button>
       </div>
-      <DimensionTable label="人工评分维度" entries={dimensionEntries(run, dimensions)} />
+      <DimensionTable label="人工评分列" entries={dimensionEntries(run, dimensions)} />
       <details className="detail-details combination-config">
         <summary>查看评分规则</summary>
         <div className="mini-list">{dimensions.map((item) => <div key={item.id} className="mini-list-row combination-rule">
@@ -963,7 +963,7 @@ function ChangeCellTable({ title, items, emptyText }: { title: string; items: Co
         <div className="table-scroll" tabIndex={0} role="region" aria-label={title}>
           <table className="data-table">
             <thead>
-              <tr><th>样本</th><th>维度</th><th>状态转移</th><th>基线得分</th><th>候选得分</th><th>原因</th></tr>
+              <tr><th>样本</th><th>评分列</th><th>状态转移</th><th>基线得分</th><th>候选得分</th><th>原因</th></tr>
             </thead>
             <tbody>
               {items.map((item, index) => (
@@ -1015,8 +1015,8 @@ function CombinationCompareTab({
       <div className="empty-card">
         <ArrowLeftRight size={20} />
         <div>
-          <strong>暂无可对比的组合评估基线</strong>
-          <span>同一数据集下至少需要两次已完成的组合评估运行。先用另一份结果集运行一次基线版本。</span>
+          <strong>暂无可对比的宽表快照基线</strong>
+          <span>同一数据集下至少需要两次已完成的宽表快照运行。先用另一份结果集运行一次基线版本。</span>
         </div>
       </div>
     );
@@ -1063,7 +1063,7 @@ function CombinationCompareTab({
       </div>
 
       {error && <ErrorBox>{error}</ErrorBox>}
-      {loading && !compare && <div className="loading-row"><Spinner size={16} /> 正在计算组合回归对比…</div>}
+      {loading && !compare && <div className="loading-row"><Spinner size={16} /> 正在计算回归对比…</div>}
 
       {compare && gate && counts && (
         <>
@@ -1107,7 +1107,7 @@ function CombinationCompareTab({
           </section>
 
           <section>
-            <div className="detail-section-title">变化统计（样本 × 维度）</div>
+            <div className="detail-section-title">变化统计（样本 × 评分列）</div>
             <div className="quality-grid">
               <div className={`quality-card tone-${counts.regression > 0 ? "warn" : "good"}`}><span>回归</span><strong>{counts.regression}</strong></div>
               <div className={`quality-card tone-${counts.fix > 0 ? "good" : "plain"}`}><span>修复 / 提升</span><strong>{counts.fix}</strong></div>
@@ -1118,10 +1118,10 @@ function CombinationCompareTab({
           </section>
 
           <section>
-            <div className="detail-section-title">逐维度指标对比</div>
-            <div className="table-scroll" tabIndex={0} role="region" aria-label="逐维度指标对比">
+            <div className="detail-section-title">逐列指标对比</div>
+            <div className="table-scroll" tabIndex={0} role="region" aria-label="逐列指标对比">
               <table className="data-table compare-table">
-                <thead><tr><th>维度 / 指标</th><th>基线</th><th>候选</th><th>变化</th><th>结论</th></tr></thead>
+                <thead><tr><th>评分列 / 指标</th><th>基线</th><th>候选</th><th>变化</th><th>结论</th></tr></thead>
                 <tbody>
                   {compare.dimensions.flatMap((dim) => dim.metrics.map((entry, index) => (
                     <tr key={`${dim.id}:${entry.name}`}>
@@ -1393,7 +1393,7 @@ export default function RunDetailModal({
         kind,
         run_id: run.id,
         baseline_run_id: kind === "comparison" ? baselineId : null,
-        title: combination && kind === "run" ? `组合评估报告 · ${run.name} · 修订 ${revision ?? "—"}` : undefined,
+        title: combination && kind === "run" ? `宽表快照报告 · ${run.name} · 修订 ${revision ?? "—"}` : undefined,
         session_id: sessionId || undefined,
       });
       onToast("success", kind === "comparison" ? "对比报告已生成" : "运行报告已生成");
@@ -1476,7 +1476,7 @@ export default function RunDetailModal({
       }
       subtitle={
         run
-          ? `${TASK_LABELS[run.task_type]}${combination ? " · 组合评估" : ""} · ${run.dataset_name} · ${run.result_name} · ${run.id}`
+          ? `${TASK_LABELS[run.task_type]}${combination ? " · 宽表快照" : ""} · ${run.dataset_name} · ${run.result_name} · ${run.id}`
           : `运行 ID：${runId}`
       }
       onClose={onClose}

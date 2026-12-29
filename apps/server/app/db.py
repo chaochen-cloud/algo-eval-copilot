@@ -38,6 +38,12 @@ def init_db() -> None:
                 conn.execute(text("ALTER TABLE result_sets ADD COLUMN annotation_revision INTEGER"))
             if not any(col["name"] == "mode" for col in inspect(conn).get_columns("annotation_jobs")):
                 conn.execute(text("ALTER TABLE annotation_jobs ADD COLUMN mode VARCHAR(16) NOT NULL DEFAULT 'judge'"))
+            if not any(col["name"] == "archived_at" for col in inspect(conn).get_columns("annotation_jobs")):
+                conn.execute(text("ALTER TABLE annotation_jobs ADD COLUMN archived_at DATETIME"))
+            # 进程重启会中断正在执行的作业任务，遗留的 running 状态需恢复：
+            # 已有完成修订的回到 ready（最新派生集仍可用），从未完成的标记 failed 提示重跑。
+            conn.execute(text("UPDATE annotation_jobs SET status='ready' WHERE status='running' AND revision > 0"))
+            conn.execute(text("UPDATE annotation_jobs SET status='failed', error='服务重启中断了上次运行，请重跑' WHERE status='running' AND revision = 0"))
             if not any(col["name"] == "workflow" for col in inspect(conn).get_columns("projects")):
                 conn.execute(text("ALTER TABLE projects ADD COLUMN workflow JSON NOT NULL DEFAULT '{}'"))
             dataset_columns = inspect(conn).get_columns("datasets")

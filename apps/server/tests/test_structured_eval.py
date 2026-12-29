@@ -7,8 +7,8 @@ import zipfile
 import pytest
 
 from .test_api_flow import (
+    create_annotation_job,
     create_project,
-    rule_dimension,
     run_agent_annotation,
     upload_mixed_dataset,
     upload_structured_result,
@@ -69,7 +69,7 @@ async def test_structured_project_creation_and_update(client):
     project = await create_project(client, "structured", "结构化项目")
     assert project["metric_specs"] == []
     response = await client.post("/api/projects", json={"name": "带指标的结构化", "task_type": "structured", "metric_specs": [{"type": "generation"}]})
-    assert response.status_code == 400 and "组合评估" in response.json()["detail"]
+    assert response.status_code == 400 and "评判作业" in response.json()["detail"]
     other = await create_project(client, "generation", "切换类型")
     response = await client.patch(f"/api/projects/{other['id']}", json={"task_type": "structured"})
     assert response.status_code == 200 and response.json()["metric_specs"] == []
@@ -92,27 +92,25 @@ async def test_structured_rfq_object_import_combination_run(client, monkeypatch)
     assert result["provider_config"]["value_fields"] == RFQ_VALUE_FIELDS
     assert result["provider_config"]["metadata_fields"] == ["elapsed", "http_code", "retries"]
 
-    # 普通评测被拒绝；参考值维度被拒绝
+    # 普通评测被拒绝；旧 combination 载荷被拒绝
     payload = {"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"]}
     response = await client.post("/api/runs", json=payload)
-    assert response.status_code == 400 and "组合评估" in response.json()["detail"]
+    assert response.status_code == 400 and "评判作业" in response.json()["detail"]
     reference_dim = {"id": "ref", "name": "参考", "method": "reference", "scope": {"kind": "all"}, "metric": {"type": "generation"}}
     response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": [reference_dim]}})
-    assert response.status_code == 400 and "结构化" in response.json()["detail"]
+    assert response.status_code == 400 and "已移除" in response.json()["detail"]
 
-    _, annotation_source = await run_agent_annotation(client, project, dataset, result["id"], name="质量标注", rubric="按字段完整性评分")
-    dimensions = [
-        {**rule_dimension("quality", "agent", {"kind": "all"}), "annotation_source": annotation_source},
-        rule_dimension("review", "human", {"kind": "metadata", "field": "http_code", "value": 200}),
-    ]
-    response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": dimensions}, "slice_fields": ["channel", "http_code"]})
+    agent_job, _ = await run_agent_annotation(client, project, dataset, result["id"], name="质量标注", rubric="按字段完整性评分")
+    human_job = await create_annotation_job(client, project, dataset, annotator="human", name="人工复核")
+    response = await client.post("/api/runs", json={**payload, "annotation_jobs": [agent_job["id"], human_job["id"]], "slice_fields": ["channel", "http_code"]})
     assert response.status_code == 201, response.text
     run = await wait_run(client, response.json()["id"])
     assert run["status"] == "completed", run
     quality, review = run["metric_results"]
+    assert quality["id"] == agent_job["id"] and review["id"] == human_job["id"]
     assert quality["counts"]["scored"] == 2 and quality["counts"]["failed"] == 1
     assert quality["metrics"]["mean_score"] == pytest.approx(7.5)
-    assert review["counts"]["pending"] == 2 and review["counts"]["not_applicable"] == 1
+    assert review["counts"]["pending"] == 3 and review["counts"]["not_applicable"] == 0
     samples = (await client.get(f"/api/runs/{run['id']}/samples")).json()["items"]
     first = samples[0]
     assert first["prediction"] == {"title": "询价单 v1-1", "description": "采购 3 件轴承", "quantity": 3, "quantityUnit": "件"}
@@ -132,8 +130,8 @@ async def test_structured_nested_prediction_single_field_upload(client, monkeypa
     predictions = [{"sample_id": row["sample_id"], "prediction": {key: row[key] for key in RFQ_VALUE_FIELDS}} for row in rfq_raw_rows()]
     result = await upload_structured_result(client, project, dataset, predictions)
     assert result["status"] == "ready"
-    dimensions = [rule_dimension("review", "human", {"kind": "all"})]
-    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "combination": {"dimensions": dimensions}})
+    job = await create_annotation_job(client, project, dataset, annotator="human", name="人工复核")
+    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "annotation_jobs": [job["id"]]})
     assert response.status_code == 201, response.text
     run = await wait_run(client, response.json()["id"])
     assert run["status"] == "completed"
@@ -176,10 +174,10 @@ def test_normalize_result_rows_object_and_metadata():
     assert listed[1]["value"] == {"title": "询价单 v1-2", "quantity": 10}
 
 
-async def _combination_run(client, project, dataset, result, dimensions, name):
+async def _combination_run(client, project, dataset, result, job_ids, name):
     response = await client.post("/api/runs", json={
         "project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"],
-        "name": name, "combination": {"dimensions": dimensions},
+        "name": name, "annotation_jobs": job_ids,
     })
     assert response.status_code == 201, response.text
     run = await wait_run(client, response.json()["id"])
@@ -208,21 +206,21 @@ async def test_combination_regression_gate_approval_and_report(client, monkeypat
     cand_preds = [{"sample_id": sid, "prediction": f"基线回答 {sid}" if sid != "s4" else "候选改写回答 s4"} for sid in ("s1", "s2", "s3", "s4")]
     base_result = await upload_structured_result(client, project, dataset, base_preds)
     cand_result = await upload_structured_result(client, project, dataset, cand_preds)
-    review = rule_dimension("review", "human", {"kind": "all"})
-    extra = rule_dimension("extra", "human", {"kind": "all"})
-    baseline = await _combination_run(client, project, dataset, base_result, [review], "基线组合")
-    candidate = await _combination_run(client, project, dataset, cand_result, [review, extra], "候选组合")
+    review_id = (await create_annotation_job(client, project, dataset, annotator="human", name="人工复核"))["id"]
+    extra_id = (await create_annotation_job(client, project, dataset, annotator="human", name="补充评审"))["id"]
+    baseline = await _combination_run(client, project, dataset, base_result, [review_id], "基线组合")
+    candidate = await _combination_run(client, project, dataset, cand_result, [review_id, extra_id], "候选组合")
     baseline = await _import_scores(client, baseline["id"], [
-        {"sample_id": "s1", "dimension_id": "review", "score": 8},
-        {"sample_id": "s2", "dimension_id": "review", "score": 8},
-        {"sample_id": "s3", "dimension_id": "review", "status": "failed", "reason": "无法核实"},
-        {"sample_id": "s4", "dimension_id": "review", "score": 6},
+        {"sample_id": "s1", "dimension_id": review_id, "score": 8},
+        {"sample_id": "s2", "dimension_id": review_id, "score": 8},
+        {"sample_id": "s3", "dimension_id": review_id, "status": "failed", "reason": "无法核实"},
+        {"sample_id": "s4", "dimension_id": review_id, "score": 6},
     ])
     candidate = await _import_scores(client, candidate["id"], [
-        {"sample_id": "s1", "dimension_id": "review", "score": 8},
-        {"sample_id": "s2", "dimension_id": "review", "score": 5},
-        {"sample_id": "s3", "dimension_id": "review", "score": 7},
-        {"sample_id": "s4", "dimension_id": "review", "score": 6},
+        {"sample_id": "s1", "dimension_id": review_id, "score": 8},
+        {"sample_id": "s2", "dimension_id": review_id, "score": 5},
+        {"sample_id": "s3", "dimension_id": review_id, "score": 7},
+        {"sample_id": "s4", "dimension_id": review_id, "score": 6},
     ])
 
     response = await client.get(f"/api/runs/{candidate['id']}/compare", params={"baseline": baseline["id"]})
@@ -232,12 +230,12 @@ async def test_combination_regression_gate_approval_and_report(client, monkeypat
     assert comp["counts"]["regression"] == 1 and comp["counts"]["fix"] == 1
     assert comp["counts"]["changed_output"] == 1 and comp["counts"]["new"] == 4
     regression = comp["changes"]["regression"][0]
-    assert regression["sample_id"] == "s2" and regression["dimension_id"] == "review"
+    assert regression["sample_id"] == "s2" and regression["dimension_id"] == review_id
     assert regression["baseline_scores"] == {"score": 8.0} and regression["candidate_scores"] == {"score": 5.0}
     fix = comp["changes"]["fix"][0]
     assert fix["sample_id"] == "s3" and fix["baseline_status"] == "failed" and fix["candidate_status"] == "scored"
     assert comp["changes"]["changed_output"][0]["sample_id"] == "s4"
-    assert all(item["dimension_id"] == "extra" for item in comp["changes"]["new"])
+    assert all(item["dimension_id"] == extra_id for item in comp["changes"]["new"])
     gate = comp["gate"]
     assert gate["passed"] is False and gate["regressions"] == 1 and gate["approved"] is False
     assert any("回归" in reason for reason in gate["reasons"])
@@ -254,12 +252,12 @@ async def test_combination_regression_gate_approval_and_report(client, monkeypat
 
     # 零回归候选：分数不低于基线，输出相同
     good_result = await upload_structured_result(client, project, dataset, base_preds)
-    good = await _combination_run(client, project, dataset, good_result, [review], "零回归候选")
+    good = await _combination_run(client, project, dataset, good_result, [review_id], "零回归候选")
     good = await _import_scores(client, good["id"], [
-        {"sample_id": "s1", "dimension_id": "review", "score": 8},
-        {"sample_id": "s2", "dimension_id": "review", "score": 9},
-        {"sample_id": "s3", "dimension_id": "review", "score": 7},
-        {"sample_id": "s4", "dimension_id": "review", "score": 6},
+        {"sample_id": "s1", "dimension_id": review_id, "score": 8},
+        {"sample_id": "s2", "dimension_id": review_id, "score": 9},
+        {"sample_id": "s3", "dimension_id": review_id, "score": 7},
+        {"sample_id": "s4", "dimension_id": review_id, "score": 6},
     ])
     comp = (await client.get(f"/api/runs/{good['id']}/compare", params={"baseline": baseline["id"]})).json()
     assert comp["counts"]["regression"] == 0 and comp["counts"]["fix"] == 2
@@ -270,8 +268,8 @@ async def test_combination_regression_gate_approval_and_report(client, monkeypat
     assert comp["gate"]["passed"] is True and comp["gate"]["reasons"] == []
     assert comp["gate"]["promotion"]["reviewer"] == "评审 B"
 
-    # 回填产生新修订后批准失效（candidate 已批准，extra 维度仍待评）
-    candidate = await _import_scores(client, candidate["id"], [{"sample_id": "s1", "dimension_id": "extra", "score": 9}], revision=2)
+    # 回填产生新修订后批准失效（candidate 已批准，extra 列仍待评）
+    candidate = await _import_scores(client, candidate["id"], [{"sample_id": "s1", "dimension_id": extra_id, "score": 9}], revision=2)
     assert candidate["summary"]["combination"]["revision"] == 3
     comp = (await client.get(f"/api/runs/{candidate['id']}/compare", params={"baseline": baseline["id"]})).json()
     assert comp["gate"]["passed"] is False and any("重新批准" in reason for reason in comp["gate"]["reasons"])
@@ -309,7 +307,8 @@ async def test_combination_and_legacy_runs_cannot_mix(client, monkeypatch):
     preds = [{"sample_id": "s1", "prediction": "参考答案"}]
     mixed_result = await upload_structured_result(client, project, mixed, preds)
     required_result = await upload_structured_result(client, project, required, preds)
-    combo = await _combination_run(client, project, mixed, mixed_result, [rule_dimension("review", "human", {"kind": "all"})], "组合运行")
+    combo_job = await create_annotation_job(client, project, mixed, annotator="human", name="人工复核")
+    combo = await _combination_run(client, project, mixed, mixed_result, [combo_job["id"]], "组合运行")
     response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": required["id"], "result_set_id": required_result["id"], "metric_specs": [{"type": "generation"}]})
     legacy = await wait_run(client, response.json()["id"])
     assert legacy["status"] == "completed"

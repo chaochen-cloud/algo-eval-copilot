@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { api } from "./api";
-import type { AnnotationJob, Dataset, EvalRun, Project, ReportConfig, ResultSet, Stage3JudgeJob } from "./types";
+import type { AnnotationJob, Dataset, EvalRun, Project, ReportConfig, ResultSet } from "./types";
 import { computeStaleness, rerunFrom, stage2Fingerprint, stage3Fingerprint, stage4Fingerprint, type WorkflowContext } from "./workflow";
 
 export interface Stage3Config {
   metricSpecs?: any[] | null;
-  combination?: any;
+  annotationJobs?: string[] | null;
   sliceFields?: string[] | null;
-  judgeJobs?: Stage3JudgeJob[] | null;
   name?: string | null;
 }
 

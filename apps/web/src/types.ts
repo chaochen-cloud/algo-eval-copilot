@@ -84,6 +84,8 @@ export interface AnnotationJob {
   revisions: AnnotationRevision[];
   error: string | null;
   session_id: string | null;
+  archived_at: string | null;
+  config_stale: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -144,6 +146,7 @@ export interface ReportConfig {
   metrics?: string[] | null;
   sliceFields?: string[] | null;
   dimensions?: string[] | null;
+  thresholds?: Record<string, number> | null;
   sampleLimit?: number;
 }
 
@@ -162,6 +165,7 @@ export interface ProjectWorkflow {
     runId?: string | null;
     name?: string | null;
     combination?: any;
+    annotationJobs?: string[] | null;
     revisionSnapshot?: Record<string, number> | null;
     sliceFields?: string[] | null;
     metricSpecs?: any[] | null;
@@ -387,6 +391,7 @@ export interface RunSummary {
   warnings?: string[];
   primary_metric?: string;
   combination?: { version: 1; dimensions: Dimension[]; revision: number; report_id?: string | null };
+  annotation_jobs?: string[];
   promotion?: PromotionInfo | null;
   invalid_examples?: { sample_id: string; reason: string; label?: any; prediction?: string }[];
 }

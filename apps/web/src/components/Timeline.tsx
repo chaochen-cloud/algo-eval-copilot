@@ -428,7 +428,7 @@ function RunCard({
         </div>
       )}
 
-      {!running && !failed && combination && <div className="run-quality">组合评估 · {(combination.dimensions || []).length} 个维度</div>}
+      {!running && !failed && combination && <div className="run-quality">宽表快照 · {(combination.dimensions || []).length} 个评分列</div>}
       {!running && !failed && run.summary && !combination && (
         <div className="run-quality">
           有效样本 {run.summary.paired ?? "—"} / {run.summary.total_samples ?? "—"}

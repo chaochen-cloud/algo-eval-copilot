@@ -12,7 +12,6 @@ from .conftest import wait_until
 from .test_api_flow import (
     create_annotation_job,
     create_project,
-    rule_dimension,
     run_agent_annotation,
     upload_mixed_dataset,
     upload_structured_result,
@@ -206,33 +205,53 @@ async def test_annotation_human_import_validation_and_guards(client):
     assert bad.status_code == 400
 
 
-async def test_combination_missing_annotation_and_source_validation(client):
+async def test_combination_missing_annotation_and_source_validation(client, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.acp.judge import QoderJudge
+
+    score = AsyncMock(return_value={"s1": {"text": '{"score": 8, "reason": "清楚"}'}})
+    monkeypatch.setattr(QoderJudge, "from_database", lambda: type("Judge", (), {"score": score})())
     project = await create_project(client, "generation", "缺失标注")
     dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1"}, {"sample_id": "s2"}])).json()
     result = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "a"}, {"sample_id": "s2", "prediction": "b"}])
-    human_job = await create_annotation_job(client, project, dataset, annotator="human", name="部分人工")
-    imported = await client.post(f"/api/annotations/{human_job['id']}/import", files={"file": ("s.json", json.dumps([{"sample_id": "s1", "score": 8}]), "text/plain")})
-    derived_id = imported.json()["result_set"]["id"]
     payload = {"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"]}
 
-    legacy = {**rule_dimension("judge", "agent", {"kind": "all"})}
+    legacy = {"id": "judge", "name": "judge", "method": "agent", "scope": {"kind": "all"},
+              "rubric": "按清晰度评分", "rule_version": "v1", "min_score": 0, "max_score": 10, "pass_threshold": 7}
     response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": [legacy]}})
-    assert response.status_code == 400 and "annotation_source" in response.json()["detail"]
+    assert response.status_code == 400 and "已移除" in response.json()["detail"]
 
-    response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": [{**legacy, "annotation_source": result["id"]}]}})
-    assert response.status_code == 400 and "标注作业派生" in response.json()["detail"]
+    response = await client.post("/api/runs", json={**payload, "annotation_jobs": []})
+    assert response.status_code == 400 and "1–20" in response.json()["detail"]
 
-    response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": [{**legacy, "annotation_source": "rs_missing"}]}})
+    response = await client.post("/api/runs", json={**payload, "annotation_jobs": ["ann_missing"]})
     assert response.status_code == 400 and "不存在" in response.json()["detail"]
 
-    response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": [{**legacy, "annotation_source": derived_id}]}})
+    other_project = await create_project(client, "generation", "其他项目")
+    other_dataset = (await upload_mixed_dataset(client, other_project, [{"sample_id": "s1"}])).json()
+    foreign_job = await create_annotation_job(client, other_project, other_dataset, annotator="human", name="跨项目作业")
+    response = await client.post("/api/runs", json={**payload, "annotation_jobs": [foreign_job["id"]]})
+    assert response.status_code == 400 and "同一数据集" in response.json()["detail"]
+
+    gen = await client.post("/api/annotations", json={"project_id": project["id"], "dataset_id": dataset["id"], "name": "生成作业", "mode": "generate", "output_schema": {"title": "string"}})
+    assert gen.status_code == 201, gen.text
+    response = await client.post("/api/runs", json={**payload, "annotation_jobs": [gen.json()["id"]]})
+    assert response.status_code == 400 and "judge" in response.json()["detail"]
+
+    agent_job = await create_annotation_job(client, project, dataset, result["id"], name="Agent 标注")
+    response = await client.post("/api/runs", json={**payload, "annotation_jobs": [agent_job["id"]]})
+    assert response.status_code == 400 and "尚无就绪" in response.json()["detail"]
+
+    assert (await client.post(f"/api/annotations/{agent_job['id']}/run")).status_code == 200
+    agent_job = await wait_annotation(client, agent_job["id"])
+    response = await client.post("/api/runs", json={**payload, "annotation_jobs": [agent_job["id"]]})
     assert response.status_code == 201, response.text
     run = await wait_run(client, response.json()["id"])
     assert run["status"] == "completed"
-    cells = {row["sample_id"]: row["dimensions"]["judge"] for row in (await client.get(f"/api/runs/{run['id']}/samples")).json()["items"]}
+    cells = {row["sample_id"]: row["dimensions"][agent_job["id"]] for row in (await client.get(f"/api/runs/{run['id']}/samples")).json()["items"]}
     assert cells["s1"]["status"] == "scored" and cells["s1"]["score"] == 8
-    assert cells["s2"]["status"] == "failed" and cells["s2"]["reason_code"] == "missing_annotation"
-    assert cells["s1"]["provenance"]["annotator"] == "human"
+    assert cells["s2"]["status"] == "failed" and cells["s2"]["reason_code"] == "annotation_failed"
+    assert cells["s1"]["provenance"]["annotator"] == "agent"
 
 
 async def test_legacy_inline_combination_run_still_readable(client, monkeypatch):
@@ -245,10 +264,10 @@ async def test_legacy_inline_combination_run_still_readable(client, monkeypatch)
     dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1", "input": {"question": "q"}}])).json()
     result = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "a"}])
     payload = {"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"]}
-    dimensions = [rule_dimension("review", "human", {"kind": "all"})]
+    job = await create_annotation_job(client, project, dataset, annotator="human", name="人工复核")
     runs = []
     for _ in range(2):
-        response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": dimensions}})
+        response = await client.post("/api/runs", json={**payload, "annotation_jobs": [job["id"]]})
         runs.append(await wait_run(client, response.json()["id"]))
     legacy_run, candidate = runs
     with SessionLocal() as db:
@@ -256,12 +275,148 @@ async def test_legacy_inline_combination_run_still_readable(client, monkeypatch)
         plan = run.summary["combination"]
         plan["dimensions"].append({"id": "judge", "name": "旧版 inline", "method": "agent", "scope": {"kind": "all"},
                                    "rubric": "旧规则", "rule_version": "v0", "min_score": 0, "max_score": 10, "pass_threshold": 7})
+        plan["dimensions"].append({"id": "ref", "name": "旧参考比对", "method": "reference", "scope": {"kind": "all"},
+                                   "metric": {"type": "generation", "params": {}}})
         run.summary = {**run.summary, "combination": plan}
+        run.metric_results = [*run.metric_results, {
+            "id": "ref", "name": "旧参考比对", "method": "reference", "type": "generation",
+            "counts": {"total": 1, "applicable": 1, "scored": 1, "pending": 0, "failed": 0, "not_applicable": 0},
+            "metrics": {"exact_match": 1.0, "token_f1": 1.0}, "denominators": {"exact_match": 1, "token_f1": 1},
+            "unavailable_reasons": {}, "details": {},
+        }]
         db.commit()
     assert (await client.get(f"/api/runs/{legacy_run['id']}")).status_code == 200
     assert (await client.get(f"/api/runs/{legacy_run['id']}/samples")).status_code == 200
     report = await client.post("/api/reports", json={"project_id": project["id"], "run_id": legacy_run["id"]})
     assert report.status_code == 201, report.text
+    assert "参考值比对" in report.json()["markdown"]
     comparison = await client.get(f"/api/runs/{candidate['id']}/compare", params={"baseline": legacy_run["id"]})
     assert comparison.status_code == 200, comparison.text
     assert comparison.json()["kind"] == "combination"
+
+
+async def test_annotation_job_edit_updates_config_not_history(client, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.acp.judge import QoderJudge
+
+    score = AsyncMock(return_value={"s1": {"text": '{"score": 8, "reason": "清楚"}'}})
+    monkeypatch.setattr(QoderJudge, "from_database", lambda: type("Judge", (), {"score": score})())
+    project = await create_project(client, "generation", "编辑作业")
+    dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1", "input": {"question": "q"}}])).json()
+    result = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "a"}])
+    job = await create_annotation_job(client, project, dataset, result["id"], name="原名")
+    assert (await client.post(f"/api/annotations/{job['id']}/run")).status_code == 200
+    job = await wait_annotation(client, job["id"])
+    assert job["revision"] == 1 and job["config_stale"] is False
+
+    edited = await client.patch(f"/api/annotations/{job['id']}", json={"name": "新名", "rubric": "改后的规则", "pass_threshold": 8})
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert body["name"] == "新名" and body["rubric"] == "改后的规则" and body["pass_threshold"] == 8
+    assert body["revision"] == 1 and len(body["revisions"]) == 1  # 历史不改
+    assert body["config_stale"] is True  # 规则改了但未重跑
+
+    assert (await client.patch(f"/api/annotations/{job['id']}", json={"min_score": 10, "max_score": 5})).status_code == 400
+    assert (await client.patch(f"/api/annotations/{job['id']}", json={})).status_code == 400
+    assert (await client.patch(f"/api/annotations/{job['id']}", json={"name": " "})).status_code == 400
+
+    assert (await client.post(f"/api/annotations/{job['id']}/run")).status_code == 200
+    rerun = await wait_annotation(client, job["id"])
+    assert rerun["revision"] == 2 and rerun["config_stale"] is False
+
+
+async def test_annotation_job_delete_hard_when_unreferenced(client, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.acp.judge import QoderJudge
+
+    score = AsyncMock(return_value={"s1": {"text": '{"score": 8, "reason": "ok"}'}})
+    monkeypatch.setattr(QoderJudge, "from_database", lambda: type("Judge", (), {"score": score})())
+    project = await create_project(client, "generation", "删除作业")
+    dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1", "input": {"question": "q"}}])).json()
+    result = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "a"}])
+    job = await create_annotation_job(client, project, dataset, result["id"], name="待删")
+    assert (await client.post(f"/api/annotations/{job['id']}/run")).status_code == 200
+    job = await wait_annotation(client, job["id"])
+    rs_id = job["revisions"][-1]["result_set_id"]
+    assert (await client.get(f"/api/results/{rs_id}")).status_code == 200
+
+    response = await client.delete(f"/api/annotations/{job['id']}")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"deleted": True, "archived": False}
+    assert (await client.get(f"/api/annotations/{job['id']}")).status_code == 404
+    assert (await client.get(f"/api/results/{rs_id}")).status_code == 404  # 派生集级联删除
+
+
+async def test_annotation_job_delete_archives_when_referenced(client):
+    project = await create_project(client, "generation", "归档作业")
+    dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1"}, {"sample_id": "s2"}])).json()
+    result = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "a"}, {"sample_id": "s2", "prediction": "b"}])
+    job = await create_annotation_job(client, project, dataset, annotator="human", name="被引用")
+    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "annotation_jobs": [job["id"]]})
+    assert response.status_code == 201, response.text
+    await wait_run(client, response.json()["id"])
+
+    deleted = await client.delete(f"/api/annotations/{job['id']}")
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted"] is False and deleted.json()["archived"] is True
+    fetched = await client.get(f"/api/annotations/{job['id']}")
+    assert fetched.status_code == 200 and fetched.json()["archived_at"]
+    assert all(j["id"] != job["id"] for j in (await client.get(f"/api/annotations?project_id={project['id']}")).json())
+    assert any(j["id"] == job["id"] for j in (await client.get(f"/api/annotations?project_id={project['id']}&include_archived=true")).json())
+    assert (await client.patch(f"/api/annotations/{job['id']}", json={"name": "x"})).status_code == 409
+    again = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "annotation_jobs": [job["id"]]})
+    assert again.status_code == 400 and "归档" in again.json()["detail"]
+
+
+async def test_annotation_job_delete_blocked_when_run_active(client, monkeypatch):
+    async def _noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.routes.execute_run", _noop)
+    project = await create_project(client, "generation", "运行中引用")
+    dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1"}])).json()
+    result = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "a"}])
+    job = await create_annotation_job(client, project, dataset, annotator="human", name="运行中")
+    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "annotation_jobs": [job["id"]]})
+    assert response.status_code == 201
+    assert (await client.delete(f"/api/annotations/{job['id']}")).status_code == 409
+
+
+async def test_generate_job_delete_archives_when_dependent(client, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.acp.judge import QoderJudge
+
+    generate = AsyncMock(return_value={"s1": {"text": '{"title": "t", "quantity": 1}'}})
+    monkeypatch.setattr(QoderJudge, "from_database", lambda: type("Judge", (), {"generate": generate})())
+    project = await create_project(client, "structured", "依赖归档")
+    dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1", "input": {"text": "x"}}])).json()
+    gen = await client.post("/api/annotations", json={"project_id": project["id"], "dataset_id": dataset["id"], "name": "生成", "mode": "generate", "output_schema": {"title": "string", "quantity": "integer"}})
+    gen_job = gen.json()
+    assert (await client.post(f"/api/annotations/{gen_job['id']}/run")).status_code == 200
+    gen_job = await wait_annotation(client, gen_job["id"])
+    gen_rs = gen_job["revisions"][-1]["result_set_id"]
+    await create_annotation_job(client, project, dataset, gen_rs, name="依赖生成的 judge")
+
+    deleted = await client.delete(f"/api/annotations/{gen_job['id']}")
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["archived"] is True and deleted.json()["deleted"] is False
+    assert (await client.get(f"/api/results/{gen_rs}")).status_code == 200  # 派生集保留供依赖作业
+
+
+async def test_startup_recovers_orphaned_running_jobs(client):
+    from app.db import SessionLocal, init_db
+    from app.models import AnnotationJob
+
+    project = await create_project(client, "generation", "重启恢复")
+    dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1"}, {"sample_id": "s2"}])).json()
+    never_run = await create_annotation_job(client, project, dataset, annotator="human", name="从未完成")
+    ran = await create_annotation_job(client, project, dataset, annotator="human", name="已有修订")
+    await client.post(f"/api/annotations/{ran['id']}/import", files={"file": ("s.json", json.dumps([{"sample_id": "s1", "score": 8}]), "text/plain")})
+    with SessionLocal() as db:
+        for jid in (never_run["id"], ran["id"]):
+            db.get(AnnotationJob, jid).status = "running"  # 模拟进程重启遗留的 running
+        db.commit()
+    init_db()
+    assert (await client.get(f"/api/annotations/{never_run['id']}")).json()["status"] == "failed"
+    recovered = (await client.get(f"/api/annotations/{ran['id']}")).json()
+    assert recovered["status"] == "ready" and recovered["revision"] == 1

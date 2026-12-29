@@ -15,9 +15,9 @@ const SECTION_LABELS: { key: SectionKey; label: string }[] = [
   { key: "samples", label: "样本判定明细" },
   { key: "slices", label: "分桶指标" },
   { key: "warnings", label: "告警与说明" },
-  { key: "scoreStatus", label: "评分状态（组合）" },
-  { key: "perDimension", label: "逐维度指标（组合）" },
-  { key: "rubricConfig", label: "评分配置（组合）" },
+  { key: "scoreStatus", label: "评分状态（快照）" },
+  { key: "perDimension", label: "逐列指标（快照）" },
+  { key: "rubricConfig", label: "评分配置（快照）" },
   { key: "gate", label: "晋升门禁（对比）" },
 ];
 
@@ -43,11 +43,14 @@ export default function Stage4ConfigPanel({ run, initial, onSave, saving }: {
   const [metrics, setMetrics] = useState<string[] | null>(initial?.metrics ?? null);
   const [sliceFields, setSliceFields] = useState<string[] | null>(initial?.sliceFields ?? null);
   const [dimensions, setDimensions] = useState<string[] | null>(initial?.dimensions ?? null);
+  const [thresholds, setThresholds] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(initial?.thresholds ?? {}).map(([id, value]) => [id, String(value)])));
   const [sampleLimit, setSampleLimit] = useState<string>(initial?.sampleLimit != null ? String(initial.sampleLimit) : "20");
 
   const metricOptions = runMetricNames(run);
   const sliceOptions = Object.keys(run?.slices || {});
   const dimensionOptions = run?.summary?.combination?.dimensions ?? [];
+  const scoreableColumns = dimensionOptions.filter((dim) => dim.method === "agent" || dim.method === "human");
 
   const toggleSection = (key: string) => setSections((prev) => ({ ...prev, [key]: !prev[key] }));
   const toggleMetric = (name: string) => setMetrics((prev) => {
@@ -69,11 +72,15 @@ export default function Stage4ConfigPanel({ run, initial, onSave, saving }: {
 
   const save = () => {
     const limit = Number(sampleLimit);
+    const thresholdOverrides = Object.fromEntries(
+      Object.entries(thresholds).filter(([, value]) => value.trim() !== "").map(([id, value]) => [id, Number(value)]),
+    );
     const config: ReportConfig = {
       sections: Object.fromEntries(SECTION_LABELS.map(({ key }) => [key, sections[key] ?? true])),
       metrics,
       sliceFields,
       dimensions,
+      thresholds: Object.keys(thresholdOverrides).length ? thresholdOverrides : null,
       sampleLimit: Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 20,
     };
     void onSave(config);
@@ -86,6 +93,7 @@ export default function Stage4ConfigPanel({ run, initial, onSave, saving }: {
     setMetrics(null);
     setSliceFields(null);
     setDimensions(null);
+    setThresholds({});
     setSampleLimit("20");
     void onSave(null);
   };
@@ -114,13 +122,37 @@ export default function Stage4ConfigPanel({ run, initial, onSave, saving }: {
       )}
       {dimensionOptions.length > 0 && (
         <div className="field">
-          <span className="field-label">评估列（维度）</span>
+          <span className="field-label">评分列</span>
           <div className="chip-select">
             {dimensionOptions.map((dim) => (
               <button key={dim.id} type="button" className={`select-chip ${(dimensions ?? dimensionOptions.map((d) => d.id)).includes(dim.id) ? "active" : ""}`} onClick={() => toggleDimension(dim.id)} disabled={saving}>{dim.name}</button>
             ))}
           </div>
-          <span className="field-hint">选中的维度写入报告的逐维板块与样本明细，并作为标注宽表预览 / 导出的默认评估列；全不选等同于全选。</span>
+          <span className="field-hint">选中的评分列写入报告的逐列板块与样本明细，并作为宽表预览 / 导出的默认评估列；全不选等同于全选。</span>
+        </div>
+      )}
+      {scoreableColumns.length > 0 && (
+        <div className="field">
+          <span className="field-label">通过阈值覆盖（仅本报告）</span>
+          <div className="form-grid two">
+            {scoreableColumns.map((dim) => (
+              <label className="field" key={dim.id}>
+                <span className="field-label">{dim.name}</span>
+                <input
+                  className="input"
+                  type="number"
+                  step="any"
+                  min={dim.min_score ?? 0}
+                  max={dim.max_score ?? 10}
+                  value={thresholds[dim.id] ?? ""}
+                  placeholder={dim.pass_threshold != null ? `作业阈值 ${dim.pass_threshold}` : "作业未设阈值"}
+                  onChange={(e) => setThresholds((prev) => ({ ...prev, [dim.id]: e.target.value }))}
+                  disabled={saving}
+                />
+              </label>
+            ))}
+          </div>
+          <span className="field-hint">留空沿用作业阈值；填写后仅按新阈值重算本报告的通过率，不改快照存储指标与晋升门禁。阈值须在该列评分范围内。</span>
         </div>
       )}
       {sliceOptions.length > 0 && (

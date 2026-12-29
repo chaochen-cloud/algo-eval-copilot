@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Plus, RefreshCw, Upload } from "lucide-react";
+import { Pencil, Play, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { api } from "../api";
 import type { AnnotationJob, Dataset, Project, ResultSet } from "../types";
 import { fmtShortDate, runStatusLabel } from "../format";
@@ -31,6 +31,8 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
   const [threshold, setThreshold] = useState("");
   const [sourceRs, setSourceRs] = useState("");
   const [creating, setCreating] = useState(false);
+  const [editingJobId, setEditingJobId] = useState<string | null>(null);
+  const [deletingJob, setDeletingJob] = useState<string | null>(null);
   const [busyJob, setBusyJob] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const importRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -72,11 +74,74 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
 
   useEffect(() => { void load(); }, [load]);
 
+  const resetForm = () => {
+    setName(""); setRubric(""); setVersion("v1"); setMin("0"); setMax("10"); setThreshold(""); setSourceRs("");
+    setSchemaText('{\n  "title": "string",\n  "quantity": "integer"\n}');
+    setAnnotator("agent"); setMode(modeLock === "generate" ? "generate" : "judge");
+  };
+
+  const startEdit = (job: AnnotationJob) => {
+    setEditingJobId(job.id);
+    setError(null); setSuccess(null);
+    setName(job.name);
+    setAnnotator(job.annotator_type === "human" ? "human" : "agent");
+    setMode(job.mode === "generate" ? "generate" : "judge");
+    setRubric(job.rubric || "");
+    setVersion(job.rule_version || "v1");
+    setMin(String(job.min_score ?? 0));
+    setMax(String(job.max_score ?? 10));
+    setThreshold(job.pass_threshold == null ? "" : String(job.pass_threshold));
+    setSourceRs(job.source_result_set_id || "");
+    if (job.mode === "generate" && job.output_schema) setSchemaText(JSON.stringify(job.output_schema, null, 2));
+  };
+
+  const cancelEdit = () => {
+    setEditingJobId(null);
+    resetForm();
+  };
+
+  const deleteJob = async (job: AnnotationJob) => {
+    if (!window.confirm(`删除作业「${job.name}」？\n若已被历史快照或其他作业引用，将改为归档（保留记录、不再可选）；否则物理删除及其派生结果集。历史修订不会被单独删改。`)) return;
+    setDeletingJob(job.id);
+    setError(null); setSuccess(null);
+    try {
+      const result = await api.deleteAnnotation(job.id);
+      if (editingJobId === job.id) cancelEdit();
+      setSuccess(result.archived ? `作业「${job.name}」已被引用，已归档（保留历史记录）` : `作业「${job.name}」及其派生结果集已删除`);
+      await load();
+      onChanged?.();
+    } catch (err: any) {
+      setError(err?.message || "删除标注作业失败");
+    } finally {
+      setDeletingJob(null);
+    }
+  };
+
   const createJob = async () => {
     if (!name.trim()) { setError("请填写作业名称"); return; }
     setError(null);
     setCreating(true);
     try {
+      if (editingJobId) {
+        if (effectiveMode === "generate") {
+          let schema: Record<string, any>;
+          try { schema = JSON.parse(schemaText || "{}"); } catch { throw new Error("output_schema 必须是合法 JSON 对象"); }
+          await api.updateAnnotation(editingJobId, { name: name.trim(), rubric: rubric.trim(), rule_version: version.trim() || "v1", output_schema: schema });
+        } else {
+          if (!rubric.trim()) throw new Error("请填写评分规则");
+          await api.updateAnnotation(editingJobId, {
+            name: name.trim(), rubric: rubric.trim(), rule_version: version.trim() || "v1",
+            min_score: Number(min) || 0, max_score: Number(max) || 10,
+            pass_threshold: threshold.trim() ? Number(threshold) : null,
+          });
+        }
+        setSuccess("作业配置已更新；历史修订不变，重跑后新规则才生效");
+        setEditingJobId(null);
+        resetForm();
+        await load();
+        onChanged?.();
+        return;
+      }
       const base = { project_id: project.id, dataset_id: dataset.id, name: name.trim(), annotator_type: annotator, rule_version: version.trim() || "v1" };
       if (effectiveMode === "generate") {
         let schema: Record<string, any>;
@@ -95,7 +160,7 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
       await load();
       onChanged?.();
     } catch (err: any) {
-      setError(err?.message || "创建标注作业失败");
+      setError(err?.message || (editingJobId ? "更新标注作业失败" : "创建标注作业失败"));
     } finally {
       setCreating(false);
     }
@@ -144,15 +209,15 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
   return (
     <div className="form-stack">
       <section className="detail-card form-stack">
-        <div className="detail-section-title">新建标注作业</div>
+        <div className="detail-section-title">{editingJobId ? "编辑标注作业" : "新建标注作业"}</div>
         <div className="form-grid two">
           <Field label="作业名称" required><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：清晰性标注" disabled={creating} /></Field>
           {!modeLock && (
             <Field label="标注者">
               <div className="segmented">
-                <button type="button" className={annotator === "agent" ? "active" : ""} onClick={() => setAnnotator("agent")} disabled={creating}>Agent（Qoder）</button>
+                <button type="button" className={annotator === "agent" ? "active" : ""} onClick={() => setAnnotator("agent")} disabled={creating || !!editingJobId}>Agent（Qoder）</button>
                 {editingHuman && (
-                  <button type="button" className={annotator === "human" ? "active" : ""} onClick={() => { setAnnotator("human"); setMode("judge"); }} disabled={creating}>Human（导入）</button>
+                  <button type="button" className={annotator === "human" ? "active" : ""} onClick={() => { setAnnotator("human"); setMode("judge"); }} disabled={creating || !!editingJobId}>Human（导入）</button>
                 )}
               </div>
             </Field>
@@ -161,8 +226,8 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
         {annotator === "agent" && !modeLock && (
           <Field label="模式" hint="judge 评判标注产出评分派生集；generate 按 output_schema 生产结构化预测派生集。">
             <div className="segmented">
-              <button type="button" className={mode === "judge" ? "active" : ""} onClick={() => setMode("judge")} disabled={creating}>judge 评判</button>
-              <button type="button" className={mode === "generate" ? "active" : ""} onClick={() => setMode("generate")} disabled={creating}>generate 生成</button>
+              <button type="button" className={mode === "judge" ? "active" : ""} onClick={() => setMode("judge")} disabled={creating || !!editingJobId}>judge 评判</button>
+              <button type="button" className={mode === "generate" ? "active" : ""} onClick={() => setMode("generate")} disabled={creating || !!editingJobId}>generate 生成</button>
             </div>
           </Field>
         )}
@@ -203,9 +268,11 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
           </>
         )}
         {annotator === "agent" && <InfoBox>只有点击「运行」才调用本机 Qoder，可能消耗额度；失败逐样本隔离为 failed，不自动重试。</InfoBox>}
+        {editingJobId && <InfoBox>编辑只改作业当前配置，历史修订与已冻结快照不变；改规则后需重跑作业，新快照才会使用新规则。</InfoBox>}
         <div className="modal-actions">
+          {editingJobId && <button className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={creating}>取消编辑</button>}
           <button className="btn btn-primary btn-sm" onClick={() => void createJob()} disabled={creating}>
-            {creating ? <Spinner size={14} /> : <Plus size={14} />} 创建作业
+            {creating ? <Spinner size={14} /> : editingJobId ? <Pencil size={14} /> : <Plus size={14} />} {editingJobId ? "保存修改" : "创建作业"}
           </button>
         </div>
       </section>
@@ -219,7 +286,7 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
           <button className="btn btn-outline btn-sm" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> 刷新</button>
         </div>
         {loading ? <div className="loading-row"><Spinner size={16} /> 正在加载标注作业…</div>
-          : jobs.length === 0 ? <InfoBox>还没有标注作业。创建一个 agent（judge / generate）作业并运行，得到派生结果集后即可在组合维度选为来源；旧 human 作业仍可查看与导入。</InfoBox>
+          : jobs.length === 0 ? <InfoBox>还没有标注作业。创建一个 agent（judge / generate）作业并运行，得到派生结果集后即可在阶段③勾选为评分列；human 作业可查看与导入。</InfoBox>
           : jobs.map((job) => (
             <div className="detail-card form-stack" key={job.id}>
               <div className="combination-toolbar">
@@ -227,6 +294,7 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
                 <StatusPill status={job.status} label={`${job.annotator_type === "agent" ? "Agent" : "Human"} · ${job.mode === "generate" ? "生成" : "评判"} · ${runStatusLabel(job.status)}`} pulse={job.status === "running"} />
               </div>
               <div className="detail-note">模式 {job.mode} · 规则 {job.rule_version}{job.mode !== "generate" ? ` · ${job.min_score} 至 ${job.max_score}${job.pass_threshold != null ? ` · 通过阈值 ${job.pass_threshold}` : ""}` : ""} · 当前修订 {job.revision}</div>
+              {job.config_stale && <div className="detail-note" role="status">⚠ 规则已修改但尚未重跑，最新修订仍是旧规则；重跑后新规则才生效。</div>}
               {job.mode === "generate"
                 ? <p className="detail-note">output_schema：{JSON.stringify(job.output_schema)}</p>
                 : <p className="detail-note">{job.rubric}</p>}
@@ -256,6 +324,12 @@ export function AnnotationStagePanel({ project, dataset, resultSets, onChanged, 
                   </>
                 )}
                 <span className="detail-note">每次运行 / 导入产生新修订与新派生结果集，旧集不可变可读。</span>
+                <button className="btn btn-outline btn-sm" onClick={() => startEdit(job)} disabled={busyJob === job.id || deletingJob === job.id || job.status === "running"}>
+                  <Pencil size={14} /> 编辑
+                </button>
+                <button className="btn btn-ghost btn-sm btn-danger-text" onClick={() => void deleteJob(job)} disabled={busyJob === job.id || deletingJob === job.id || job.status === "running"}>
+                  {deletingJob === job.id ? <Spinner size={14} /> : <Trash2 size={14} />} 删除
+                </button>
               </div>
             </div>
           ))}

@@ -13,7 +13,7 @@ import { ErrorBox, InfoBox, Spinner } from "./ui";
 const STAGES = [
   { n: 1, title: "评测种子", desc: "导入项目数据集（上传 / HTTP）或选用历史种子" },
   { n: 2, title: "评测数据", desc: "上传被测系统输出 / 调用被测接口获取待评数据" },
-  { n: 3, title: "评测配置", desc: "配置指标、组合维度与评判规则，发起执行" },
+  { n: 3, title: "评测配置", desc: "勾选评判作业或配置指标，发起执行生成宽表快照" },
   { n: 4, title: "汇总报告", desc: "配置报告结构并生成报告" },
 ];
 

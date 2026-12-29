@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Literal
 
@@ -29,7 +30,7 @@ from .eval.annotation import (
     validate_generation_params,
 )
 from .eval.datasets import finalize_dataset_rows, materialize_dataset, normalize_dataset_rows, parse_field_mapping
-from .eval.combination import import_human_scores, normalize_combination, refresh_human_summaries
+from .eval.combination import import_human_scores, plan_from_jobs, refresh_human_summaries
 from .eval.compare import build_comparison
 from .eval.metrics import MetricError, normalize_metric_specs, default_metric_specs
 from .eval.providers import (
@@ -61,6 +62,7 @@ from .schemas import (
     AgentProfileCreate,
     AgentProfileUpdate,
     AnnotationJobCreate,
+    AnnotationJobUpdate,
     DatasetCreateHttp,
     DatasetUpdate,
     MessageCreate,
@@ -987,12 +989,14 @@ def create_annotation_job(payload: AnnotationJobCreate, db: DbSession = Depends(
 
 
 @router.get("/annotations")
-def list_annotation_jobs(project_id: str | None = None, dataset_id: str | None = None, db: DbSession = Depends(get_db)):
+def list_annotation_jobs(project_id: str | None = None, dataset_id: str | None = None, include_archived: bool = False, db: DbSession = Depends(get_db)):
     stmt = select(AnnotationJob).order_by(AnnotationJob.created_at.desc())
     if project_id:
         stmt = stmt.where(AnnotationJob.project_id == project_id)
     if dataset_id:
         stmt = stmt.where(AnnotationJob.dataset_id == dataset_id)
+    if not include_archived:
+        stmt = stmt.where(AnnotationJob.archived_at.is_(None))
     return [annotation_job_dict(j) for j in db.scalars(stmt).all()]
 
 
@@ -1004,6 +1008,8 @@ def get_annotation_job(job_id: str, db: DbSession = Depends(get_db)):
 @router.post("/annotations/{job_id}/run")
 async def run_annotation_job(job_id: str, db: DbSession = Depends(get_db)):
     job = _get_or_404(db, AnnotationJob, job_id, "标注作业")
+    if job.archived_at is not None:
+        raise HTTPException(status_code=409, detail="已归档作业不可运行")
     if job.annotator_type != "agent":
         raise HTTPException(status_code=400, detail="人工标注作业请使用导入入口")
     if job.status == "running":
@@ -1016,6 +1022,8 @@ async def run_annotation_job(job_id: str, db: DbSession = Depends(get_db)):
 @router.post("/annotations/{job_id}/import", status_code=201)
 async def import_annotation_job_scores(job_id: str, file: UploadFile = File(...), db: DbSession = Depends(get_db)):
     job = _get_or_404(db, AnnotationJob, job_id, "标注作业")
+    if job.archived_at is not None:
+        raise HTTPException(status_code=409, detail="已归档作业不可导入评分")
     if job.mode == "generate":
         raise HTTPException(status_code=400, detail="generate 模式作业产出预测结果集，不支持人工评分导入")
     if job.annotator_type != "human":
@@ -1051,6 +1059,126 @@ async def import_annotation_job_scores(job_id: str, file: UploadFile = File(...)
     return {"job": response, "result_set": result_set_dict(rs)}
 
 
+def _annotation_job_references(db, job: AnnotationJob):
+    derived = db.scalars(select(ResultSet).where(ResultSet.annotation_job_id == job.id)).all()
+    rs_ids = {rs.id for rs in derived}
+    active: list[EvalRun] = []
+    historical: list[EvalRun] = []
+    for run in db.scalars(select(EvalRun).where(EvalRun.project_id == job.project_id)).all():
+        summary = run.summary or {}
+        dims = (summary.get("combination") or {}).get("dimensions") or []
+        referenced = (
+            job.id in (summary.get("annotation_jobs") or [])
+            or any(d.get("id") == job.id or d.get("annotation_source") in rs_ids for d in dims)
+        )
+        if not referenced:
+            continue
+        (active if run.status in ("queued", "running") else historical).append(run)
+    return active, historical, derived, rs_ids
+
+
+@router.patch("/annotations/{job_id}")
+async def update_annotation_job(job_id: str, payload: AnnotationJobUpdate, db: DbSession = Depends(get_db)):
+    job = _get_or_404(db, AnnotationJob, job_id, "标注作业")
+    if job.archived_at is not None:
+        raise HTTPException(status_code=409, detail="已归档作业不可编辑")
+    if job.status == "running":
+        raise HTTPException(status_code=409, detail="标注作业正在运行，无法编辑")
+    data = payload.model_dump(exclude_unset=True)
+    if not data:
+        raise HTTPException(status_code=400, detail="没有要修改的字段")
+    name = data.get("name", job.name)
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
+        raise HTTPException(status_code=400, detail="作业名称必须是 1–200 字符")
+    rubric = data.get("rubric", job.rubric)
+    rule_version = data.get("rule_version", job.rule_version)
+    try:
+        if job.mode == "generate":
+            if not isinstance(rubric, str) or len(rubric) > 8000:
+                raise ValueError("generate 模式任务/规则文本不能超过 8000 字符")
+            job.name = name.strip()
+            job.rubric = rubric.strip()
+            job.rule_version = rule_version.strip() if isinstance(rule_version, str) and rule_version.strip() else "v1"
+            if "output_schema" in data:
+                job.output_schema = validate_generation_params(data["output_schema"])
+        else:
+            params = validate_annotation_params(
+                rubric, rule_version,
+                data.get("min_score", job.min_score),
+                data.get("max_score", job.max_score),
+                data.get("pass_threshold", job.pass_threshold),
+            )
+            job.name = name.strip()
+            job.rubric = params["rubric"]
+            job.rule_version = params["rule_version"]
+            job.min_score = params["min_score"]
+            job.max_score = params["max_score"]
+            job.pass_threshold = params["pass_threshold"]
+            if "output_schema" in data and isinstance(data["output_schema"], dict):
+                job.output_schema = data["output_schema"]
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    job.updated_at = now_utc()
+    db.commit()
+    db.refresh(job)
+    response = annotation_job_dict(job)
+    await emit(job.session_id, "annotation_job.status", response)
+    return response
+
+
+@router.delete("/annotations/{job_id}")
+async def delete_annotation_job(job_id: str, db: DbSession = Depends(get_db)):
+    job = _get_or_404(db, AnnotationJob, job_id, "标注作业")
+    if job.status == "running":
+        raise HTTPException(status_code=409, detail="标注作业正在运行，无法删除")
+    active, historical, derived, rs_ids = _annotation_job_references(db, job)
+    if active:
+        raise HTTPException(status_code=409, detail="有正在执行的运行引用此作业，请等待结束后再删除")
+    dependent_jobs = db.scalars(
+        select(AnnotationJob).where(AnnotationJob.source_result_set_id.in_(rs_ids), AnnotationJob.id != job.id)
+    ).all() if rs_ids else []
+    session_id = job.session_id
+    if historical or dependent_jobs:
+        # 被历史快照或其他作业引用：归档而非物理删除，保留证据链与引用完整性。
+        job.archived_at = now_utc()
+        job.updated_at = now_utc()
+        db.commit()
+        db.refresh(job)
+        response = annotation_job_dict(job)
+        await emit(session_id, "annotation_job.status", response)
+        return {"deleted": False, "archived": True, "job": response}
+    root = (config.WORKSPACE_DIR / config.RESULTS_DIR).resolve()
+    dirs = []
+    for rs in derived:
+        directory = config.WORKSPACE_DIR / config.RESULTS_DIR / rs.id
+        if directory.resolve().parent == root and (directory.exists() or directory.is_symlink()):
+            dirs.append(directory)
+    staging = config.WORKSPACE_DIR / ".deletions" / new_id("delete")
+    moved: list[tuple[Path, Path]] = []
+    try:
+        if dirs:
+            staging.mkdir(parents=True)
+        for index, path in enumerate(dirs):
+            destination = staging / str(index)
+            path.rename(destination)
+            moved.append((path, destination))
+        for rs in derived:
+            db.delete(rs)
+        db.delete(job)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        for source, destination in reversed(moved):
+            destination.rename(source)
+        if staging.exists():
+            staging.rmdir()
+        raise HTTPException(status_code=500, detail="删除未完成，数据已回滚，请检查本地文件权限后重试") from exc
+    if staging.exists():
+        shutil.rmtree(staging, ignore_errors=True)
+    await emit(session_id, "annotation_job.deleted", {"job_id": job_id})
+    return {"deleted": True, "archived": False}
+
+
 # ---------------------------------------------------------------------------
 # Runs
 # ---------------------------------------------------------------------------
@@ -1070,38 +1198,44 @@ async def create_run(payload: RunCreate, db: DbSession = Depends(get_db)):
         raise HTTPException(status_code=400, detail="结果集任务类型与项目配置不一致")
     if project.task_type == "agent" and result_set.provider_type != "upload":
         raise HTTPException(status_code=400, detail="Agent 第一阶段仅支持上传的离线轨迹结果")
+    job_ids: list[str] = []
     try:
         plan = None
         if payload.combination is not None:
+            raise MetricError("评测模式（combination）已移除，请改用 annotation_jobs（评判作业 ID 列表）生成宽表快照")
+        if payload.annotation_jobs is not None:
             if payload.metric_specs:
-                raise MetricError("组合评估和普通指标配置不能同时提交")
-            metadata_fields = list(dataset.metadata_available or [])
-            metadata_fields += [f for f in (result_set.provider_config or {}).get("metadata_fields") or [] if f not in metadata_fields]
-            plan = normalize_combination(project.task_type, payload.combination, metadata_fields)
+                raise MetricError("评判作业快照和普通指标配置不能同时提交")
+            job_ids = list(dict.fromkeys(payload.annotation_jobs))
+            if not 1 <= len(job_ids) <= 20:
+                raise MetricError("宽表快照需要 1–20 个评判作业")
+            jobs = []
+            for job_id in job_ids:
+                job = db.get(AnnotationJob, job_id)
+                if job is None:
+                    raise MetricError(f"评判作业不存在: {job_id}")
+                if job.archived_at is not None:
+                    raise MetricError(f"评判作业 {job_id} 已归档，不能参与执行")
+                if job.project_id != project.id or job.dataset_id != dataset.id:
+                    raise MetricError(f"评判作业 {job_id} 必须属于当前项目且使用同一数据集")
+                if job.mode != "judge":
+                    raise MetricError(f"评判作业 {job_id} 不是 judge 模式，不能生成评分列")
+                if job.annotator_type == "agent":
+                    revisions = job.revisions or []
+                    src = db.get(ResultSet, revisions[-1]["result_set_id"]) if revisions else None
+                    if src is None or src.status != "ready" or src.project_id != project.id or src.dataset_id != dataset.id or src.provider_type != "annotation":
+                        raise MetricError(f"评判作业 {job_id} 尚无就绪的标注派生结果集，请先运行作业")
+                jobs.append(job)
+            plan = plan_from_jobs(jobs)
             specs = []
         elif project.task_type == "structured":
-            raise MetricError("结构化任务必须使用组合评估（Agent 规则 / 人工评分维度）")
+            raise MetricError("结构化任务必须使用评判作业生成宽表快照（annotation_jobs）")
         elif dataset.reference_policy == "optional":
-            raise MetricError("允许缺少参考值的数据集需要使用组合评估")
+            raise MetricError("允许缺少参考值的数据集需要使用评判作业生成宽表快照（annotation_jobs）")
         else:
             specs = normalize_metric_specs(project.task_type, payload.metric_specs)
     except MetricError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    if plan is not None:
-        for dim in plan["dimensions"]:
-            for key in ("annotation_source",):
-                rs_id = dim.get(key)
-                if not rs_id:
-                    continue
-                src = db.get(ResultSet, rs_id)
-                if src is None:
-                    raise HTTPException(status_code=400, detail=f"维度 {dim['id']} 的 {key} 结果集不存在: {rs_id}")
-                if src.project_id != project.id or src.dataset_id != dataset.id:
-                    raise HTTPException(status_code=400, detail=f"维度 {dim['id']} 的 {key} 必须属于当前项目且使用同一数据集")
-                if src.status != "ready":
-                    raise HTTPException(status_code=400, detail=f"维度 {dim['id']} 的 {key} 结果集尚未就绪")
-                if key == "annotation_source" and src.provider_type != "annotation":
-                    raise HTTPException(status_code=400, detail=f"维度 {dim['id']} 的 annotation_source 必须是标注作业派生的结果集")
     session_id = payload.session_id or None
     if session_id:
         _get_or_404(db, SessionModel, session_id, "会话")
@@ -1121,7 +1255,7 @@ async def create_run(payload: RunCreate, db: DbSession = Depends(get_db)):
         metrics={},
         metric_results=[],
         slices={},
-        summary={"combination": plan} if plan is not None else {},
+        summary={"combination": plan, "annotation_jobs": job_ids} if plan is not None else {},
         session_id=session_id,
         created_at=now_utc(),
     )
@@ -1228,7 +1362,7 @@ async def backfill_human_scores(
     run = _get_or_404(db, EvalRun, run_id, "评测运行")
     plan = (run.summary or {}).get("combination")
     if run.status != "completed" or not plan:
-        raise HTTPException(status_code=409, detail="只能为已完成的组合评估导入人工评分")
+        raise HTTPException(status_code=409, detail="只能为已完成的宽表快照导入人工评分")
     rows = read_jsonl(Path(run.samples_path))
     try:
         changed = import_human_scores(plan, rows, submitted)
@@ -1248,7 +1382,7 @@ async def backfill_human_scores(
     run.summary = {**run.summary, "combination": plan}
     run.samples_path = str(next_path)
     report = stage_report_record(db, project=project, candidate=run, kind="run", report_id=report_id,
-                                 title=f"组合评估报告 · {run.name} · 修订 {plan['revision']}")
+                                 title=f"宽表快照报告 · {run.name} · 修订 {plan['revision']}")
     response = run_dict(run)
     db.commit()
     await emit_report_created(report)
@@ -1296,7 +1430,7 @@ async def set_promotion_approval(run_id: str, payload: PromotionDecision, db: Db
     run = _get_or_404(db, EvalRun, run_id, "评测运行")
     plan = (run.summary or {}).get("combination")
     if run.status != "completed" or not plan:
-        raise HTTPException(status_code=409, detail="只能为已完成的组合评估记录晋升批准")
+        raise HTTPException(status_code=409, detail="只能为已完成的宽表快照记录晋升批准")
     promotion = {
         "approved": payload.approved,
         "reviewer": payload.reviewer,

@@ -16,7 +16,7 @@ from ..utils import iso, new_id, now_utc, read_jsonl, write_jsonl
 from ..eval.simulated import WORKFLOW_SAMPLES, simulated_annotation_rows, simulated_generation_rows
 from ..eval.annotation import materialize_annotation_result, materialize_generation_result, record_annotation_revision
 from ..eval.datasets import normalize_dataset_rows
-from ..eval.combination import normalize_combination, run_combination
+from ..eval.combination import plan_from_jobs, run_combination
 from ..eval.report import create_report_record
 
 MULTIFIELD_SCHEMA = {
@@ -34,7 +34,7 @@ demo_lock = asyncio.Lock()
 
 
 WORKFLOW_DEMO_ID = "demo-workflow"
-WORKFLOW_RUN_NAME = "全流程组合评估 · 参考比对(人工) + Agent 多字段评审(模拟) + 人工复核"
+WORKFLOW_RUN_NAME = "全流程宽表快照 · 双 Agent 评分列（模拟）"
 
 WORKFLOW_GENERATE_SCHEMA = {"title": "string", "description": "string", "quantity": "string", "quantityUnit": "string"}
 
@@ -65,16 +65,8 @@ def _stable_fingerprint(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _workflow_dimensions(judge_rs_id: str, completeness_rs_id: str) -> list[dict[str, Any]]:
-    plan = normalize_combination("structured", {"dimensions": [
-        {"id": "judge", "name": "Agent 多字段评审（模拟标注）", "method": "agent", "scope": {"kind": "all"},
-         "annotation_source": judge_rs_id,
-         "rubric": WORKFLOW_JUDGE_RUBRIC, "rule_version": "v1", "min_score": 0, "max_score": 10, "pass_threshold": 7},
-        {"id": "completeness", "name": "报价要素完整性（模拟标注）", "method": "agent", "scope": {"kind": "all"},
-         "annotation_source": completeness_rs_id,
-         "rubric": WORKFLOW_COMPLETENESS_RUBRIC, "rule_version": "v1", "min_score": 0, "max_score": 10, "pass_threshold": 7},
-    ]}, ["topic", "channel"])
-    return plan["dimensions"]
+def _workflow_plan(judge_job: AnnotationJob, completeness_job: AnnotationJob) -> dict[str, Any]:
+    return plan_from_jobs([judge_job, completeness_job])
 
 
 def _seed_workflow_dataset(project_id: str) -> str:
@@ -243,9 +235,10 @@ def _seed_workflow_completeness_judge(project_id: str, dataset_id: str, gen_rs_i
 
 async def _execute_workflow_demo_run(
     project_id: str, dataset_id: str, gen_rs_id: str, judge_rs_id: str, judge_job_id: str,
-    completeness_rs_id: str, completeness_job_id: str, dims: list[dict[str, Any]],
+    completeness_rs_id: str, completeness_job_id: str, plan: dict[str, Any],
 ) -> tuple[str, str]:
-    plan = {"version": 1, "revision": 1, "dimensions": dims}
+    dims = plan["dimensions"]
+    job_ids = [judge_job_id, completeness_job_id]
     with SessionLocal() as db:
         existing = db.scalar(
             select(EvalRun).where(
@@ -267,7 +260,7 @@ async def _execute_workflow_demo_run(
             id=new_id("run"), project_id=project_id, dataset_id=dataset.id, dataset_name=dataset.name,
             result_set_id=gen_rs.id, result_name=gen_rs.name, name=WORKFLOW_RUN_NAME,
             task_type="structured", metric_specs=[], slice_fields=["topic"], status="queued", progress=0.0,
-            metrics={}, metric_results=[], slices={}, summary={"combination": plan},
+            metrics={}, metric_results=[], slices={}, summary={"combination": plan, "annotation_jobs": job_ids},
         )
         db.add(run)
         db.commit()
@@ -282,8 +275,8 @@ async def _execute_workflow_demo_run(
     judge_map = {str(row["sample_id"]): row.get("value") for row in read_jsonl(Path(judge_artifact))}
     completeness_map = {str(row["sample_id"]): row.get("value") for row in read_jsonl(Path(completeness_artifact))}
     work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.RUNS_DIR / run_id)
-    rows, results, slices, summary = await run_combination(
-        "structured", plan, dataset_rows, gen_map, ["topic"], work_dir,
+    rows, results, slices, summary = run_combination(
+        "structured", plan, dataset_rows, gen_map, ["topic"],
         source_maps={gen_rs_id: gen_map, judge_rs_id: judge_map, completeness_rs_id: completeness_map},
         source_provenance={judge_rs_id: judge_provenance, completeness_rs_id: completeness_provenance},
     )
@@ -293,13 +286,14 @@ async def _execute_workflow_demo_run(
         run = db.get(EvalRun, run_id)
         assert run is not None
         run.status, run.progress = "completed", 1.0
-        run.metric_results, run.slices, run.summary = results, slices, summary
+        run.metric_results, run.slices = results, slices
+        run.summary = {**summary, "annotation_jobs": job_ids}
         run.samples_path, run.finished_at = str(samples_path), now_utc()
         db.commit()
         project = db.get(Project, project_id)
         report = await create_report_record(
             db, project=project, candidate=run, kind="run",
-            title=f"{project.name} · 全流程组合评估报告（模拟 generate/judge 双维度）",
+            title=f"{project.name} · 全流程宽表快照报告（模拟 generate/judge 双评分列）",
         )
         run.summary = {**run.summary, "combination": {**run.summary["combination"], "report_id": report.id}}
         db.commit()
@@ -307,9 +301,9 @@ async def _execute_workflow_demo_run(
 
 
 def _workflow_judge_job_id(wf: dict[str, Any]) -> str | None:
-    judge_jobs = (wf.get("stage3") or {}).get("judgeJobs") or []
-    if judge_jobs:
-        return judge_jobs[0].get("jobId")
+    annotation_jobs = (wf.get("stage3") or {}).get("annotationJobs") or []
+    if annotation_jobs:
+        return annotation_jobs[0]
     return (wf.get("stage2") or {}).get("judgeJobId")
 
 
@@ -318,8 +312,8 @@ def _workflow_demo_payload(db, project: Project, created: bool) -> dict[str, Any
     dataset = db.get(Dataset, wf["datasetId"])
     gen_job = db.get(AnnotationJob, wf["stage2"]["jobId"])
     judge_job = db.get(AnnotationJob, _workflow_judge_job_id(wf))
-    completeness_job_id = ((wf.get("stage3") or {}).get("judgeJobs") or [{}])[1].get("jobId")
-    completeness_job = db.get(AnnotationJob, completeness_job_id) if completeness_job_id else None
+    annotation_jobs = (wf.get("stage3") or {}).get("annotationJobs") or []
+    completeness_job = db.get(AnnotationJob, annotation_jobs[1]) if len(annotation_jobs) > 1 else None
     run = db.get(EvalRun, wf["stage3"]["runId"])
     assert dataset is not None and gen_job is not None and judge_job is not None and completeness_job is not None and run is not None
     return {
@@ -333,7 +327,7 @@ async def seed_workflow_demo() -> dict[str, Any]:
     async with demo_lock:
         with SessionLocal() as db:
             project = db.get(Project, WORKFLOW_DEMO_ID)
-            if project is not None and (project.workflow or {}).get("stage") == 4 and (project.workflow or {}).get("version") == 2:
+            if project is not None and (project.workflow or {}).get("stage") == 4 and (project.workflow or {}).get("version") == 3:
                 wf = project.workflow
                 judge_job_id = _workflow_judge_job_id(wf)
                 complete = (
@@ -348,15 +342,14 @@ async def seed_workflow_demo() -> dict[str, Any]:
                 )
                 run_row = db.get(EvalRun, wf["stage3"]["runId"]) if wf.get("stage3", {}).get("runId") else None
                 run_dims = [d["id"] for d in ((run_row.summary or {}).get("combination") or {}).get("dimensions") or []] if run_row else []
-                wf_dims = [d["id"] for d in (wf.get("stage3", {}).get("combination") or {}).get("dimensions") or []]
-                if complete and run_dims == wf_dims:
+                if complete and run_dims == (wf.get("stage3", {}).get("annotationJobs") or []):
                     return _workflow_demo_payload(db, project, created=False)
             created = project is None
             if project is None:
                 project = Project(
                     id=WORKFLOW_DEMO_ID,
                     name="示例 · RFQ 全流程工作流",
-                    description="端到端全流程示例：10 条 RFQ/客服需求（前 5 条含结构化参考答案），模拟 generate 产出结构化对象，双 Agent judge 维度（多字段评审 + 报价要素完整性）组合评估并生成报告。四阶段全部完成、无 stale；全程机评模拟，不调用真实模型。structured 任务没有确定性参考比对插件，评估全部经 Agent 规则维度。",
+                    description="端到端全流程示例：10 条 RFQ/客服需求（前 5 条含结构化参考答案），模拟 generate 产出结构化对象，双 Agent judge 作业（多字段评审 + 报价要素完整性）产出评分列形成宽表快照并生成报告。四阶段全部完成、无 stale；全程机评模拟，不调用真实模型。structured 任务没有确定性参考比对插件，评估全部经评判作业评分列。",
                     task_type="structured", metric_specs=[], slice_fields=["topic"],
                     combination_defaults=[], workflow={},
                 )
@@ -367,10 +360,11 @@ async def seed_workflow_demo() -> dict[str, Any]:
         gen_job_id, gen_rs_id = _seed_workflow_generation(WORKFLOW_DEMO_ID, dataset_id)
         judge_job_id, judge_rs_id = _seed_workflow_judge(WORKFLOW_DEMO_ID, dataset_id, gen_rs_id)
         completeness_job_id, completeness_rs_id = _seed_workflow_completeness_judge(WORKFLOW_DEMO_ID, dataset_id, gen_rs_id)
-        dims = _workflow_dimensions(judge_rs_id, completeness_rs_id)
+        with SessionLocal() as db:
+            plan = _workflow_plan(db.get(AnnotationJob, judge_job_id), db.get(AnnotationJob, completeness_job_id))
         run_id, report_id = await _execute_workflow_demo_run(
             WORKFLOW_DEMO_ID, dataset_id, gen_rs_id, judge_rs_id, judge_job_id,
-            completeness_rs_id, completeness_job_id, dims,
+            completeness_rs_id, completeness_job_id, plan,
         )
         with SessionLocal() as db:
             project = db.get(Project, WORKFLOW_DEMO_ID)
@@ -382,16 +376,12 @@ async def seed_workflow_demo() -> dict[str, Any]:
             assert project is not None and dataset is not None and gen_job is not None and judge_job is not None and completeness_job is not None and gen_rs is not None
             stage2_config = {"mode": "generate", "output_schema": WORKFLOW_GENERATE_SCHEMA, "simulated": True}
             fp2 = _stable_fingerprint(stage2_config)
-            combination = {"dimensions": dims}
-            judge_jobs = [
-                {"jobId": judge_job_id, "resultSetId": judge_rs_id},
-                {"jobId": completeness_job_id, "resultSetId": completeness_rs_id},
-            ]
-            fp3 = _stable_fingerprint({"metricSpecs": [], "combination": combination, "sliceFields": ["topic"], "judgeJobs": [judge_job_id, completeness_job_id]})
+            annotation_jobs = [judge_job_id, completeness_job_id]
+            fp3 = _stable_fingerprint({"metricSpecs": [], "annotationJobs": sorted(annotation_jobs), "sliceFields": ["topic"]})
             fp4 = _stable_fingerprint(None)
-            project.combination_defaults = dims
+            project.combination_defaults = []
             project.workflow = {
-                "version": 2, "stage": 4,
+                "version": 3, "stage": 4,
                 "datasetId": dataset_id, "datasetChecksum": dataset.checksum,
                 "stage2": {
                     "kind": "generate", "resultSetId": gen_rs_id, "jobId": gen_job_id,
@@ -399,8 +389,9 @@ async def seed_workflow_demo() -> dict[str, Any]:
                     "name": gen_rs.name, "config": stage2_config, "configFingerprint": fp2, "appliedFingerprint": fp2,
                 },
                 "stage3": {
-                    "runId": run_id, "combination": combination, "revisionSnapshot": {judge_job_id: judge_job.revision, completeness_job_id: completeness_job.revision},
-                    "sliceFields": ["topic"], "metricSpecs": [], "judgeJobs": judge_jobs,
+                    "runId": run_id, "annotationJobs": annotation_jobs,
+                    "revisionSnapshot": {judge_job_id: judge_job.revision, completeness_job_id: completeness_job.revision},
+                    "sliceFields": ["topic"], "metricSpecs": [],
                     "configFingerprint": fp3, "appliedFingerprint": fp3,
                 },
                 "stage4": {"reportId": report_id, "reportConfig": None, "configFingerprint": fp4, "appliedFingerprint": fp4},

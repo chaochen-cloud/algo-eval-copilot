@@ -125,8 +125,8 @@ async def execute_run(run_id: str) -> None:
         if combination:
             source_maps = {rs_id: {str(r["sample_id"]): r.get("value") for r in read_jsonl(Path(path))} for rs_id, path in source_artifacts.items()}
             work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.RUNS_DIR / run_id)
-            rows, results, slices, summary = await run_combination(
-                task_type, combination, dataset_rows, result_map, slice_fields, work_dir,
+            rows, results, slices, summary = run_combination(
+                task_type, combination, dataset_rows, result_map, slice_fields,
                 source_maps=source_maps, source_provenance=source_provenance, result_metadata=result_metadata,
             )
             samples_path = work_dir / "samples-r1.jsonl"
@@ -134,7 +134,8 @@ async def execute_run(run_id: str) -> None:
             with SessionLocal() as db:
                 run = db.get(EvalRun, run_id)
                 run.status, run.progress = "completed", 1.0
-                run.metric_results, run.slices, run.summary = results, slices, summary
+                run.metric_results, run.slices = results, slices
+                run.summary = {**summary, "annotation_jobs": (run.summary or {}).get("annotation_jobs", [])}
                 run.samples_path, run.finished_at = str(samples_path), now_utc()
                 db.commit()
             await _emit_run(run_id)

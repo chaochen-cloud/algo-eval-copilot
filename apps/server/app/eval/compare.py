@@ -56,7 +56,7 @@ def build_comparison(db, candidate: EvalRun, baseline: EvalRun) -> dict[str, Any
     cand_combination = (candidate.summary or {}).get("combination")
     base_combination = (baseline.summary or {}).get("combination")
     if bool(cand_combination) != bool(base_combination):
-        raise ValueError("组合评估运行只能与组合评估运行对比，普通评测运行只能与普通评测运行对比")
+        raise ValueError("宽表快照运行只能与宽表快照运行对比，普通评测运行只能与普通评测运行对比")
     if candidate.status != "completed" or baseline.status != "completed":
         raise ValueError("只有已完成的评测运行才能对比")
     if candidate.dataset_id != baseline.dataset_id:

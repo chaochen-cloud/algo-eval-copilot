@@ -2,19 +2,12 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from collections import Counter, defaultdict
-from pathlib import Path
 from typing import Any
 
-from .metrics import (
-    MetricContext, MetricError, REGISTRY, Sample,
-    normalize_metric_specs, validate_evaluation_label, validate_sample_pair,
-)
+from .metrics import validate_evaluation_label, validate_sample_pair
 
-REFERENCE_METRICS = {"classification", "ranking", "generation", "regression", "rag_retrieval", "agent_success", "agent_tools"}
 STATES = ("scored", "pending", "failed", "not_applicable")
-SOURCE_KEYS = ("annotation_source",)
 
 
 def missing_reference(value: Any) -> bool:
@@ -46,94 +39,18 @@ def reference_error(task: str, label: Any, inputs: Any) -> str | None:
     return validate_sample_pair(task, label, [] if task == "ranking" else 0)
 
 
-def normalize_combination(task: str, raw: dict[str, Any], metadata_fields: list[str]) -> dict[str, Any]:
-    dimensions = raw.get("dimensions")
-    if not isinstance(dimensions, list) or not 1 <= len(dimensions) <= 20:
-        raise MetricError("组合评估需要 1–20 个评分维度")
-    seen: set[str] = set()
-    normalized = []
-    for item in dimensions:
-        if not isinstance(item, dict):
-            raise MetricError("维度必须是 JSON 对象")
-        ident, name, method = item.get("id"), item.get("name"), item.get("method")
-        if not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}", ident) or ident in seen:
-            raise MetricError("维度 ID 必须唯一，长度 1–40，只用字母、数字、下划线或连字符，并以字母或数字开头")
-        seen.add(ident)
-        if not isinstance(name, str) or not name.strip() or len(name) > 120:
-            raise MetricError(f"维度 {ident} 的名称必须是 1–120 字符")
-        scope = item.get("scope")
-        if not isinstance(scope, dict) or scope.get("kind") not in ("all", "has_reference", "no_reference", "metadata"):
-            raise MetricError(f"维度 {ident} 的适用范围无效")
-        scope_kind = scope["kind"]
-        rule = {"kind": scope_kind}
-        if scope_kind == "metadata":
-            value = scope.get("value")
-            if scope.get("field") not in metadata_fields or "value" not in scope or (value is not None and not isinstance(value, (str, int, float, bool))) or not finite_json(value) or isinstance(value, str) and len(value) > 500:
-                raise MetricError(f"维度 {ident} 必须选择已有分组字段并填写 JSON 标量")
-            rule.update(field=scope["field"], value=value)
-        dim = {"id": ident, "name": name.strip(), "method": method, "scope": rule}
-        for key in SOURCE_KEYS:
-            value = item.get(key)
-            if value is None:
-                continue
-            if not isinstance(value, str) or not value.strip() or len(value.strip()) > 40:
-                raise MetricError(f"维度 {ident} 的 {key} 必须是结果集 ID（1–40 字符）")
-            dim[key] = value.strip()
-        if method == "reference":
-            if task == "structured":
-                raise MetricError(f"维度 {ident}：结构化任务不支持参考值比对，请使用 Agent 规则或人工评分")
-            if "annotation_source" in dim:
-                raise MetricError(f"维度 {ident}：参考值比对维度不支持 annotation_source")
-            spec = item.get("metric")
-            if not isinstance(spec, dict) or not isinstance(spec.get("type"), str) or spec["type"] not in REFERENCE_METRICS:
-                raise MetricError(f"维度 {ident} 必须选择本任务的参考指标")
-            try:
-                dim["metric"] = normalize_metric_specs(task, [spec])[0]
-            except (TypeError, ValueError, OverflowError) as exc:
-                raise MetricError(f"维度 {ident} 的指标参数无效：{exc}") from exc
-        elif method in ("agent", "human"):
-            if method == "agent" and "annotation_source" not in dim:
-                raise MetricError(f"维度 {ident}：Agent 规则评分已迁移为标注作业，请提供 annotation_source（标注派生结果集 ID）；运行内 inline 评分已移除")
-            rubric, version = item.get("rubric"), item.get("rule_version")
-            if not isinstance(rubric, str) or not rubric.strip() or len(rubric) > 8000:
-                raise MetricError(f"维度 {ident} 必须提供 1–8000 字符的评分规则")
-            if not isinstance(version, str) or not version.strip() or len(version) > 80:
-                raise MetricError(f"维度 {ident} 必须提供 1–80 字符的规则版本")
-            low, high, threshold = item.get("min_score", 0), item.get("max_score", 10), item.get("pass_threshold")
-            numbers = [low, high] + ([] if threshold is None else [threshold])
-            if any(type(number) not in (int, float) or not -1e12 <= number <= 1e12 for number in numbers) or low >= high or threshold is not None and not low <= threshold <= high:
-                raise MetricError(f"维度 {ident} 的评分范围或通过阈值无效")
-            dim.update(rubric=rubric.strip(), rule_version=version.strip(), min_score=low, max_score=high, pass_threshold=threshold)
-        else:
-            raise MetricError(f"维度 {ident} 的评分方式无效")
-        normalized.append(dim)
-    return {"version": 1, "revision": 1, "dimensions": normalized}
-
-
-def in_scope(scope: dict, row: dict) -> bool:
-    kind = scope["kind"]
-    if kind == "all":
-        return True
-    if kind != "metadata":
-        present = not missing_reference(row["label"])
-        return present if kind == "has_reference" else not present
-    metadata = row["metadata"]
-    field, expected = scope["field"], scope["value"]
-    if field not in metadata:
-        return False
-    actual = metadata[field]
-    same_type = type(actual) is type(expected) or type(actual) in (int, float) and type(expected) in (int, float)
-    return same_type and actual == expected
-
-
-def _has_evidence(metric: str, label: Any) -> bool:
-    if missing_reference(label):
-        return False
-    if metric == "rag_retrieval":
-        return isinstance(label, dict) and bool(label.get("relevant_ids"))
-    if metric == "agent_tools":
-        return isinstance(label, dict) and "expected_tool_calls" in label
-    return True
+def plan_from_jobs(jobs: list) -> dict[str, Any]:
+    dimensions = []
+    for job in jobs:
+        dim = {
+            "id": job.id, "name": job.name.strip()[:120], "method": job.annotator_type, "scope": {"kind": "all"},
+            "rubric": job.rubric, "rule_version": job.rule_version,
+            "min_score": job.min_score, "max_score": job.max_score, "pass_threshold": job.pass_threshold,
+        }
+        if job.annotator_type == "agent":
+            dim["annotation_source"] = job.revisions[-1]["result_set_id"]
+        dimensions.append(dim)
+    return {"version": 1, "revision": 1, "dimensions": dimensions}
 
 
 def _cell(dim: dict, status: str, code: str = "", reason: str = "", **extra) -> dict:
@@ -148,26 +65,6 @@ def _prediction_error(task: str, row: dict) -> str | None:
         return "预测包含非有限数值"
     examples = {"classification": 0, "ranking": [], "generation": "reference", "regression": 0}
     return validate_sample_pair(task, examples.get(task), value)
-
-
-def _reference_names(spec: dict) -> list[str]:
-    name, params = spec["type"], spec["params"]
-    if name == "ranking":
-        return ["mrr", *(f"{metric}@{k}" for k in params["k_values"] for metric in ("ndcg", "recall", "hitrate"))]
-    if name == "rag_retrieval":
-        return [f"rag_recall@{k}" for k in params["k_values"]]
-    return {
-        "classification": ["accuracy", "precision", "recall", "f1", "macro_f1", "weighted_f1", "micro_f1"],
-        "generation": ["exact_match", "token_f1"], "regression": ["mae", "rmse", "r2"],
-        "agent_success": ["agent_success"],
-        "agent_tools": ["tool_call_precision", "tool_call_recall", "tool_argument_accuracy", "tool_error_rate"],
-    }[name]
-
-
-def _sample(row: dict, override: dict | None = None) -> Sample:
-    if override is not None:
-        return Sample(row["sample_id"], override["label"], override["prediction"], row["metadata"], row["input"], override["error"])
-    return Sample(row["sample_id"], row["label"], row["prediction"], row["metadata"], row["input"], row["prediction_error"])
 
 
 def _metrics_for_scores(dim: dict, cells: list[dict]) -> tuple[dict, dict]:
@@ -190,35 +87,10 @@ def _summary(dim: dict, cells: list[dict], metrics: dict, denominators: dict, de
     }
 
 
-async def _summarize(dim: dict, rows: list[dict], ctx: MetricContext, *, mark: bool = False, effective: dict | None = None) -> dict:
-    ident = dim["id"]
-    cells = [row["dimensions"][ident] for row in rows]
-    if dim["method"] != "reference":
-        metrics, denominators = _metrics_for_scores(dim, cells)
-        return _summary(dim, cells, metrics, denominators)
-    spec = dim["metric"]
-    included = [row for row in rows if row["dimensions"][ident]["status"] == "scored"]
-    overrides = (effective or {}).get(ident, {})
-    metrics = dict.fromkeys(_reference_names(spec))
-    denominators = dict.fromkeys(metrics, 0)
-    details = {}
-    if included:
-        try:
-            output = await REGISTRY[spec["type"]].compute([_sample(row, overrides.get(row["sample_id"])) for row in included], spec["params"], ctx)
-            metrics.update({name: value if value is None or math.isfinite(value) else None for name, value in output.metrics.items()})
-            for name in metrics:
-                denominators[name] = sum(name in scores for scores in output.per_sample.values()) if spec["type"] == "agent_tools" else len(included)
-            details = {k: v for k, v in output.details.items() if k != "sample_details"}
-            if mark:
-                for row in included:
-                    cell = row["dimensions"][ident]
-                    cell["scores"] = {key: score for key, score in output.per_sample.get(row["sample_id"], {}).items() if math.isfinite(score)}
-        except Exception as exc:
-            details = {"error": str(exc)[:300] or "参考指标计算失败"}
-            if mark:
-                for row in included:
-                    row["dimensions"][ident].update(_cell(dim, "failed", "metric_error", details["error"]))
-    return _summary(dim, cells, metrics, denominators, details)
+def _summarize(dim: dict, rows: list[dict]) -> dict:
+    cells = [row["dimensions"][dim["id"]] for row in rows]
+    metrics, denominators = _metrics_for_scores(dim, cells)
+    return _summary(dim, cells, metrics, denominators)
 
 
 def _slice_value(value: Any) -> str:
@@ -259,8 +131,8 @@ def _annotation_cell(dim: dict, ann_map: dict, sid: str, provenance: dict | None
     return cell
 
 
-async def run_combination(
-    task: str, plan: dict, dataset_rows: list[dict], result_map: dict, slice_fields: list[str], work_dir: Path,
+def run_combination(
+    task: str, plan: dict, dataset_rows: list[dict], result_map: dict, slice_fields: list[str],
     *, source_maps: dict[str, dict] | None = None, source_provenance: dict[str, dict] | None = None,
     result_metadata: dict[str, dict] | None = None,
 ) -> tuple:
@@ -280,40 +152,17 @@ async def run_combination(
         row["missing_prediction"] = ident not in result_map
         row["prediction_error"] = _prediction_error(task, {"prediction": prediction})
         rows.append(row)
-    ctx = MetricContext(work_dir=work_dir)
     results = []
-    effective: dict[str, dict] = {}
     for dim in plan["dimensions"]:
         ident, method = dim["id"], dim["method"]
         ann_source = dim.get("annotation_source")
         ann_map = source_maps.get(ann_source, {}) if ann_source else {}
         ann_provenance = source_provenance.get(ann_source) if ann_source else None
-        eff: dict[str, dict] = {}
         for row in rows:
             sid = row["sample_id"]
-            prediction = row["prediction"]
-            label = row["label"]
-            prediction = prediction if finite_json(prediction) else None
-            label = label if finite_json(label) else None
-            source_error = _prediction_error(task, {"prediction": prediction})
-            eff[sid] = {"label": label, "prediction": prediction, "error": source_error}
-            if not in_scope(dim["scope"], row):
-                cell = _cell(dim, "not_applicable", "out_of_scope", "不在本维度适用范围内")
-            elif ann_source:
+            source_error = _prediction_error(task, {"prediction": row["prediction"]})
+            if ann_source:
                 cell = _annotation_cell(dim, ann_map, sid, ann_provenance)
-            elif method == "reference":
-                plugin = dim["metric"]["type"]
-                if not _has_evidence(plugin, label):
-                    cell = _cell(dim, "not_applicable", "missing_reference", "缺少该指标所需的参考值")
-                elif error := reference_error(task, label, row["input"]):
-                    cell = _cell(dim, "failed", "invalid_reference", error)
-                elif source_error and plugin != "agent_success":
-                    cell = _cell(dim, "failed", "invalid_prediction", source_error)
-                elif plugin == "rag_retrieval" and not isinstance(prediction.get("retrieved_contexts"), list):
-                    cell = _cell(dim, "failed", "missing_retrieval", "缺少检索结果 retrieved_contexts")
-                else:
-                    reason = source_error or (f"离线任务状态：{prediction['status']}" if plugin == "agent_success" and prediction["status"] != "completed" else "")
-                    cell = _cell(dim, "scored", "offline_task_failed" if reason else "", reason)
             elif source_error:
                 cell = _cell(dim, "failed", "invalid_prediction", source_error)
             elif method == "human":
@@ -321,15 +170,14 @@ async def run_combination(
             else:
                 cell = _cell(dim, "failed", "missing_annotation", "Agent 维度缺少标注来源")
             row["dimensions"][ident] = cell
-        effective[ident] = eff
-        results.append(await _summarize(dim, rows, ctx, mark=True, effective=effective))
+        results.append(_summarize(dim, rows))
     slices = {}
     for field in slice_fields:
         groups = slice_groups(rows, field)
         if not groups:
             continue
         ordered = sorted(groups.items(), key=lambda item: (-len(item[1]), item[0]))
-        values = [{"value": value, "count": len(group), "dimensions": [await _summarize(dim, group, ctx, effective=effective) for dim in plan["dimensions"]]} for value, group in ordered[:30]]
+        values = [{"value": value, "count": len(group), "dimensions": [_summarize(dim, group) for dim in plan["dimensions"]]} for value, group in ordered[:30]]
         slices[field] = {"values": values, "truncated": len(groups) > 30, "total_values": len(groups)}
     summary = {"combination": plan, "total_samples": len(rows), "missing": sum(row["missing_prediction"] for row in rows),
                "invalid": sum(bool(row["prediction_error"]) and not row["missing_prediction"] for row in rows),

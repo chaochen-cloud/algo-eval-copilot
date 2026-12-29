@@ -247,7 +247,7 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
                   <Field label="对象字段映射（JSON）" hint='留空使用单字段。对象映射如 {"title":"title","quantity":"quantity"}；数组如 ["title","quantity"] 按同名取值。'>
                     <textarea className="textarea mono-input" rows={2} value={valueFieldsText} onChange={(e) => setValueFieldsText(e.target.value)} disabled={busy} spellCheck={false} placeholder='{"title":"title","description":"description","quantity":"quantity","quantityUnit":"quantityUnit"}' />
                   </Field>
-                  <Field label="结果附加 metadata 字段" hint="逗号分隔，如 elapsed,http_code,retries；并入样本 metadata，可用于分桶与维度范围。">
+                  <Field label="结果附加 metadata 字段" hint="逗号分隔，如 elapsed,http_code,retries；并入样本 metadata，可用于分桶。">
                     <input className="input mono-input" value={metadataFields} onChange={(e) => setMetadataFields(e.target.value)} disabled={busy} placeholder="elapsed,http_code,retries" />
                   </Field>
                 </div>

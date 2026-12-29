@@ -7,16 +7,16 @@
 - **ACP 原生接入**：`qoder --acp`（stdio JSON-RPC），流式消息、工具调用、审批请求、运行模式切换、会话恢复；内置测试 Agent 用于无模型依赖的协议联调。
 - **本地 Agent 发现与自定义入口**：新建会话自动检查已保存入口及 Qoder、Gemini、OpenCode、Cursor、Claude/Codex ACP 适配器的已安装命令，可保存自定义命令、参数与环境引用；发现和健康检查不启动进程，点击创建后才验证 ACP 并按需认证。Cursor 支持默认未勾选的会话级工作区信任确认，已有信任报错可确认后重新连接，不自动重发消息或修改全局审批权限。
 - **三类结果来源**：阶段 2 上传被测系统输出（JSONL / CSV / XLSX，可自定义样本 ID / 预测值 / 对象字段映射与 metadata 字段）、本机命令、HTTP 接口（batch / per_sample，含 headers / 密钥环境变量 / 并发 / 超时 / 重试高级配置）。
-- **数据集导入与标注作业（P1）**：评测种子（原始数据）直接导入为**项目级数据集**（本地表格 csv/xlsx/json/jsonl 上传同步导入，或 HTTP 拉取异步导入），数据集同时保留导入溯源（来源 / 字段映射 / 校验和 / 状态）与归一化评测输入；**标注作业**（agent；旧 human 作业可读/可导入）把 Qoder 规则评分落地为可复用的**派生结果集**（带 provenance 与修订），组合评估按维度引用这些派生集。运行内 inline judge 已统一移除，Agent 规则维度必须引用标注派生集（`annotation_source`）。
+- **数据集导入与标注作业（P1）**：评测种子（原始数据）直接导入为**项目级数据集**（本地表格 csv/xlsx/json/jsonl 上传同步导入，或 HTTP 拉取异步导入），数据集同时保留导入溯源（来源 / 字段映射 / 校验和 / 状态）与归一化评测输入；**标注作业**（agent；human 作业可读/可导入）把 Qoder 规则评分落地为可复用的**派生结果集**（带 provenance 与修订），宽表快照按评判作业引用这些派生集（每个作业一列评分）。运行内 inline judge 已统一移除，agent 作业评分列自动绑定最新修订派生集。
 - **结果浏览**：阶段 2「历史结果集」内置结果浏览器，按项目查看已保存的产品输出，仅显示当前种子数据集的获取类（上传 / 接口 / 命令）结果集，支持名称 / 文件名搜索、刷新、分页（含 failed / pending，仅 ready 可选用）、分页预览与重命名；原始文件保留附加字段，无需先发起评测。
-- **六类任务 + 结构化对象**：分类、排序 / 推荐、文本生成（含 LLM Judge）、回归、RAG 与离线 Agent；另有 `structured` 结构化对象类型（如 RFQ 的 `{title, description, quantity, quantityUnit}` 输出），仅用组合评估评分。内置指标插件接口。
-- **RAG 第一阶段**：结构化问题、参考答案与检索结果导入，检索 Recall@K、Qoder 回答正确性和忠实度评分；两个模型维度独立配置与缓存，仅开始评测才可能消耗额度。
+- **六类任务 + 结构化对象**：分类、排序 / 推荐、文本生成（含 LLM Judge）、回归、RAG 与离线 Agent；另有 `structured` 结构化对象类型（如 RFQ 的 `{title, description, quantity, quantityUnit}` 输出），仅用评判作业宽表快照评分。内置指标插件接口。
+- **RAG 第一阶段**：结构化问题、参考答案与检索结果导入，检索 Recall@K、Qoder 回答正确性和忠实度评分；两个模型指标独立配置与缓存，仅开始评测才可能消耗额度。
 - **离线 Agent 第一阶段**：导入状态快照和工具轨迹，受限 JSON Pointer 成功条件校验、工具名称／参数子集一对一匹配；失败与缺失结果纳入成功率分母，不执行或重放工具。
 - **完整评测闭环**：数据集 → 结果集 → 评测运行 → 分桶分析 → 基线对比（普通评测）→ Markdown + JSON 报告包。
-- **组合评估**：同一数据集按样本范围混合参考值比对与 Agent 规则评分（引用标注派生集；旧配置保留人工维度）；每个维度可选 `annotation_source` 指向标注派生集；待评预测统一取阶段②主结果集，参考值统一取数据集 label。允许缺少参考值；旧人工维度支持回填人工评分和导出修订报告。按维度展示，不合成总分；支持同数据集组合运行间的回归对比（regression / fix / changed_output / new / removed 清单）与「零回归 + 人工批准」晋升门禁。
-- **结构化对象（中等档）**：`structured` 任务接受对象 prediction；上传时可用对象字段映射把多列拼成对象，`elapsed` / `http_code` / `retries` 等列可并入样本 metadata 并用于分桶。评分复用组合评估的 Agent 规则维度（旧配置可含人工维度）；不含规则 DSL 引擎、performance 维度或在线 OAuth2 / Confluence / Jira 集成。
+- **宽表快照（评判作业评分列）**：阶段③勾选多个评判作业，每个作业产出一列评分（agent 作业发起执行时先重跑取最新修订，human 作业保持待评、运行后回填）；待评预测统一取阶段②主结果集，参考值统一取数据集 label。允许缺少参考值；评分原始数据冻结在快照里，报告时可调整列筛选、分桶与每列通过阈值覆盖（仅影响该报告展示）。按评分列展示，不合成总分；支持同数据集快照运行间的回归对比（regression / fix / changed_output / new / removed 清单）与「零回归 + 人工批准」晋升门禁。参考值比对（reference 维度）已移除，规则比对仅保留在原生任务的标准指标模式。
+- **结构化对象（中等档）**：`structured` 任务接受对象 prediction；上传时可用对象字段映射把多列拼成对象，`elapsed` / `http_code` / `retries` 等列可并入样本 metadata 并用于分桶。评分复用评判作业评分列（机评 / 人工）；不含规则 DSL 引擎、performance 维度或在线 OAuth2 / Confluence / Jira 集成。
 - **Agent 编排**：工作区注入 `evalctl` CLI 与 `AGENTS.md`，Agent 可查看配置、发起评测、对比和生成报告，事件自动写入会话时间线。
-- **单一全流程示例**：左栏「载入全流程示例」创建结构化 RFQ 项目，端到端覆盖四阶段引导工作流：评测种子数据集 → 模拟被测系统输出（演示）与双模拟 judge 派生集 → 双 Agent judge 维度组合评估（多字段评审 + 报价要素完整性，全机评模拟）→ 报告。打开即四阶段完成、各阶段配置预填、无 stale；structured 没有确定性参考比对插件，评估全部经 Agent 规则维度；全程不调用真实模型，模拟作业重跑仍产出模拟输出；自建真实 agent 作业运行才调用 Qoder。再次载入复用同一项目与记录。
+- **单一全流程示例**：左栏「载入全流程示例」创建结构化 RFQ 项目，端到端覆盖四阶段引导工作流：评测种子数据集 → 模拟被测系统输出（演示）与双模拟 judge 派生集 → 双 Agent judge 作业评分列宽表快照（多字段评审 + 报价要素完整性，全机评模拟）→ 报告。打开即四阶段完成、各阶段配置预填、无 stale；structured 没有确定性参考比对插件，评估全部经评判作业评分列；全程不调用真实模型，模拟作业重跑仍产出模拟输出；自建真实 agent 作业运行才调用 Qoder。再次载入复用同一项目与记录。
 - **确认删除**：按项目 ID 选择删除对象，显示关联数据数量并要求输入完整项目名；运行中任务或过期确认会阻止删除。
 
 ## 帮助站
@@ -40,7 +40,7 @@ npm install
 npm run dev
 ```
 
-打开 <http://127.0.0.1:5173>。首次使用通过**新建项目弹窗**（名称 / 任务类型 / 描述）创建项目，随后按四阶段推进：① 导入项目数据集（上传 / HTTP）或选用历史数据集；② 选用历史结果集或获取待评数据（上传被测系统输出 / 调用被测接口 / 本机命令）；③ 配置指标 / 组合维度 / judge 评判作业并命名运行后发起执行；④ 配置报告结构并生成报告。想直接查看完成态，点击左栏 **「载入全流程示例」**：结构化 RFQ 项目打开即四阶段完成（模拟 generate/双 judge）、配置卡预填、无 stale，全程不调用模型；再次点击复用同一项目。旧的六类 / LLM Judge / 组合评估示例入口已移除。
+打开 <http://127.0.0.1:5173>。首次使用通过**新建项目弹窗**（名称 / 任务类型 / 描述）创建项目，随后按四阶段推进：① 导入项目数据集（上传 / HTTP）或选用历史数据集；② 选用历史结果集或获取待评数据（上传被测系统输出 / 调用被测接口 / 本机命令）；③ 勾选评判作业或配置指标并命名运行后发起执行；④ 配置报告结构并生成报告。想直接查看完成态，点击左栏 **「载入全流程示例」**：结构化 RFQ 项目打开即四阶段完成（模拟 generate/双 judge）、配置卡预填、无 stale，全程不调用模型；再次点击复用同一项目。旧的六类 / LLM Judge / 组合评估示例入口已移除。
 
 也可以分开启动：
 
@@ -70,11 +70,11 @@ npm run dev:web      # apps/web: Vite dev server, /api 代理到 127.0.0.1:8000
 1. 在引导工作流内联新建项目，选择任务类型（六类 + structured）；默认指标与分桶字段可在右侧 `业务配置` 调整。
 2. 阶段 1 导入项目数据集（指定字段映射、参考值策略与分桶字段），或选用历史数据集。
 3. 阶段 2 获取待评数据：上传被测系统输出（可自定义字段映射）/ 调用被测接口（含高级配置）/ 本机命令 / 已有结果集浏览器选用。
-4. 阶段 3 配置指标或组合维度、勾选 judge 评判作业、命名运行后 **发起执行**（先顺序运行评判作业再组合统计）；阶段 4 查看 / 导出标注宽表（样本 × 评估列，折叠 JSON 或展开多列），配置报告结构（含评估列选择）并生成报告。
+4. 阶段 3 勾选评判作业（或配置普通指标）、命名运行后 **发起执行**（先顺序重跑选中的 agent 作业，再冻结宽表快照）；阶段 4 查看 / 导出宽表（样本 × 评分列，折叠 JSON 或展开多列），配置报告结构（含评分列选择与通过阈值覆盖）并生成报告。
 5. 在运行详情中查看指标、数据质量、分类别指标 / 混淆矩阵 / Judge 理由、分桶指标与样本得分；在「对比」页选择基线运行查看指标差异、分桶差异与样本胜负；在「报告」页生成并下载报告包。
 6. 或者新建会话，让 Agent 通过 `evalctl` 完成同样的操作；运行与报告会实时出现在对话时间线中。
 
-同一数据集有的样本带标注、有的不带时，导入数据集时选择 **允许缺少参考值**，阶段 3 会自动使用 **组合评估**。配置维度与范围后发起执行；只有启动含 Agent 规则评分的运行才可能调用 Qoder。旧人工维度可在运行完成后于详情选择 **导入人工评分**，更新当前样本和报告；之前导出的报告仍是原修订。参见[混合评分示例](docs/guide/evaluation.md#混合评分示例)和[报告修订说明](docs/guide/reports.md#组合评估报告与修订)。
+同一数据集有的样本带标注、有的不带时，导入数据集时选择 **允许缺少参考值**，阶段 3 会自动使用 **宽表快照**。勾选评判作业后发起执行；只有重跑 agent 作业才可能调用 Qoder。human 作业评分列在运行完成后于详情选择 **导入人工评分**，更新当前样本和报告；之前导出的报告仍是原修订。参见[混合评分示例](docs/guide/evaluation.md#混合评分示例)和[报告修订说明](docs/guide/reports.md#宽表快照报告与修订)。
 
 阶段 2「已有结果集」浏览器按创建时间倒序查看记录，筛选数据集和来源，预览原始产品输出及附加字段；列表分页展示，内容每页最多 20 行。原始文件不可用时显示规范化记录；准备中、失败或文件缺失会明确提示，仅 ready 结果集可选用。历史查看不创建评测，不调用 Agent。详细操作见 [查看历史结果集](docs/guide/evaluation.md#查看历史结果集)。
 
@@ -86,7 +86,7 @@ npm run dev:web      # apps/web: Vite dev server, /api 代理到 127.0.0.1:8000
 
 - 支持 `.jsonl`、`.json`（对象数组 / 带数组字段的对象）与 `.csv`；每一行一条样本。
 - 样本 ID 字段（默认 `sample_id`）必填且唯一；标注字段（默认 `label`）默认必需。使用 **允许缺少参考值** 后可以省略标注列、逐行省略、填 `null` 或留空 CSV 单元格。`0`、`false` 和合法的空相关集不是缺失；已提供的参考值仍须符合任务类型。
-- 允许缺少参考值的数据集只能用于组合评估；要求参考值的数据集可选普通或组合评估。分桶字段（metadata）默认为除 ID / 标注外的全部字段，也可在上传时指定。
+- 允许缺少参考值的数据集只能用于宽表快照；要求参考值的数据集可选普通评测或宽表快照。分桶字段（metadata）默认为除 ID / 标注外的全部字段，也可在上传时指定。
 - 不同任务类型的标注格式：
 
 | 任务类型 | `label`（标注） | 结果值（默认 `prediction`） |
@@ -95,13 +95,13 @@ npm run dev:web      # apps/web: Vite dev server, /api 代理到 127.0.0.1:8000
 | ranking | 相关 ID 列表（如 `["a","b"]`），或 `{ID: 相关度}`，也支持 `[{"id":"a","grade":2}]` | 有序 ID 列表（JSON 数组，或 `a,b,c` 字符串） |
 | generation | 参考文本，或参考答案数组 | 生成文本 |
 | regression | 数值 | 数值 |
-| structured | 可选约束 / 期望类别（任意 JSON，建议配合 **允许缺少参考值**） | 非空 JSON 对象（如 `{title, description, quantity, quantityUnit}`），须使用组合评估 |
+| structured | 可选约束 / 期望类别（任意 JSON，建议配合 **允许缺少参考值**） | 非空 JSON 对象（如 `{title, description, quantity, quantityUnit}`），须使用评判作业宽表快照 |
 
 ### 结果来源
 
 创建结果集时指定 `sample_id_field` 与 `value_field`（默认 `sample_id` / `prediction`），按样本 ID 与数据集对齐；重复 ID 会直接拒绝，缺失 / 多余 / 无效样本会在评测运行的「数据质量」中单独统计。
 
-- **对象预测映射（可选）**：上传或命令 / HTTP 来源可配置 `value_fields`（`{"预测字段":"来源字段"}` 对象或字段名数组），把多列拼成对象 prediction，适合 rfq-creator-ai 的 raw-results 平铺输出；`metadata_fields` 把 `elapsed` / `http_code` / `retries` 等结果列并入样本 metadata，可用于分桶与组合维度范围。不配置时保持单字段行为不变。
+- **对象预测映射（可选）**：上传或命令 / HTTP 来源可配置 `value_fields`（`{"预测字段":"来源字段"}` 对象或字段名数组），把多列拼成对象 prediction，适合 rfq-creator-ai 的 raw-results 平铺输出；`metadata_fields` 把 `elapsed` / `http_code` / `retries` 等结果列并入样本 metadata，可用于分桶。不配置时保持单字段行为不变。
 
 - **上传文件**：`.jsonl` / `.json` / `.csv`，每行包含样本 ID 与预测值字段。
 - **本机命令**：不经过 shell 直接执行 `command + args`，可配置 `cwd`、`env`、`timeout_seconds`、`output_file`（默认 `predictions.jsonl`）。
@@ -127,7 +127,7 @@ LLM Judge 复用 Agent 页面中的 Qoder 配置和本机 `qoder login` 登录�
 
 - 单个指标失败（例如 Qoder 裁判认证失败或评分超时）不会中断其他指标：运行会完成并在告警中提示；若全部指标失败则运行失败。
 - 分桶字段来自数据集的 metadata；每个桶重新计算全套指标（最多展示样本数最多的 30 个取值）。
-- 普通评测对比时校验两次运行必须同数据集、同任务类型且均已完成。样本胜负按任务主指标计算（分类 `accuracy`、排序最大 K 的 `ndcg@K`、生成 `token_f1`、回归 `mae`），样本级翻转基于主指标的逐样本得分。组合评估运行之间使用回归对比：按样本 × 维度生成 regression / fix / changed_output / new / removed 清单，晋升门禁要求零回归 + 当前修订的人工批准（`POST /api/runs/{id}/promotion`）；组合与普通运行不能互相对比。
+- 普通评测对比时校验两次运行必须同数据集、同任务类型且均已完成。样本胜负按任务主指标计算（分类 `accuracy`、排序最大 K 的 `ndcg@K`、生成 `token_f1`、回归 `mae`），样本级翻转基于主指标的逐样本得分。宽表快照运行之间使用回归对比：按样本 × 评分列生成 regression / fix / changed_output / new / removed 清单，晋升门禁要求零回归 + 当前修订的人工批准（`POST /api/runs/{id}/promotion`）；快照与普通运行不能互相对比。
 - 报告导出为 zip：`report.md`、`report.json`，以及候选 / 基线的样本级 `samples.jsonl`。
 
 ## RAG 与离线 Agent 评测
@@ -139,26 +139,26 @@ LLM Judge 复用 Agent 页面中的 Qoder 配置和本机 `qoder login` 登录�
 
 样本页可展开输入、检索证据、状态检查和工具匹配，报告包保留完整结构化数据。Agent 校验只针对上传的快照，不独立证明真实业务操作；RAG 模型指标使用模拟裁判验证输入、缓存与失败处理，未发起真实 Qoder RAG 评分。完整格式、配置与指标口径见 [RAG 第一阶段](docs/guide/evaluation.md#rag-评测-第一阶段) 和 [Agent 离线评测](docs/guide/evaluation.md#agent-离线评测-第一阶段)。
 
-## 结构化对象与组合回归门禁（中等档）
+## 结构化对象与快照回归门禁（中等档）
 
-新建项目选择 `structured`（结构化对象）。 prediction 为非空 JSON 对象；参考值多为约束 / 期望类别而非 golden 文本，建议上传数据集时选择 **允许缺少参考值**。该类型没有参考指标插件，评测强制使用组合评估，维度仅支持 Agent 规则评分（旧配置可含人工维度）。
+新建项目选择 `structured`（结构化对象）。 prediction 为非空 JSON 对象；参考值多为约束 / 期望类别而非 golden 文本，建议上传数据集时选择 **允许缺少参考值**。该类型没有参考指标插件，评测强制使用评判作业宽表快照，评分列来自机评 / 人工作业。
 
 - **rfq raw-results 导入**：结果文件每行如 `{"sample_id":"q1","title":"…","description":"…","quantity":3,"quantityUnit":"件","elapsed":1.2,"http_code":200,"retries":0}`。上传时设置对象字段映射 `{"title":"title","description":"description","quantity":"quantity","quantityUnit":"quantityUnit"}`、metadata 字段 `elapsed,http_code,retries`，即得到对象 prediction 与可分桶的运行元数据。嵌套 `prediction` 对象的单字段上传同样支持。
-- **组合回归对比**：同数据集的两次已完成组合运行可在「对比」页比较，按样本 × 维度输出 regression（评分失败或得分下降）、fix（失败转已评分或得分提升）、changed_output（输出变化但得分未回归）、new / removed（新增 / 移除的单元或样本）清单。待评 / 不适用不计为回归。
+- **快照回归对比**：同数据集的两次已完成快照运行可在「对比」页比较，按样本 × 评分列输出 regression（评分失败或得分下降）、fix（失败转已评分或得分提升）、changed_output（输出变化但得分未回归）、new / removed（新增 / 移除的单元或样本）清单。待评 / 不适用不计为回归。
 - **晋升门禁**：零回归 + 当前修订的人工批准（记录批准人、备注与修订号）才判定通过；人工回填产生新修订后批准自动失效，需重新批准。对比报告包含门禁状态与全部清单。
 
-以上能力已在隔离工作区通过后端测试与前端构建验证（Agent 维度使用模拟裁判）；未用真实 Qoder 验证 structured 任务的评分质量。规则 DSL 引擎、performance 维度、在线 OAuth2 与 Confluence / Jira 集成不在本档范围。操作细节见 [结构化对象评测](docs/guide/evaluation.md#结构化对象评测-中等档) 与 [组合回归对比与晋升门禁](docs/guide/evaluation.md#组合回归对比与晋升门禁)。
+以上能力已在隔离工作区通过后端测试与前端构建验证（agent 作业使用模拟裁判）；未用真实 Qoder 验证 structured 任务的评分质量。规则 DSL 引擎、performance 维度、在线 OAuth2 与 Confluence / Jira 集成不在本档范围。操作细节见 [结构化对象评测](docs/guide/evaluation.md#结构化对象评测-中等档) 与 [快照回归对比与晋升门禁](docs/guide/evaluation.md#快照回归对比与晋升门禁)。
 
-## 数据集导入 / 标注作业 / 组合引用（P1）
+## 数据集导入 / 标注作业 / 宽表快照引用（P1）
 
-目标流程：先导入项目数据集（原始数据）→ 选评测方式（模板任务，或 LLM/Agent 像人一样再标注产出新结果数据）→ 平台对最终数据做组合评测。
+目标流程：先导入项目数据集（原始数据）→ 选评测方式（模板任务，或 LLM/Agent 像人一样再标注产出新结果数据）→ 平台对最终数据做宽表快照评测。
 
 - **项目级数据集**（工作区级资产层已移除）：`POST /api/datasets`（multipart 上传，可选 `field_mapping` JSON，映射键覆盖扁平字段参数）同步导入并按项目任务类型校验标注；`POST /api/datasets/http`（JSON `source_config`）异步导入，状态 pending → running → ready / failed；`POST /api/datasets/preview` 先预览字段供映射（不落库）；`GET /api/datasets/{id}/preview` 支持 offset/limit 分页，未就绪返回 409。支持 csv / xlsx（openpyxl）/ json / jsonl 与 HTTP 拉取（GET/POST + 鉴权 + 重试）。数据集持久化 `source_type` / `source_config` / `field_mapping` / `checksum` / `status` / `error` 溯源。
-- **标注作业**：`POST /api/annotations` 建 agent / human 作业；agent `POST /annotations/{id}/run` 调本机 Qoder 裁判逐样本评分（失败隔离），human `POST /annotations/{id}/import` 导入评分文件。两者都经 `finalize_result_rows` 物化 `provider_type=annotation` 的**派生结果集**，`provider_config.provenance` 记录 job id / rubric sha256 / rule_version / 裁判 identity / agent_info；重跑产生新修订新结果集，旧集不可变可读。
-- **组合 per-source**：每个维度可选 `annotation_source`（标注派生集）；待评预测固定取运行主结果集（阶段②产出），参考值统一取数据集 label。**Agent 规则维度必须带 `annotation_source`**——运行内 inline judge 已移除，旧 payload 返回 400 迁移错误；human 不带 source 时保持 pending + 运行级导入。来源 id 的存在 / ready / 同项目 / 同数据集 / provider_type 校验在创建运行时执行。
-- **迁移说明**：历史运行的 stored plan / samples 不改写、仍可读取与生成报告、参与对比；启动时 `BEGIN IMMEDIATE` + inspect 自迁移为 `datasets` 新增 `source_type` / `source_config` / `field_mapping` / `status` / `error` / `updated_at` 列，旧库存在 `data_assets` 表时按 `asset_id` 回填溯源后删除该表（`datasets.asset_id` 保留为不再使用的可空孤儿列）；checksum 语义不变。六类任务、structured 与晋升门禁行为不变。
+- **标注作业**：`POST /api/annotations` 建 agent / human 作业；agent `POST /annotations/{id}/run` 调本机 Qoder 裁判逐样本评分（失败隔离），human `POST /annotations/{id}/import` 导入评分文件。两者都经 `finalize_result_rows` 物化 `provider_type=annotation` 的**派生结果集**，`provider_config.provenance` 记录 job id / rubric sha256 / rule_version / 裁判 identity / agent_info；重跑产生新修订新结果集，旧集不可变可读。`PATCH /annotations/{id}` 编辑作业配置（只影响未来快照，历史修订不变，改规则未重跑标 `config_stale`）；`DELETE /annotations/{id}` 删除作业——被历史快照或其他作业引用则归档（保留记录、默认隐藏），无引用则级联删除派生集与文件，运行中引用拒绝；单条历史修订永不删改。
+- **宽表快照 per-job**：`POST /api/runs` 传 `annotation_jobs`（评判作业 ID 列表，1–20 个），每个作业生成一列评分，列 id = 作业 id（跨运行稳定，便于回归对比）；待评预测固定取运行主结果集（阶段②产出），参考值统一取数据集 label。agent 作业自动绑定最新就绪修订派生集（存在 / ready / 同项目 / 同数据集 / provider_type 校验在创建运行时执行），human 作业保持 pending + 运行级导入。旧 `combination` 维度 payload 返回 400 迁移错误；参考值比对（reference）已移除。
+- **迁移说明**：历史运行的 stored plan / samples 不改写、仍可读取与生成报告、参与对比（旧维度 id 与新作业 id 列对比会呈现全部 new / removed）；启动时 `BEGIN IMMEDIATE` + inspect 自迁移为 `datasets` 新增 `source_type` / `source_config` / `field_mapping` / `status` / `error` / `updated_at` 列，旧库存在 `data_assets` 表时按 `asset_id` 回填溯源后删除该表（`datasets.asset_id` 保留为不再使用的可空孤儿列）；checksum 语义不变。六类任务、structured 与晋升门禁行为不变。
 
-CLI：`evalctl datasets {preview,upload,import-http,list,show}`、`evalctl annotations {create,run,import,list,show}`。详见 [CLI 参考](docs/reference/cli.md) 与 [评测指南](docs/guide/evaluation.md)。本档后端已通过 207 项测试（含数据集 xlsx/HTTP 导入、字段映射覆盖、自迁移回填与幂等、标注修订、per-source、缺失标注、legacy 拒绝与旧运行可读）；前端已提供阶段 1 数据集导入面板（上传表格 / HTTP → 预览 → 字段映射 + 参考值策略）、数据集历史浏览器（搜索 / 预览 / 用作种子 / 重命名，当前种子置顶、其余按创建时间倒序）、标注作业弹窗（agent rubric 编辑 / human 导入 / run 重跑修订）、组合表单逐维 prediction/reference/annotation 来源选择与「建标注作业」快捷、运行详情逐单元 provenance 展示。
+CLI：`evalctl datasets {preview,upload,import-http,list,show}`、`evalctl annotations {create,run,import,list,show}`。详见 [CLI 参考](docs/reference/cli.md) 与 [评测指南](docs/guide/evaluation.md)。本档后端已通过 213 项测试（含数据集 xlsx/HTTP 导入、字段映射覆盖、自迁移回填与幂等、标注修订、作业评分列、缺失标注、legacy 拒绝与旧运行可读、报告阈值覆盖）；前端已提供阶段 1 数据集导入面板（上传表格 / HTTP → 预览 → 字段映射 + 参考值策略）、数据集历史浏览器（搜索 / 预览 / 用作种子 / 重命名，当前种子置顶、其余按创建时间倒序）、标注作业弹窗（agent rubric 编辑 / human 导入 / run 重跑修订）、阶段③作业勾选单面板与「建标注作业」快捷、运行详情逐单元 provenance 展示。
 
 ## ACP 接入
 
@@ -238,7 +238,7 @@ evalctl reports create --run <run_id> --baseline <baseline_run_id> --title "v1 �
 ```
 
 - `runs create` 默认等待完成，支持 `--no-wait`。普通评测用 `--metrics` 覆盖项目默认指标；`--slice-fields` 缺省用项目默认分桶字段。
-- 组合评估使用 `datasets upload --reference-policy optional`（仅当允许缺少参考值时）和 `runs create --combination @plan.json`（不与 `--metrics` 同传）。用 `runs show <run_id> --json` 获取当前修订，再执行 `runs import-human-scores <run_id> scores.csv --expected-revision <revision>`。`compare` 与 `reports create --baseline` 支持组合运行间的回归对比与门禁；对象导入用 `results upload --value-fields … --metadata-fields …`。详见 [CLI 组合评估示例](docs/reference/cli.md#组合评估和人工评分)。
+- 宽表快照使用 `datasets upload --reference-policy optional`（仅当允许缺少参考值时）和 `runs create --jobs <作业ID,...>`（不与 `--metrics` 同传；旧 `--combination` 已移除）。用 `runs show <run_id> --json` 获取当前修订，再执行 `runs import-human-scores <run_id> scores.csv --expected-revision <revision>`。`compare` 与 `reports create --baseline` 支持快照运行间的回归对比与门禁；对象导入用 `results upload --value-fields … --metadata-fields …`。详见 [CLI 宽表快照示例](docs/reference/cli.md#宽表快照和人工评分)。
 - 在会话中调用时，运行与报告事件会自动推送到当前会话时间线；`runs show` 等查询子命令支持 `--json`。
 
 ## 工程结构

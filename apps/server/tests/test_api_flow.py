@@ -17,10 +17,6 @@ async def upload_mixed_dataset(client, project, rows, **kwargs):
                              files={"file": ("data.json", json.dumps(rows), "application/json")})
 
 
-def rule_dimension(ident, method, scope):
-    return {"id": ident, "name": ident, "method": method, "scope": scope, "rubric": "按清晰度评分", "rule_version": "v1", "min_score": 0, "max_score": 10, "pass_threshold": 7}
-
-
 async def wait_annotation(client, job_id, timeout=10.0):
     async def done():
         data = (await client.get(f"/api/annotations/{job_id}")).json()
@@ -52,41 +48,36 @@ async def test_combination_workflow_revision_and_atomic_human_import(client, mon
     from unittest.mock import AsyncMock
     from app.acp.judge import QoderJudge
 
-    score = AsyncMock(return_value={"unlabeled": {"text": '{"score": 8, "reason": "清楚"}'}, "other": {"error": "模拟超时"}})
+    score = AsyncMock(return_value={"s2": {"text": '{"score": 8, "reason": "清楚"}'}, "s3": {"error": "模拟超时"}})
     monkeypatch.setattr(QoderJudge, "from_database", lambda: type("Judge", (), {"score": score})())
     project = await create_project(client, "generation", "组合评估")
-    rows = [{"sample_id": "labeled", "label": "ok", "topic": "web"},
-            {"sample_id": "unlabeled", "input": {"question": "解释一下"}, "topic": "web", "private": "NO_JUDGE"},
-            {"sample_id": "other", "input": {"question": "另一个"}, "topic": "web"},
-            {"sample_id": "missing", "label": "missing", "topic": "app"},
-            {"sample_id": "outside", "label": "skip", "topic": "app"}]
+    rows = [{"sample_id": "s1", "label": "ok", "topic": "web"},
+            {"sample_id": "s2", "input": {"question": "解释一下"}, "topic": "web", "private": "NO_JUDGE"},
+            {"sample_id": "s3", "input": {"question": "另一个"}, "topic": "app"}]
     dataset_response = await upload_mixed_dataset(client, project, rows)
     assert dataset_response.status_code == 201, dataset_response.text
     dataset = dataset_response.json()
     assert dataset["reference_policy"] == "optional"
-    result = await upload_structured_result(client, project, dataset, [{"sample_id": key, "prediction": value} for key, value in (("labeled", "ok"), ("unlabeled", "yes"), ("other", "no"), ("outside", "skip"))])
+    result = await upload_structured_result(client, project, dataset, [{"sample_id": key, "prediction": value} for key, value in (("s1", "ok"), ("s2", "yes"), ("s3", "no"))])
     payload = {"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "slice_fields": ["topic"]}
-    assert (await client.post("/api/runs", json={**payload, "metric_specs": [{"type": "generation"}]})).status_code == 400
-    _, annotation_source = await run_agent_annotation(client, project, dataset, result["id"], name="Judge 标注")
-    dimensions = [
-        {"id": "reference", "name": "参考值", "method": "reference", "scope": {"kind": "all"}, "metric": {"type": "generation"}},
-        {**rule_dimension("judge", "agent", {"kind": "no_reference"}), "annotation_source": annotation_source},
-        rule_dimension("review", "human", {"kind": "metadata", "field": "topic", "value": "web"}),
-    ]
-    response = await client.post("/api/runs", json={**payload, "combination": {"dimensions": dimensions}})
+    assert (await client.post("/api/runs", json={**payload, "metric_specs": [{"type": "generation"}], "annotation_jobs": ["ann_missing"]})).status_code == 400
+    agent_job, _ = await run_agent_annotation(client, project, dataset, result["id"], name="Judge 标注")
+    human_job = await create_annotation_job(client, project, dataset, annotator="human", name="人工复核")
+    response = await client.post("/api/runs", json={**payload, "annotation_jobs": [agent_job["id"], human_job["id"]]})
     assert response.status_code == 201, response.text
     run = await wait_run(client, response.json()["id"])
     assert run["status"] == "completed", run
     assert "primary_metric" not in run["summary"] and run["metrics"] == {}
-    reference, agent, human = run["metric_results"]
-    assert reference["counts"] == {"total": 5, "applicable": 3, "scored": 2, "pending": 0, "failed": 1, "not_applicable": 2}
-    assert reference["metrics"]["exact_match"] == 1 and reference["denominators"]["exact_match"] == 2
+    assert run["summary"]["annotation_jobs"] == [agent_job["id"], human_job["id"]]
+    agent, human = run["metric_results"]
+    assert agent["id"] == agent_job["id"]
     assert agent["metrics"]["mean_score"] == 8 and agent["denominators"]["mean_score"] == 1
-    assert agent["counts"]["failed"] == 1 and human["counts"]["pending"] == 3
+    assert agent["counts"]["scored"] == 1 and agent["counts"]["failed"] == 2
+    assert human["counts"] == {"total": 3, "applicable": 3, "scored": 0, "pending": 3, "failed": 0, "not_applicable": 0}
     score.assert_awaited_once()
     sent = score.await_args.args[0]
-    unlabeled_payload = next(item for item in sent if item["key"] == "unlabeled")
-    assert unlabeled_payload == {"key": "unlabeled", "rule_only": True, "input": {"question": "解释一下"}, "prediction": "yes"}
+    s2_payload = next(item for item in sent if item["key"] == "s2")
+    assert s2_payload == {"key": "s2", "rule_only": True, "input": {"question": "解释一下"}, "prediction": "yes"}
     assert "NO_JUDGE" not in str(sent) and all("references" not in item for item in sent)
     assert (await client.get(f"/api/runs/{run['id']}/compare")).status_code == 400
     old_report = (await client.post("/api/reports", json={"project_id": project["id"], "run_id": run["id"]})).json()
@@ -95,24 +86,24 @@ async def test_combination_workflow_revision_and_atomic_human_import(client, mon
     async def upload(items, revision=1, name="human.json"):
         data = json.dumps(items) if not isinstance(items, str) else items
         return await client.post(f"/api/runs/{run['id']}/human-scores", data={"expected_revision": revision}, files={"file": (name, data, "text/plain")})
-    good = {"sample_id": "labeled", "dimension_id": "review", "score": 7, "reason": "准确", "reviewer": "评审 A"}
-    for bad in ({**good, "sample_id": "outside"}, {**good, "dimension_id": "judge"}, {**good, "score": True}, {**good, "score": "NaN"}, {**good, "score": 11}, good):
+    good = {"sample_id": "s1", "dimension_id": human_job["id"], "score": 7, "reason": "准确", "reviewer": "评审 A"}
+    for bad in ({**good, "sample_id": "nope"}, {**good, "dimension_id": agent_job["id"]}, {**good, "score": True}, {**good, "score": "NaN"}, {**good, "score": 11}, good):
         assert (await upload([good, bad])).status_code == 400
     assert (await client.get(f"/api/runs/{run['id']}")).json()["summary"]["combination"]["revision"] == 1
-    failed = {"sample_id": "other", "dimension_id": "review", "status": "failed", "reason": "人工无法判断"}
+    failed = {"sample_id": "s3", "dimension_id": human_job["id"], "status": "failed", "reason": "人工无法判断"}
     updated_response = await upload([good, failed])
     assert updated_response.status_code == 200, updated_response.text
     updated = updated_response.json()
     assert updated["summary"]["combination"]["revision"] == 2
-    assert updated["metric_results"][:2] == run["metric_results"][:2]
-    human = updated["metric_results"][2]
-    assert human["counts"] == {"total": 5, "applicable": 3, "scored": 1, "pending": 1, "failed": 1, "not_applicable": 2}
+    assert updated["metric_results"][0] == run["metric_results"][0]
+    human = updated["metric_results"][1]
+    assert human["counts"] == {"total": 3, "applicable": 3, "scored": 1, "pending": 1, "failed": 1, "not_applicable": 0}
     assert human["metrics"] == {"mean_score": 7, "pass_rate": 1}
     web = next(value for value in updated["slices"]["topic"]["values"] if value["value"] == "web")
-    assert web["dimensions"][2]["denominators"]["mean_score"] == 1
+    assert web["dimensions"][1]["denominators"]["mean_score"] == 1
     assert (await upload([good, failed])).json()["summary"]["combination"]["revision"] == 2
     assert (await upload([{**good, "score": 9}], 2)).status_code == 400
-    proposals = [{**good, "sample_id": "unlabeled", "score": 5}, {**good, "sample_id": "other", "score": 9}]
+    proposals = [{**good, "sample_id": "s2", "score": 5}, {**good, "sample_id": "s3", "score": 9}]
     attempts = await asyncio.gather(*(upload([item], 2) for item in proposals))
     assert sorted(response.status_code for response in attempts) == [200, 409]
     latest_response = next(response for response in attempts if response.status_code == 200)
@@ -123,35 +114,9 @@ async def test_combination_workflow_revision_and_atomic_human_import(client, mon
     assert "修订 **3**" in new_report["markdown"]
     archive = zipfile.ZipFile(io.BytesIO((await client.get(new_report["download_url"])).content))
     exported = [json.loads(line) for line in archive.read("candidate_samples.jsonl").splitlines()]
-    assert exported[0]["dimensions"]["review"]["reviewer"] == "评审 A"
+    assert exported[0]["dimensions"][human_job["id"]]["reviewer"] == "评审 A"
     assert json.loads(archive.read("report.json"))["run"]["summary"]["combination"]["revision"] == 3
     score.assert_awaited_once()
-
-
-@pytest.mark.parametrize("task,label,prediction,metric,inputs", [
-    ("classification", False, False, "classification", None),
-    ("ranking", [], [], "ranking", None),
-    ("regression", 0, 0, "regression", None),
-    ("rag", {"relevant_ids": ["d"]}, {"answer": "回答", "retrieved_contexts": [{"id": "d"}]}, "rag_retrieval", {"question": "问题"}),
-    ("agent", {"checks": [{"path": "/ok", "op": "exists"}]}, {"status": "timeout", "tool_calls": []}, "agent_success", {"goal": "目标"}),
-])
-async def test_combination_preserves_native_task_metrics(client, task, label, prediction, metric, inputs):
-    project = await create_project(client, task, "参考值兼容")
-    dataset_response = await upload_mixed_dataset(client, project, [{"sample_id": "labeled", "label": label, "input": inputs}, {"sample_id": "none", "input": inputs}])
-    assert dataset_response.status_code == 201, dataset_response.text
-    dataset = dataset_response.json()
-    result = await upload_structured_result(client, project, dataset, [{"sample_id": "labeled", "prediction": prediction}, {"sample_id": "none", "prediction": prediction}])
-    dim = {"id": "reference", "name": "参考比对", "method": "reference", "scope": {"kind": "has_reference"}, "metric": {"type": metric}}
-    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "combination": {"dimensions": [dim]}})
-    assert response.status_code == 201, response.text
-    run = await wait_run(client, response.json()["id"])
-    assert run["status"] == "completed", run
-    block = run["metric_results"][0]
-    assert block["counts"]["scored"] == block["counts"]["not_applicable"] == 1
-    if task == "agent":
-        assert block["metrics"]["agent_success"] == 0
-    if task == "regression":
-        assert block["metrics"]["r2"] is None and block["unavailable_reasons"]["r2"]
 
 
 async def test_human_only_run_with_no_label_column_and_csv_backfill(client):
@@ -160,15 +125,64 @@ async def test_human_only_run_with_no_label_column_and_csv_backfill(client):
     assert response.status_code == 201, response.text
     dataset = response.json()
     result = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "答案"}])
-    dim = rule_dimension("clarity", "human", {"kind": "all"})
-    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "combination": {"dimensions": [dim]}})
+    job = await create_annotation_job(client, project, dataset, annotator="human", name="清晰度")
+    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "annotation_jobs": [job["id"]]})
     run = await wait_run(client, response.json()["id"])
     assert run["status"] == "completed" and run["metric_results"][0]["counts"]["pending"] == 1
     exported = await client.post("/api/reports", json={"project_id": project["id"], "run_id": run["id"]})
     assert exported.status_code == 201
-    response = await client.post(f"/api/runs/{run['id']}/human-scores", data={"expected_revision": 1}, files={"file": ("review.csv", "sample_id,dimension_id,score\ns1,clarity,0\n", "text/csv")})
+    response = await client.post(f"/api/runs/{run['id']}/human-scores", data={"expected_revision": 1}, files={"file": ("review.csv", f"sample_id,dimension_id,score\ns1,{job['id']},0\n", "text/csv")})
     assert response.status_code == 200, response.text
     assert response.json()["metric_results"][0]["metrics"]["mean_score"] == 0
+
+
+async def test_report_threshold_override_recomputes_pass_rate_only(client):
+    project = await create_project(client, "generation", "报告口径")
+    rows = [{"sample_id": "s1", "topic": "web"}, {"sample_id": "s2", "topic": "web"}, {"sample_id": "s3", "topic": "app"}]
+    dataset = (await upload_mixed_dataset(client, project, rows)).json()
+    result = await upload_structured_result(client, project, dataset, [{"sample_id": sid, "prediction": f"p{sid}"} for sid in ("s1", "s2", "s3")])
+    job = await create_annotation_job(client, project, dataset, annotator="human", name="人工评审")
+    no_threshold = await client.post("/api/annotations", json={
+        "project_id": project["id"], "dataset_id": dataset["id"], "name": "无阈值列",
+        "annotator_type": "human", "rubric": "按清晰度评分", "rule_version": "v1", "min_score": 0, "max_score": 10, "pass_threshold": None,
+    })
+    assert no_threshold.status_code == 201, no_threshold.text
+    no_threshold_id = no_threshold.json()["id"]
+    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"],
+                                                   "annotation_jobs": [job["id"], no_threshold_id], "slice_fields": ["topic"]})
+    assert response.status_code == 201, response.text
+    run = await wait_run(client, response.json()["id"])
+    items = [{"sample_id": sid, "dimension_id": job["id"], "score": score} for sid, score in (("s1", 8), ("s2", 7), ("s3", 9))]
+    items.append({"sample_id": "s1", "dimension_id": no_threshold_id, "score": 5})
+    response = await client.post(f"/api/runs/{run['id']}/human-scores", data={"expected_revision": 1},
+                                 files={"file": ("s.json", json.dumps(items), "application/json")})
+    assert response.status_code == 200, response.text
+    run = response.json()
+    stored, stored_none = run["metric_results"]
+    assert stored["metrics"]["pass_rate"] == 1 and stored["metrics"]["mean_score"] == 8
+    assert "pass_rate" not in stored_none["metrics"] and stored_none["metrics"]["mean_score"] == 5
+
+    base = {"project_id": project["id"], "run_id": run["id"]}
+    plain = (await client.post("/api/reports", json=base)).json()
+    config = {"thresholds": {job["id"]: 8, no_threshold_id: 4}}
+    overridden = (await client.post("/api/reports", json={**base, "config": config})).json()
+    assert "阈值覆盖" in overridden["markdown"] and "阈值覆盖" not in plain["markdown"]
+    assert "0.6667" in overridden["markdown"] and "0.6667" not in plain["markdown"]
+    assert "0.5000" in overridden["markdown"] and "0.5000" not in plain["markdown"]
+    assert "8.0000" in overridden["markdown"]
+    again = (await client.post("/api/reports", json={**base, "config": config})).json()
+    assert again["markdown"] == overridden["markdown"]
+    unchanged = (await client.get(f"/api/runs/{run['id']}")).json()
+    assert unchanged["metric_results"][0]["metrics"]["pass_rate"] == 1
+    assert "pass_rate" not in unchanged["metric_results"][1]["metrics"]
+
+    for bad in ({job["id"]: 11}, {job["id"]: True}, {"nope": 8}, "x"):
+        response = await client.post("/api/reports", json={**base, "config": {"thresholds": bad}})
+        assert response.status_code == 400, bad
+    other = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "annotation_jobs": [job["id"]]})
+    other_run = await wait_run(client, other.json()["id"])
+    response = await client.post("/api/reports", json={"project_id": project["id"], "kind": "comparison", "run_id": run["id"], "baseline_run_id": other_run["id"], "config": config})
+    assert response.status_code == 400 and "对比报告" in response.json()["detail"]
 
 
 def test_existing_sqlite_dataset_migration_is_idempotent(tmp_path, monkeypatch):

@@ -146,12 +146,15 @@ class SessionManager:
 - `evalctl projects list` / `evalctl projects show [项目ID]`
 - `evalctl datasets list` / `evalctl datasets show <数据集ID>`
 - `evalctl results list --dataset <数据集ID>` / `evalctl results show <结果集ID>`
-- `evalctl results create --dataset <数据集ID> --name <名称> --provider-type command --config '<JSON>' --wait`
+- `evalctl results create --dataset <数据集ID> --name <名称> --provider-type command --config '<JSON>'`
+- `evalctl annotations list --project <项目ID>` / `evalctl annotations create ...` / `evalctl annotations run <作业ID>`
 - `evalctl runs list --dataset <数据集ID>` / `evalctl runs show <运行ID>`
-- `evalctl runs create --dataset <数据集ID> --result-set <结果集ID> --metrics '<JSON指标数组>' [--name <名称>] [--slice-fields a,b] [--wait]`
+- 普通评测：`evalctl runs create --dataset <数据集ID> --result-set <结果集ID> --metrics '<JSON指标数组>' [--name <名称>] [--slice-fields a,b]`
+- 宽表快照（structured / 允许缺少参考值的数据集必用）：`evalctl runs create --dataset <数据集ID> --result-set <结果集ID> --jobs <评判作业ID,...> [--name <名称>] [--slice-fields a,b]`；每个作业一列评分，列 id = 作业 id。旧 `--combination` 已移除。
+- `evalctl runs import-human-scores <运行ID> <评分文件> --expected-revision <修订号>`（人工评分列回填）
 - `evalctl compare <候选运行ID> --baseline <基线运行ID>`
 - `evalctl reports create --run <运行ID> [--baseline <基线运行ID>] [--title <标题>]`
-- 不确定参数时运行 `evalctl <子命令> --help`。
+- 运行默认等待完成，`--no-wait` 立即返回；不确定参数时运行 `evalctl <子命令> --help`。
 
 ## 工作规则
 1. 指标计算、分桶和对比都由平台完成，**不要自行估算或编造指标数字**，一律以 evalctl 返回结果为准。

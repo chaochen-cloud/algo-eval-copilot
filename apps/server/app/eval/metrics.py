@@ -960,7 +960,7 @@ def normalize_metric_specs(task_type: str, specs: list[dict[str, Any]]) -> list[
         raise MetricError(f"未知任务类型: {task_type}")
     if task_type == "structured":
         if specs:
-            raise MetricError("结构化任务没有参考指标插件，请使用组合评估的 Agent 规则 / 人工评分维度")
+            raise MetricError("结构化任务没有参考指标插件，请使用评判作业生成宽表快照")
         return []
     if not specs:
         raise MetricError("至少需要选择一个指标")

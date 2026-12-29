@@ -165,7 +165,7 @@ def _print_run(run: dict[str, Any], as_json: bool = False) -> None:
     summary = run.get("summary") or {}
     combination = summary.get("combination")
     if combination is not None:
-        print(f"组合评估（修订 {combination.get('revision', '—')}）:")
+        print(f"宽表快照（修订 {combination.get('revision', '—')}）:")
         if report_id := combination.get("report_id"):
             print(f"  当前报告 ID: {report_id}")
         results = {result["id"]: result for result in run.get("metric_results") or []}
@@ -235,7 +235,7 @@ def _print_comparison(comp: dict[str, Any], as_json: bool = False) -> None:
             f"输出变化 {counts.get('changed_output', 0)}，新增单元/样本 {counts.get('new', 0)}，移除单元/样本 {counts.get('removed', 0)}"
         )
         for dim in comp.get("dimensions") or []:
-            print(f"维度 {dim['name']} ({dim['id']}):")
+            print(f"评分列 {dim['name']} ({dim['id']}):")
             for entry in dim.get("metrics") or []:
                 delta = entry.get("delta")
                 delta_text = "—" if delta is None else f"{'+' if delta >= 0 else ''}{_fmt(delta)}"
@@ -404,6 +404,35 @@ def cmd_annotations(args: argparse.Namespace) -> int:
         print(f"标注作业就绪: revision={job['revision']}  派生结果集={job['revisions'][-1]['result_set_id']}")
         if args.json:
             _print_json(job)
+        return 0
+    if args.annotations_cmd == "update":
+        payload: dict = {}
+        if args.name is not None:
+            payload["name"] = args.name
+        if args.rubric is not None:
+            payload["rubric"] = args.rubric
+        if args.rule_version is not None:
+            payload["rule_version"] = args.rule_version
+        if args.min_score is not None:
+            payload["min_score"] = args.min_score
+        if args.max_score is not None:
+            payload["max_score"] = args.max_score
+        if args.pass_threshold is not None:
+            payload["pass_threshold"] = args.pass_threshold
+        if args.output_schema is not None:
+            payload["output_schema"] = _load_json_arg(args.output_schema, "annotations update --output-schema")
+        if not payload:
+            raise CliError("没有要修改的字段")
+        job = _request("PATCH", f"/api/annotations/{args.job_id}", payload=payload)
+        print(f"已更新标注作业: {job['id']}  {job['name']}  revision={job['revision']}  config_stale={job['config_stale']}（历史修订不变，重跑后新规则生效）")
+        if args.json:
+            _print_json(job)
+        return 0
+    if args.annotations_cmd == "delete":
+        result = _request("DELETE", f"/api/annotations/{args.job_id}")
+        print("已归档（被历史快照或其他作业引用，保留记录）" if result.get("archived") else "已删除作业及其派生结果集")
+        if args.json:
+            _print_json(result)
         return 0
     # import
     file_path = Path(args.file).expanduser()
@@ -598,7 +627,7 @@ def cmd_runs(args: argparse.Namespace) -> int:
                 summary = r.get("summary") or {}
                 combination = summary.get("combination")
                 if combination is not None:
-                    metric_text = f"组合评估 revision={combination.get('revision', '—')}"
+                    metric_text = f"宽表快照 revision={combination.get('revision', '—')}"
                 else:
                     primary = summary.get("primary_metric")
                     metric_text = f"{primary}={_fmt((r.get('metrics') or {}).get(primary))}" if primary else ""
@@ -620,16 +649,18 @@ def cmd_runs(args: argparse.Namespace) -> int:
         _print_run(run, as_json=args.json)
         return 0
     # create
-    combination = None
     if args.combination is not None:
-        combination = _load_json_arg(args.combination, "组合评估 --combination")
-        if not isinstance(combination, dict) or not isinstance(combination.get("dimensions"), list):
-            raise CliError('--combination 必须是包含 "dimensions" 数组的 JSON 对象')
+        raise CliError("评测模式（--combination）已移除，请改用 --jobs <评判作业ID,...> 生成宽表快照")
+    job_ids = None
+    if args.jobs is not None:
+        job_ids = [s.strip() for s in args.jobs.replace("，", ",").split(",") if s.strip()]
+        if not job_ids:
+            raise CliError("--jobs 不能为空")
     dataset = _request("GET", f"/api/datasets/{args.dataset}")
     project_id = args.project or _env_project() or dataset["project_id"]
     project = _request("GET", f"/api/projects/{project_id}")
-    if combination is not None:
-        scoring = {"combination": combination}
+    if job_ids is not None:
+        scoring = {"annotation_jobs": job_ids}
     else:
         metric_specs = _load_json_arg(args.metrics, "指标 --metrics") if args.metrics else project.get("metric_specs")
         if not isinstance(metric_specs, list):
@@ -803,6 +834,21 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--no-wait", action="store_true")
     x.add_argument("--json", action="store_true")
     x.set_defaults(func=cmd_annotations)
+    x = nsub.add_parser("update", help="编辑标注作业配置（只影响未来快照，历史修订不变）")
+    x.add_argument("job_id")
+    x.add_argument("--name")
+    x.add_argument("--rubric")
+    x.add_argument("--rule-version")
+    x.add_argument("--min-score", type=float)
+    x.add_argument("--max-score", type=float)
+    x.add_argument("--pass-threshold", type=float)
+    x.add_argument("--output-schema", help="generate 模式字段类型 JSON 或 @文件")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_annotations)
+    x = nsub.add_parser("delete", help="删除标注作业（被历史快照或其他作业引用则归档）")
+    x.add_argument("job_id")
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_annotations)
     x = nsub.add_parser("import", help="为 human 标注作业导入评分文件")
     x.add_argument("job_id")
     x.add_argument("file", help="csv/xlsx/json/jsonl 评分文件")
@@ -859,14 +905,15 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--result-set", required=True)
     mode = x.add_mutually_exclusive_group()
     mode.add_argument("--metrics", help="普通评测指标数组 JSON 或 @文件；缺省使用项目默认指标")
-    mode.add_argument("--combination", help='组合评估配置 JSON 或 @文件，格式为 {"dimensions":[...]}')
+    mode.add_argument("--jobs", help="评判作业 ID 列表（逗号分隔），生成宽表快照；每个作业一列评分")
+    mode.add_argument("--combination", help="已移除：请改用 --jobs")
     x.add_argument("--name")
     x.add_argument("--slice-fields", help="逗号分隔；缺省使用项目默认分桶字段")
     x.add_argument("--project")
     x.add_argument("--session")
     x.add_argument("--no-wait", action="store_true")
     x.set_defaults(func=cmd_runs)
-    x = nsub.add_parser("import-human-scores", help="为已完成的组合评估导入人工评分")
+    x = nsub.add_parser("import-human-scores", help="为已完成的宽表快照导入人工评分")
     x.add_argument("run_id")
     x.add_argument("file", help="JSON、JSONL 或 CSV 评分文件")
     x.add_argument("--expected-revision", type=int, required=True, help="从 runs show --json 读取当前组合评估修订号")

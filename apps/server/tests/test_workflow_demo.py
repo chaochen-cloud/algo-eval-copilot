@@ -28,7 +28,7 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     assert project["task_type"] == "structured"
     assert project["metric_specs"] == []
     wf = project["workflow"]
-    assert wf["version"] == 2 and wf["stage"] == 4
+    assert wf["version"] == 3 and wf["stage"] == 4
 
     # Stage 1: ready upload dataset carrying its own import provenance.
     dataset = demo["dataset"]
@@ -72,26 +72,24 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     assert stage2["configFingerprint"] == stage2["appliedFingerprint"] is not None
     assert gen_rs["dataset_id"] == wf["datasetId"]
 
-    # Stage 3: completed combination run with two machine (agent) dimensions.
+    # Stage 3: completed wide-table snapshot run with two machine (agent) score columns.
     run = demo["run"]
     assert run["status"] == "completed" and run["task_type"] == "structured"
     plan = run["summary"]["combination"]
     assert plan["revision"] == 1
     dims = {d["id"]: d for d in plan["dimensions"]}
-    assert set(dims) == {"judge", "completeness"}
-    assert dims["judge"]["method"] == "agent" and dims["judge"]["annotation_source"] == judge_rs["id"]
-    assert dims["completeness"]["method"] == "agent" and dims["completeness"]["annotation_source"] == completeness_rs["id"]
+    assert set(dims) == {judge_job["id"], completeness_job["id"]}
+    assert dims[judge_job["id"]]["method"] == "agent" and dims[judge_job["id"]]["annotation_source"] == judge_rs["id"]
+    assert dims[completeness_job["id"]]["method"] == "agent" and dims[completeness_job["id"]]["annotation_source"] == completeness_rs["id"]
+    assert run["summary"]["annotation_jobs"] == [judge_job["id"], completeness_job["id"]]
     summaries = {s["id"]: s for s in run["metric_results"]}
-    assert summaries["judge"]["counts"]["scored"] == 10
-    assert summaries["completeness"]["counts"]["scored"] == 10
+    assert summaries[judge_job["id"]]["counts"]["scored"] == 10
+    assert summaries[completeness_job["id"]]["counts"]["scored"] == 10
     stage3 = wf["stage3"]
     assert stage3["runId"] == run["id"]
-    assert stage3["combination"]["dimensions"] == plan["dimensions"]
+    assert stage3["annotationJobs"] == [judge_job["id"], completeness_job["id"]]
+    assert "combination" not in stage3 and "judgeJobs" not in stage3
     assert stage3["sliceFields"] == ["topic"]
-    assert stage3["judgeJobs"] == [
-        {"jobId": judge_job["id"], "resultSetId": judge_rs["id"]},
-        {"jobId": completeness_job["id"], "resultSetId": completeness_rs["id"]},
-    ]
     assert stage3["revisionSnapshot"] == {judge_job["id"]: judge_job["revision"], completeness_job["id"]: completeness_job["revision"]}
     assert stage3["configFingerprint"] == stage3["appliedFingerprint"] is not None
     assert run["dataset_id"] == wf["datasetId"]
@@ -107,13 +105,14 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     # Sample-level machine scores match the simulated fixtures.
     samples = (await client.get(f"/api/runs/{run['id']}/samples")).json()["items"]
     by_id = {row["sample_id"]: row for row in samples}
-    assert by_id["wf-001"]["dimensions"]["judge"]["status"] == "scored"
-    assert by_id["wf-001"]["dimensions"]["completeness"]["score"] == 9.0
-    assert by_id["wf-007"]["dimensions"]["completeness"]["score"] == 3.0
-    assert all(row["dimensions"]["judge"]["status"] == "scored" for row in samples)
-    assert all(row["dimensions"]["completeness"]["status"] == "scored" for row in samples)
+    judge_id, completeness_id = judge_job["id"], completeness_job["id"]
+    assert by_id["wf-001"]["dimensions"][judge_id]["status"] == "scored"
+    assert by_id["wf-001"]["dimensions"][completeness_id]["score"] == 9.0
+    assert by_id["wf-007"]["dimensions"][completeness_id]["score"] == 3.0
+    assert all(row["dimensions"][judge_id]["status"] == "scored" for row in samples)
+    assert all(row["dimensions"][completeness_id]["status"] == "scored" for row in samples)
     report_md = (await client.get(f"/api/reports/{demo['report_id']}")).json()["markdown"]
-    assert "Agent 多字段评审" in report_md and "报价要素完整性" in report_md
+    assert "多字段评审" in report_md and "报价要素完整性" in report_md
 
 
 async def test_workflow_demo_reuse_is_idempotent(client, forbid_model):

@@ -135,7 +135,7 @@ export default function WideTablePanel({ run, configDimensions }: {
     <div className="detail-card form-stack">
       <div className="detail-section-title">标注宽表</div>
       <div className="detail-note">
-        待评数据逐行 join 各维度评估列（样本 × 评估列）；折叠形态每维度一个 JSON 对象列，展开形态拆为 status / score / reason 等多列。导出按全量样本计算列。
+        待评数据逐行 join 各评分列（样本 × 评分列）；折叠形态每列一个 JSON 对象列，展开形态拆为 status / score / reason 等多列。导出按全量样本计算列。
       </div>
       <div className="result-history-filters">
         <div className="segmented">
@@ -147,7 +147,7 @@ export default function WideTablePanel({ run, configDimensions }: {
       </div>
       {dimOptions.length > 0 && (
         <div className="field">
-          <span className="field-label">评估列（维度）{localDims !== undefined ? " · 临时覆盖" : " · 跟随报告配置"}</span>
+          <span className="field-label">评分列{localDims !== undefined ? " · 临时覆盖" : " · 跟随报告配置"}</span>
           <div className="chip-select">
             {dimOptions.map((dim) => (
               <button key={dim.id} type="button" className={`select-chip ${(effectiveDims ?? dimOptions.map((d) => d.id)).includes(dim.id) ? "active" : ""}`} onClick={() => toggleDim(dim.id)}>

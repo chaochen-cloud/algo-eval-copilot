@@ -123,6 +123,7 @@ class RunCreate(BaseModel):
     name: str | None = None
     metric_specs: list[dict[str, Any]] = Field(default_factory=list)
     combination: dict[str, Any] | None = None
+    annotation_jobs: list[str] | None = None
     slice_fields: list[str] = Field(default_factory=list)
     session_id: str | None = None
 
@@ -192,3 +193,13 @@ class AnnotationJobCreate(BaseModel):
             if len(self.rubric) > 8000:
                 raise ValueError("generate 模式任务/规则文本不能超过 8000 字符")
         return self
+
+
+class AnnotationJobUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    rubric: str | None = None
+    rule_version: str | None = None
+    min_score: float | None = None
+    max_score: float | None = None
+    pass_threshold: float | None = None
+    output_schema: dict[str, Any] | None = None

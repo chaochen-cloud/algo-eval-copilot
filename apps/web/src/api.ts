@@ -97,10 +97,13 @@ export const api = {
     request<DatasetImportPreview>("/datasets/preview", { method: "POST", body: body instanceof FormData ? body : JSON.stringify(body) }),
 
   // annotation jobs
-  annotations: (params: { project_id?: string; dataset_id?: string } = {}) => request<AnnotationJob[]>(`/annotations${qs(params)}`),
+  annotations: (params: { project_id?: string; dataset_id?: string; include_archived?: boolean } = {}) => request<AnnotationJob[]>(`/annotations${qs({ ...params, include_archived: params.include_archived ? "true" : undefined })}`),
   annotation: (id: string) => request<AnnotationJob>(`/annotations/${id}`),
   createAnnotation: (payload: { project_id: string; dataset_id: string; name: string; annotator_type: "agent" | "human"; mode?: "judge" | "generate"; rubric?: string; rule_version?: string; min_score?: number; max_score?: number; pass_threshold?: number | null; output_schema?: Record<string, any>; source_result_set_id?: string | null; session_id?: string | null }) =>
     request<AnnotationJob>("/annotations", { method: "POST", body: JSON.stringify(payload) }),
+  updateAnnotation: (id: string, payload: { name?: string; rubric?: string; rule_version?: string; min_score?: number; max_score?: number; pass_threshold?: number | null; output_schema?: Record<string, any> }) =>
+    request<AnnotationJob>(`/annotations/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  deleteAnnotation: (id: string) => request<{ deleted: boolean; archived: boolean; job?: AnnotationJob }>(`/annotations/${id}`, { method: "DELETE" }),
   runAnnotation: (id: string) => request<AnnotationJob>(`/annotations/${id}/run`, { method: "POST" }),
   importAnnotation: (id: string, file: File) => {
     const form = new FormData();
@@ -148,7 +151,7 @@ export const api = {
     result_set_id: string;
     name?: string;
     metric_specs: MetricSpec[];
-    combination?: { dimensions: Dimension[] };
+    annotation_jobs?: string[];
     slice_fields: string[];
     session_id?: string | null;
   }) => request<EvalRun>("/runs", { method: "POST", body: JSON.stringify(payload) }),

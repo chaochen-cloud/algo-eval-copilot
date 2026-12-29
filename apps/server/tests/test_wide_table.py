@@ -84,27 +84,29 @@ async def _demo(client):
 
 
 async def test_export_csv_folded_and_expanded(client):
-    _, run_id = await _demo(client)
+    demo, run_id = await _demo(client)
+    judge_id, completeness_id = demo["jobs"][1]["id"], demo["jobs"][2]["id"]
     resp = await client.get(f"/api/runs/{run_id}/wide-table/export?format=csv&mode=folded")
     assert resp.status_code == 200, resp.text
     assert resp.content.startswith(b"\xef\xbb\xbf")
     rows = list(csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig"))))
     assert len(rows) == 10
-    assert {"sample_id", "input", "label", "prediction", "metadata", "judge", "completeness"} <= set(rows[0])
-    assert json.loads(rows[0]["judge"])["status"] == "scored"
+    assert {"sample_id", "input", "label", "prediction", "metadata", judge_id, completeness_id} <= set(rows[0])
+    assert json.loads(rows[0][judge_id])["status"] == "scored"
 
     resp = await client.get(f"/api/runs/{run_id}/wide-table/export?format=csv&mode=expanded")
     assert resp.status_code == 200
     headers = next(csv.reader(io.StringIO(resp.content.decode("utf-8-sig"))))
-    assert "input.title" in headers and "judge.status" in headers and "judge.score" in headers and "judge.reason" in headers
-    assert "completeness.status" in headers
+    assert "input.title" in headers and f"{judge_id}.status" in headers and f"{judge_id}.score" in headers and f"{judge_id}.reason" in headers
+    assert f"{completeness_id}.status" in headers
 
 
 async def test_export_dimension_filter_and_errors(client):
-    _, run_id = await _demo(client)
-    resp = await client.get(f"/api/runs/{run_id}/wide-table/export?dimensions=judge")
+    demo, run_id = await _demo(client)
+    judge_id, completeness_id = demo["jobs"][1]["id"], demo["jobs"][2]["id"]
+    resp = await client.get(f"/api/runs/{run_id}/wide-table/export?dimensions={judge_id}")
     rows = list(csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig"))))
-    assert "judge" in rows[0] and "completeness" not in rows[0]
+    assert judge_id in rows[0] and completeness_id not in rows[0]
     assert (await client.get(f"/api/runs/{run_id}/wide-table/export?dimensions=nope")).status_code == 400
     assert (await client.get(f"/api/runs/{run_id}/wide-table/export?format=pdf")).status_code == 422
     assert (await client.get(f"/api/runs/{run_id}/wide-table/export?mode=wide")).status_code == 422
@@ -112,14 +114,15 @@ async def test_export_dimension_filter_and_errors(client):
 
 
 async def test_export_xlsx(client):
-    _, run_id = await _demo(client)
+    demo, run_id = await _demo(client)
+    judge_id = demo["jobs"][1]["id"]
     resp = await client.get(f"/api/runs/{run_id}/wide-table/export?format=xlsx&mode=expanded")
     assert resp.status_code == 200
     assert "spreadsheetml" in resp.headers["content-type"]
     wb = load_workbook(io.BytesIO(resp.content))
     ws = wb.active
     headers = [cell.value for cell in next(ws.iter_rows(min_row=1, max_row=1))]
-    assert "judge.score" in headers
+    assert f"{judge_id}.score" in headers
     assert ws.max_row == 11
 
 
@@ -147,39 +150,40 @@ async def test_export_non_combination_and_not_completed(client, monkeypatch):
 
 
 async def test_export_reflects_human_backfill(client):
-    from .test_api_flow import create_project, upload_mixed_dataset, upload_structured_result, wait_run
+    from .test_api_flow import create_annotation_job, create_project, upload_mixed_dataset, upload_structured_result, wait_run
 
     project = await create_project(client, "generation", "旧人评链路")
     dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1", "label": "a"}, {"sample_id": "s2", "label": "b"}])).json()
     result = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "a"}, {"sample_id": "s2", "prediction": "b"}])
-    dim = {"id": "review", "name": "人工复核", "method": "human", "scope": {"kind": "all"},
-           "rubric": "按清晰度评分", "rule_version": "v1", "min_score": 0, "max_score": 10, "pass_threshold": 7}
+    job = await create_annotation_job(client, project, dataset, annotator="human", name="人工复核")
+    dim_id = job["id"]
     response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"],
-                                                   "result_set_id": result["id"], "combination": {"dimensions": [dim]}})
+                                                   "result_set_id": result["id"], "annotation_jobs": [dim_id]})
     assert response.status_code == 201, response.text
     run_id = response.json()["id"]
     await wait_run(client, run_id)
     samples = (await client.get(f"/api/runs/{run_id}/samples?limit=50")).json()["items"]
-    pending = [r["sample_id"] for r in samples if (r["dimensions"].get("review") or {}).get("status") == "pending"]
+    pending = [r["sample_id"] for r in samples if (r["dimensions"].get(dim_id) or {}).get("status") == "pending"]
     assert pending
     run = (await client.get(f"/api/runs/{run_id}")).json()
     revision = run["summary"]["combination"]["revision"]
-    payload = [{"sample_id": sid, "dimension_id": "review", "score": 9, "reason": "补评"} for sid in pending]
+    payload = [{"sample_id": sid, "dimension_id": dim_id, "score": 9, "reason": "补评"} for sid in pending]
     resp = await client.post(f"/api/runs/{run_id}/human-scores", data={"expected_revision": str(revision)},
                              files={"file": ("s.json", json.dumps(payload), "application/json")})
     assert resp.status_code == 200, resp.text
     resp = await client.get(f"/api/runs/{run_id}/wide-table/export?mode=folded")
     rows = {r["sample_id"]: r for r in csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig")))}
-    assert json.loads(rows[pending[0]]["review"])["status"] == "scored"
+    assert json.loads(rows[pending[0]][dim_id])["status"] == "scored"
 
 
 async def test_report_dimensions_filter(client):
     demo, run_id = await _demo(client)
-    response = await client.post("/api/reports", json={"project_id": demo["project"]["id"], "kind": "run", "run_id": run_id, "config": {"dimensions": ["judge"]}})
+    judge_id = demo["jobs"][1]["id"]
+    response = await client.post("/api/reports", json={"project_id": demo["project"]["id"], "kind": "run", "run_id": run_id, "config": {"dimensions": [judge_id]}})
     assert response.status_code == 201, response.text
     report = response.json()
     markdown = (await client.get(f"/api/reports/{report['id']}")).json()["markdown"]
-    assert "Agent 多字段评审" in markdown
+    assert "多字段评审" in markdown
     assert "报价要素完整性" not in markdown
     import zipfile
     download = await client.get(f"/api/reports/{report['id']}/download")

@@ -188,7 +188,7 @@ export default function DatasetImportPanel({ projectId, onDatasetImported, onCan
             </Field>
             <Field label="元数据字段（可选）" hint="逗号分隔，留空则使用除 ID/标注外的全部字段。"><input className="input mono-input" value={metadataText} onChange={(e) => setMetadataText(e.target.value)} placeholder="channel, difficulty" disabled={creating} /></Field>
           </div>
-          <Field label="参考值策略" hint={referencePolicy === "optional" ? "允许缺少参考值；此数据集须使用组合评估。" : "每条样本都需要标注（默认）。"}>
+          <Field label="参考值策略" hint={referencePolicy === "optional" ? "允许缺少参考值；此数据集须使用评判作业生成宽表快照。" : "每条样本都需要标注（默认）。"}>
             <select className="select" value={referencePolicy} onChange={(e) => setReferencePolicy(e.target.value === "optional" ? "optional" : "required")} disabled={creating}>
               <option value="required">每条样本都需要参考值（默认）</option>
               <option value="optional">允许缺少参考值</option>

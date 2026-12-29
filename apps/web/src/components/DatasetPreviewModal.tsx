@@ -65,7 +65,7 @@ export default function DatasetPreviewModal({ datasetId, onClose }: { datasetId:
       {data && (
         <div className="detail-stack tight">
           <InfoBox>{data.dataset.reference_policy === "optional"
-            ? "允许缺少参考值。无参考值的样本显示为「无参考值」；此数据集须使用组合评估。"
+            ? "允许缺少参考值。无参考值的样本显示为「无参考值」；此数据集须使用评判作业生成宽表快照。"
             : "此数据集要求每条样本提供参考值。"}</InfoBox>
           <div className="table-scroll" tabIndex={0} role="region" aria-label="数据集样本">
             <PreviewTable data={data} />

@@ -501,7 +501,7 @@ function BusinessTab({
           <div className="field">
             <span className="field-label">默认指标</span>
             {taskType === "structured" ? (
-              <InfoBox>结构化任务没有参考指标插件。评测在引导工作流阶段 3 以组合评估进行，仅支持 Agent 规则评分与人工评分维度。</InfoBox>
+              <InfoBox>结构化任务没有参考指标插件。评测在引导工作流阶段 3 通过评判作业产出评分列（机评 / 人工），形成宽表快照。</InfoBox>
             ) : (
               <MetricFormFields task={taskType} value={metricForm} onChange={setMetricForm} />
             )}
@@ -556,7 +556,7 @@ function BusinessTab({
             <Database size={20} />
             <div>
               <strong>还没有数据集</strong>
-              <span>在引导工作流阶段 1 导入数据集（上传表格或 HTTP 拉取），或选用历史数据集。组合评估允许导入缺少参考值的样本。</span>
+              <span>在引导工作流阶段 1 导入数据集（上传表格或 HTTP 拉取），或选用历史数据集。宽表快照允许导入缺少参考值的样本。</span>
             </div>
           </div>
         ) : (
@@ -630,7 +630,7 @@ function BusinessTab({
                     </div>
                     <div className="run-list-sub">
                       {run.result_name} <span className="dot-sep">·</span> {fmtShortDate(run.created_at)}
-                      {combination && <><span className="dot-sep">·</span> 组合评估 · {(combination.dimensions || []).length} 个维度</>}
+                      {combination && <><span className="dot-sep">·</span> 宽表快照 · {(combination.dimensions || []).length} 个评分列</>}
                     </div>
                     {run.status === "completed" && primary && (
                       <div className="run-list-metrics">

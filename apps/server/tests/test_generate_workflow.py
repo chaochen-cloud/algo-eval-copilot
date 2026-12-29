@@ -6,10 +6,9 @@ import pytest
 
 from .conftest import wait_until
 from .test_api_flow import (
+    create_annotation_job,
     create_project,
-    rule_dimension,
     upload_mixed_dataset,
-    upload_structured_result,
     wait_run,
 )
 
@@ -136,16 +135,16 @@ async def test_generation_set_as_main_result(client, monkeypatch):
     await client.post(f"/api/annotations/{job['id']}/run")
     job = await wait_annotation(client, job["id"])
     gen_rs = job["revisions"][-1]["result_set_id"]
-    # generation 派生集作为阶段②主结果集：维度读到有效对象预测 → 待评
-    sourced = rule_dimension("sourced", "human", {"kind": "all"})
-    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": gen_rs, "combination": {"dimensions": [sourced]}})
+    # generation 派生集作为阶段②主结果集：人工评分列读到有效对象预测 → 待评
+    human_job = await create_annotation_job(client, project, dataset, annotator="human", name="人工复核")
+    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": gen_rs, "annotation_jobs": [human_job["id"]]})
     assert response.status_code == 201, response.text
     run = await wait_run(client, response.json()["id"])
     assert run["status"] == "completed"
     by_dim = {d["id"]: d["counts"] for d in run["metric_results"]}
-    assert by_dim["sourced"]["pending"] == 2 and by_dim["sourced"]["failed"] == 0
+    assert by_dim[human_job["id"]]["pending"] == 2 and by_dim[human_job["id"]]["failed"] == 0
     samples = (await client.get(f"/api/runs/{run['id']}/samples")).json()["items"]
-    assert samples[0]["dimensions"]["sourced"]["status"] == "pending"
+    assert samples[0]["dimensions"][human_job["id"]]["status"] == "pending"
 
 
 async def test_workflow_patch_round_trip_merge_and_cap(client):

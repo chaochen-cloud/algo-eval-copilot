@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from .models import AgentProfile, AnnotationJob, Dataset, EvalRun, Project, Report, ResultSet, Session
@@ -7,6 +8,12 @@ from .utils import iso
 
 
 def annotation_job_dict(j: AnnotationJob) -> dict[str, Any]:
+    revisions = j.revisions or []
+    config_stale = False
+    if revisions:
+        provenance = revisions[-1].get("provenance") or {}
+        rubric_sha = hashlib.sha256((j.rubric or "").encode("utf-8")).hexdigest()
+        config_stale = provenance.get("rubric_sha256") != rubric_sha or provenance.get("rule_version") != j.rule_version
     return {
         "id": j.id,
         "project_id": j.project_id,
@@ -24,9 +31,11 @@ def annotation_job_dict(j: AnnotationJob) -> dict[str, Any]:
         "agent_profile_id": j.agent_profile_id,
         "status": j.status,
         "revision": j.revision,
-        "revisions": j.revisions or [],
+        "revisions": revisions,
         "error": j.error,
         "session_id": j.session_id,
+        "archived_at": iso(j.archived_at),
+        "config_stale": config_stale,
         "created_at": iso(j.created_at),
         "updated_at": iso(j.updated_at),
     }
