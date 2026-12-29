@@ -1,0 +1,227 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+import type { EvalReport, EvalSpec, EvalTable, Execution, Project, ProjectWorkflow } from "./types";
+
+export interface EvalWorkflowState {
+  workflow: ProjectWorkflow;
+  tables: EvalTable[];
+  specs: EvalSpec[];
+  executions: Execution[];
+  reports: EvalReport[];
+  loading: boolean;
+  busy: boolean;
+  error: string | null;
+  currentTable: EvalTable | null;
+  currentSpec: EvalSpec | null;
+  currentExecution: Execution | null;
+  currentReport: EvalReport | null;
+  done: Record<1 | 2 | 3 | 4, boolean>;
+  refresh: () => Promise<void>;
+  gotoStage: (stage: number) => Promise<void>;
+  selectTable: (table: EvalTable) => Promise<void>;
+  selectSpec: (spec: EvalSpec) => Promise<void>;
+  selectExecution: (execution: Execution) => Promise<void>;
+  startExecution: (execution: Execution) => Promise<void>;
+  saveExecutionConfig: (config: Record<string, any>) => Promise<void>;
+  selectReport: (report: EvalReport) => Promise<void>;
+  generateReport: (report: EvalReport) => Promise<void>;
+  upsertTable: (table: EvalTable) => void;
+  removeTable: (id: string) => void;
+  upsertSpec: (spec: EvalSpec) => void;
+  removeSpec: (id: string) => void;
+  upsertExecution: (execution: Execution) => void;
+  removeExecution: (id: string) => void;
+  upsertReport: (report: EvalReport) => void;
+}
+
+function upsert<T extends { id: string }>(list: T[], item: T): T[] {
+  const exists = list.some((x) => x.id === item.id);
+  return exists ? list.map((x) => (x.id === item.id ? item : x)) : [item, ...list];
+}
+
+export function useEvalWorkflow({
+  project,
+  onProjectUpdated,
+  onToast,
+}: {
+  project: Project;
+  onProjectUpdated: (project: Project) => void;
+  onToast: (kind: "info" | "success" | "error", text: string) => void;
+}): EvalWorkflowState {
+  const [tables, setTables] = useState<EvalTable[]>([]);
+  const [specs, setSpecs] = useState<EvalSpec[]>([]);
+  const [executions, setExecutions] = useState<Execution[]>([]);
+  const [reports, setReports] = useState<EvalReport[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const workflow: ProjectWorkflow = project.workflow || {};
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [t, s, e, r] = await Promise.all([
+        api.evalTables(project.id),
+        api.evalSpecs(project.id),
+        api.executions(project.id),
+        api.evalReports(project.id),
+      ]);
+      setTables(t);
+      setSpecs(s);
+      setExecutions(e);
+      setReports(r);
+    } catch (err: any) {
+      setError(err?.message || "加载评测工作流数据失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [project.id]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const patchWorkflow = useCallback(
+    async (patch: Record<string, any>) => {
+      setBusy(true);
+      setError(null);
+      try {
+        const updated = await api.updateProjectWorkflow(project.id, { ...patch, updatedAt: new Date().toISOString() });
+        onProjectUpdated(updated);
+      } catch (err: any) {
+        setError(err?.message || "保存工作流进度失败");
+        onToast("error", `保存工作流进度失败：${err?.message || err}`);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [project.id, onProjectUpdated, onToast],
+  );
+
+  const currentTable = useMemo(() => tables.find((t) => t.id === workflow.evalTableId) || null, [tables, workflow.evalTableId]);
+  const currentSpec = useMemo(() => specs.find((s) => s.id === workflow.specId) || null, [specs, workflow.specId]);
+  const currentExecution = useMemo(() => executions.find((e) => e.id === workflow.executionId) || null, [executions, workflow.executionId]);
+  const currentReport = useMemo(() => reports.find((r) => r.id === workflow.reportId) || null, [reports, workflow.reportId]);
+
+  const done: Record<1 | 2 | 3 | 4, boolean> = {
+    1: !!currentTable && currentTable.status === "ready",
+    2: !!currentSpec,
+    3: !!currentExecution && currentExecution.status === "succeeded",
+    4: !!currentReport,
+  };
+
+  const gotoStage = useCallback(
+    async (stage: number) => {
+      await patchWorkflow({ stage: Math.max(workflow.stage || 1, stage) });
+    },
+    [patchWorkflow, workflow.stage],
+  );
+
+  const selectTable = useCallback(
+    async (table: EvalTable) => {
+      const changed = workflow.evalTableId !== table.id;
+      await patchWorkflow({
+        evalTableId: table.id,
+        ...(changed ? { executionId: null, reportId: null } : {}),
+        stage: Math.max(workflow.stage || 1, 1),
+      });
+    },
+    [patchWorkflow, workflow.evalTableId, workflow.stage],
+  );
+
+  const selectSpec = useCallback(
+    async (spec: EvalSpec) => {
+      const changed = workflow.specId !== spec.id;
+      await patchWorkflow({
+        specId: spec.id,
+        ...(changed ? { executionId: null, reportId: null } : {}),
+        stage: Math.max(workflow.stage || 1, 2),
+      });
+    },
+    [patchWorkflow, workflow.specId, workflow.stage],
+  );
+
+  const selectExecution = useCallback(
+    async (execution: Execution) => {
+      const keepReport = currentReport && currentReport.execution_id === execution.id;
+      await patchWorkflow({
+        executionId: execution.id,
+        reportId: keepReport ? currentReport!.id : null,
+        stage: Math.max(workflow.stage || 1, 3),
+      });
+    },
+    [patchWorkflow, workflow.stage, currentReport],
+  );
+
+  const startExecution = useCallback(
+    async (execution: Execution) => {
+      setExecutions((prev) => upsert(prev, execution));
+      await patchWorkflow({ executionId: execution.id, reportId: null, stage: Math.max(workflow.stage || 1, 3) });
+    },
+    [patchWorkflow, workflow.stage],
+  );
+
+  const saveExecutionConfig = useCallback(
+    async (config: Record<string, any>) => {
+      await patchWorkflow({ executionConfig: config });
+    },
+    [patchWorkflow],
+  );
+
+  const selectReport = useCallback(
+    async (report: EvalReport) => {
+      await patchWorkflow({ reportId: report.id, executionId: report.execution_id, stage: 4 });
+    },
+    [patchWorkflow],
+  );
+
+  const generateReport = useCallback(
+    async (report: EvalReport) => {
+      setReports((prev) => upsert(prev, report));
+      await patchWorkflow({ reportId: report.id, stage: 4 });
+    },
+    [patchWorkflow],
+  );
+
+  const upsertTable = useCallback((table: EvalTable) => setTables((prev) => upsert(prev, table)), []);
+  const removeTable = useCallback((id: string) => setTables((prev) => prev.filter((t) => t.id !== id)), []);
+  const upsertSpec = useCallback((spec: EvalSpec) => setSpecs((prev) => upsert(prev, spec)), []);
+  const removeSpec = useCallback((id: string) => setSpecs((prev) => prev.filter((s) => s.id !== id)), []);
+  const upsertExecution = useCallback((execution: Execution) => setExecutions((prev) => upsert(prev, execution)), []);
+  const removeExecution = useCallback((id: string) => setExecutions((prev) => prev.filter((e) => e.id !== id)), []);
+  const upsertReport = useCallback((report: EvalReport) => setReports((prev) => upsert(prev, report)), []);
+
+  return {
+    workflow,
+    tables,
+    specs,
+    executions,
+    reports,
+    loading,
+    busy,
+    error,
+    currentTable,
+    currentSpec,
+    currentExecution,
+    currentReport,
+    done,
+    refresh,
+    gotoStage,
+    selectTable,
+    selectSpec,
+    selectExecution,
+    startExecution,
+    saveExecutionConfig,
+    selectReport,
+    generateReport,
+    upsertTable,
+    removeTable,
+    upsertSpec,
+    removeSpec,
+    upsertExecution,
+    removeExecution,
+    upsertReport,
+  };
+}

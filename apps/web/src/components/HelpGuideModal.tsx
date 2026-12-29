@@ -6,10 +6,10 @@ import { InfoBox, Modal } from "./ui";
 
 const HELP_SITE = "https://chaochen-cloud.github.io/algo-eval-copilot/";
 const STEPS = [
-  { title: "新建项目与评测种子", text: "通过弹窗新建项目；阶段 1 导入项目数据集（上传表格或 HTTP 拉取），或选用历史数据集。" },
-  { title: "获取评测数据", text: "阶段 2 上传被测系统输出（可自定义字段映射）、调用被测接口、本机命令或选用已有结果集。" },
-  { title: "评测配置并发起执行", text: "阶段 3 勾选评判作业（或配置普通指标），命名运行后发起执行，产出宽表快照；也可让本地 Agent 编排。" },
-  { title: "汇总报告", text: "阶段 4 配置报告结构并生成报告；打开运行详情检查分数和证据，对比基线。" },
+  { title: "评测数据", text: "阶段 1 上传已含待评内容的二维表（csv / xlsx / json / jsonl），或通过 HTTP 拉取，分页预览确认。" },
+  { title: "评测配置", text: "阶段 2 编写标注维度（字段、类型、分数范围、枚举）与全局规则，选择输入列，预览宽表骨架。" },
+  { title: "评测执行", text: "阶段 3 选择 Qoder 模型与并发发起执行，实时查看进度与样本状态，点击样本查看提示词与解析结果。" },
+  { title: "评测报告", text: "阶段 4 在标注列上配置均值 / 通过率 / 分布 / 计数度量，按原始列分桶与过滤，生成并下载 md / json / csv。" },
 ];
 const LINKS = [
   { title: "快速上手与示例", text: "从全流程示例开始，熟悉四阶段工作流。", path: "guide/getting-started.html" },
@@ -87,12 +87,12 @@ export default function HelpGuideModal({ project, onClose }: { project: Project 
         <section aria-labelledby="help-demos-title">
           <h2 id="help-demos-title" className="help-section-title">示例入口</h2>
           <div className="help-links">
-            <a href={`${HELP_SITE}guide/getting-started.html#载入全流程示例-四阶段完成`} target="_blank" rel="noopener noreferrer">
-              <span><strong>载入全流程示例</strong><small>结构化 RFQ 项目的端到端工作流示例：评测种子 → 模拟被测系统输出（演示）→ 评测配置（双模拟 judge 作业评分列，形成宽表快照）→ 汇总报告，四阶段全部完成、配置卡预填、无 stale。全程不调用真实模型。</small></span>
+            <a href={`${HELP_SITE}guide/getting-started.html`} target="_blank" rel="noopener noreferrer">
+              <span><strong>载入示例</strong><small>端到端四阶段示例：评测数据 → 评测配置 → 模拟执行 → 评测报告全部完成，全程不调用真实模型。在工作台左下角点击「载入全流程示例」。</small></span>
               <ArrowUpRight size={16} aria-hidden="true" />
             </a>
           </div>
-          <p className="detail-note">LLM Judge 是文本生成的评分方式，不是第七种任务类型；宽表快照是同一次运行内汇总多个评判作业的评分列，也不新增任务类型。第一次体验建议先载入全流程示例。</p>
+          <p className="detail-note">评测执行会为每个样本启动本机 Qoder 的独立 ACP 裁判会话，可能消耗额度；模拟执行不调用真实模型，仅用于演示流程。</p>
         </section>
 
         <section aria-labelledby="help-links-title">

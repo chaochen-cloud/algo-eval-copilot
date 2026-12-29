@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { FolderPlus } from "lucide-react";
 import { api } from "../api";
-import type { Project, TaskType } from "../types";
-import { TASK_DATASET_HINT, TASK_DESCRIPTIONS, TASK_LABELS } from "../format";
+import type { Project } from "../types";
 import { ErrorBox, Field, Spinner } from "./ui";
 
 export default function ProjectCreateForm({ onCreated, onCancel }: {
@@ -11,7 +10,6 @@ export default function ProjectCreateForm({ onCreated, onCancel }: {
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [taskType, setTaskType] = useState<TaskType>("classification");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,9 +24,6 @@ export default function ProjectCreateForm({ onCreated, onCancel }: {
       const project = await api.createProject({
         name: name.trim(),
         description: description.trim(),
-        task_type: taskType,
-        metric_specs: [],
-        slice_fields: [],
       });
       onCreated(project);
     } catch (err: any) {
@@ -45,7 +40,7 @@ export default function ProjectCreateForm({ onCreated, onCancel }: {
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="例如：搜索排序离线评测"
+          placeholder="例如：RFQ 结构化质量评测"
           disabled={submitting}
           onKeyDown={(e) => e.key === "Enter" && !submitting && void submit()}
         />
@@ -60,16 +55,7 @@ export default function ProjectCreateForm({ onCreated, onCancel }: {
           disabled={submitting}
         />
       </Field>
-      <Field label="任务类型" hint={`${TASK_DESCRIPTIONS[taskType]}。${TASK_DATASET_HINT[taskType]}`}>
-        <select className="select" value={taskType} onChange={(e) => setTaskType(e.target.value as TaskType)} disabled={submitting}>
-          {(Object.keys(TASK_LABELS) as TaskType[]).map((t) => (
-            <option key={t} value={t}>
-              {TASK_LABELS[t]} · {TASK_DESCRIPTIONS[t]}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <div className="field-hint">创建后进入四阶段引导工作流：① 评测种子 → ② 评测数据 → ③ 评测配置 → ④ 汇总报告；默认指标与分桶字段可在右侧「业务配置」调整。</div>
+      <div className="field-hint">创建后进入四阶段引导工作流：① 评测数据 → ② 评测配置 → ③ 评测执行 → ④ 评测报告。</div>
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="modal-actions">
         {onCancel && (

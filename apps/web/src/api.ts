@@ -1,4 +1,25 @@
-import type { AgentHealth, AgentDiscovery, AgentProfile, AnnotationJob, CombinationComparison, Comparison, Dataset, DatasetImportPreview, DatasetPreview, EvalRun, Dimension, MetricSpec, Project, ProjectDeletionPreview, ProjectDeletionResult, ReportInfo, ResultSet, ResultSetPreview, RunBrief, SampleRow, SessionEvent, SessionInfo, TaskType, WorkflowDemoResult,  } from "./types";
+import type {
+  AgentDiscovery,
+  AgentHealth,
+  AgentProfile,
+  EvalDemoResult,
+  EvalReport,
+  EvalSpec,
+  EvalTable,
+  EvalTableRows,
+  Execution,
+  ExecutionWideRows,
+  MetricConfig,
+  Project,
+  ProjectDeletionPreview,
+  ProjectDeletionResult,
+  SampleProcess,
+  SampleEntry,
+  SessionEvent,
+  SessionInfo,
+  SpecDimension,
+  SpecWidePreview,
+} from "./types";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -36,6 +57,14 @@ function qs(params: Record<string, string | number | undefined | null>): string 
   return text ? `?${text}` : "";
 }
 
+export interface EvalSpecPayload {
+  name: string;
+  description?: string;
+  rules?: string;
+  dimensions: SpecDimension[];
+  input_columns?: string[];
+}
+
 export const api = {
   health: () => request<{ status: string }>("/health"),
 
@@ -47,13 +76,14 @@ export const api = {
   updateAgent: (id: string, patch: Partial<Pick<AgentProfile, "name" | "description" | "command" | "args" | "env" | "permission_policy">>) =>
     request<AgentProfile>(`/agents/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   agentHealth: (id: string) => request<AgentHealth>(`/agents/${id}/health`),
+  qoderModels: () => request<{ models: string[]; error?: string }>("/agents/qoder/models"),
 
   // projects
   projects: () => request<Project[]>("/projects"),
   project: (id: string) => request<Project>(`/projects/${id}`),
-  createProject: (payload: { name: string; description?: string; task_type: TaskType; metric_specs?: any[]; slice_fields?: string[] }) =>
+  createProject: (payload: { name: string; description?: string }) =>
     request<Project>("/projects", { method: "POST", body: JSON.stringify(payload) }),
-  updateProject: (id: string, patch: Partial<Pick<Project, "name" | "description" | "task_type" | "metric_specs" | "slice_fields">>) =>
+  updateProject: (id: string, patch: Partial<Pick<Project, "name" | "description">>) =>
     request<Project>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   updateProjectWorkflow: (id: string, workflow: Record<string, any>) =>
     request<Project>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify({ workflow }) }),
@@ -85,96 +115,58 @@ export const api = {
   setMode: (id: string, modeId: string) =>
     request<{ ok: boolean; mode_id: string }>(`/sessions/${id}/mode`, { method: "POST", body: JSON.stringify({ mode_id: modeId }) }),
 
-  // datasets
-  datasets: (projectId?: string) => request<Dataset[]>(`/datasets${qs({ project_id: projectId })}`),
-  dataset: (id: string) => request<Dataset>(`/datasets/${id}`),
-  updateDataset: (id: string, payload: { name?: string }) => request<Dataset>(`/datasets/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
-  datasetPreview: (id: string, limit = 20, offset = 0) => request<DatasetPreview>(`/datasets/${id}/preview${qs({ limit, offset })}`),
-  uploadDataset: (form: FormData) => request<Dataset>("/datasets", { method: "POST", body: form }),
-  importDatasetHttp: (payload: { project_id: string; name: string; description?: string; source_config: Record<string, any>; field_mapping?: Record<string, any>; reference_policy?: "required" | "optional"; metadata_fields?: string[] }) =>
-    request<Dataset>("/datasets/http", { method: "POST", body: JSON.stringify(payload) }),
-  previewDataset: (body: FormData | { source_config: Record<string, any> }) =>
-    request<DatasetImportPreview>("/datasets/preview", { method: "POST", body: body instanceof FormData ? body : JSON.stringify(body) }),
+  // stage 1 · 评测数据（eval tables）
+  evalTables: (projectId: string) => request<EvalTable[]>(`/projects/${projectId}/eval-tables`),
+  evalTable: (id: string) => request<EvalTable>(`/eval-tables/${id}`),
+  createEvalTable: (projectId: string, form: FormData) =>
+    request<EvalTable>(`/projects/${projectId}/eval-tables`, { method: "POST", body: form }),
+  evalTableRows: (id: string, offset = 0, limit = 20) =>
+    request<EvalTableRows>(`/eval-tables/${id}/rows${qs({ offset, limit })}`),
+  deleteEvalTable: (id: string) => request<{ deleted: boolean }>(`/eval-tables/${id}`, { method: "DELETE" }),
 
-  // annotation jobs
-  annotations: (params: { project_id?: string; dataset_id?: string; include_archived?: boolean } = {}) => request<AnnotationJob[]>(`/annotations${qs({ ...params, include_archived: params.include_archived ? "true" : undefined })}`),
-  annotation: (id: string) => request<AnnotationJob>(`/annotations/${id}`),
-  createAnnotation: (payload: { project_id: string; dataset_id: string; name: string; annotator_type: "agent" | "human"; mode?: "judge" | "generate"; rubric?: string; rule_version?: string; min_score?: number; max_score?: number; pass_threshold?: number | null; output_schema?: Record<string, any>; source_result_set_id?: string | null; session_id?: string | null }) =>
-    request<AnnotationJob>("/annotations", { method: "POST", body: JSON.stringify(payload) }),
-  updateAnnotation: (id: string, payload: { name?: string; rubric?: string; rule_version?: string; min_score?: number; max_score?: number; pass_threshold?: number | null; output_schema?: Record<string, any> }) =>
-    request<AnnotationJob>(`/annotations/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
-  deleteAnnotation: (id: string) => request<{ deleted: boolean; archived: boolean; job?: AnnotationJob }>(`/annotations/${id}`, { method: "DELETE" }),
-  runAnnotation: (id: string) => request<AnnotationJob>(`/annotations/${id}/run`, { method: "POST" }),
-  importAnnotation: (id: string, file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    return request<{ job: AnnotationJob; result_set: ResultSet }>(`/annotations/${id}/import`, { method: "POST", body: form });
-  },
+  // stage 2 · 评测配置（eval specs）
+  evalSpecs: (projectId: string) => request<EvalSpec[]>(`/projects/${projectId}/eval-specs`),
+  evalSpec: (id: string) => request<EvalSpec>(`/eval-specs/${id}`),
+  createEvalSpec: (projectId: string, payload: EvalSpecPayload) =>
+    request<EvalSpec>(`/projects/${projectId}/eval-specs`, { method: "POST", body: JSON.stringify(payload) }),
+  updateEvalSpec: (id: string, patch: Partial<EvalSpecPayload>) =>
+    request<EvalSpec>(`/eval-specs/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteEvalSpec: (id: string) => request<{ deleted: boolean }>(`/eval-specs/${id}`, { method: "DELETE" }),
+  specWidePreview: (specId: string, evalTableId: string) =>
+    request<SpecWidePreview>(`/eval-specs/${specId}/wide-preview${qs({ eval_table_id: evalTableId })}`),
 
-  // result sets
-  results: (params: { project_id?: string; dataset_id?: string } = {}) => request<ResultSet[]>(`/results${qs(params)}`),
-  result: (id: string) => request<ResultSet>(`/results/${id}`),
-  updateResult: (id: string, payload: { name?: string }) => request<ResultSet>(`/results/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
-  resultPreview: (id: string, offset = 0, limit = 50) =>
-    request<ResultSetPreview>(`/results/${id}/preview${qs({ offset, limit })}`),
-  createResult: (payload: {
+  // stage 3 · 评测执行（executions）
+  createExecution: (payload: {
     project_id: string;
-    dataset_id: string;
-    name: string;
-    task_type: TaskType;
-    provider_type: "command" | "http";
-    provider_config: Record<string, any>;
-    sample_id_field: string;
-    value_field: string;
-    session_id?: string | null;
-  }) => request<ResultSet>("/results", { method: "POST", body: JSON.stringify(payload) }),
-  uploadResult: (form: FormData) => request<ResultSet>("/results/upload", { method: "POST", body: form }),
-
-  // runs
-  runs: (params: { project_id?: string; dataset_id?: string; limit?: number } = {}) => request<EvalRun[]>(`/runs${qs(params)}`),
-  run: (id: string) => request<EvalRun>(`/runs/${id}`),
-  runSamples: (id: string, limit = 100, offset = 0) =>
-    request<{ items: SampleRow[]; total: number; limit: number; offset: number }>(`/runs/${id}/samples${qs({ limit, offset })}`),
-  wideTableExportUrl: (runId: string, opts: { format: "csv" | "xlsx"; mode: "folded" | "expanded"; dimensions?: string[] | null }) =>
-    `/api/runs/${runId}/wide-table/export${qs({ format: opts.format, mode: opts.mode, dimensions: opts.dimensions?.join(",") })}`,
-  importHumanScores: (id: string, file: File, expectedRevision: number) => {
-    const form = new FormData();
-    form.append("file", file);
-    form.append("expected_revision", String(expectedRevision));
-    return request<EvalRun>(`/runs/${id}/human-scores`, { method: "POST", body: form });
-  },
-  runBriefs: async (projectId: string, datasetId: string): Promise<EvalRun[]> =>
-    request<EvalRun[]>(`/runs${qs({ project_id: projectId, dataset_id: datasetId, limit: 100 })}`),
-  createRun: (payload: {
-    project_id: string;
-    dataset_id: string;
-    result_set_id: string;
+    eval_table_id: string;
+    eval_spec_id: string;
     name?: string;
-    metric_specs: MetricSpec[];
-    annotation_jobs?: string[];
-    slice_fields: string[];
-    session_id?: string | null;
-  }) => request<EvalRun>("/runs", { method: "POST", body: JSON.stringify(payload) }),
-  compare: (runId: string, baselineId?: string) =>
-    request<Comparison | CombinationComparison>(`/runs/${runId}/compare${qs({ baseline: baselineId })}`),
-  setPromotion: (runId: string, payload: { approved: boolean; reviewer: string; note?: string }) =>
-    request<EvalRun>(`/runs/${runId}/promotion`, { method: "POST", body: JSON.stringify(payload) }),
+    model?: string | null;
+    model_args?: Record<string, any>;
+    simulated?: boolean;
+    concurrency?: number;
+    timeout_seconds?: number;
+  }) => request<Execution>("/executions", { method: "POST", body: JSON.stringify(payload) }),
+  executions: (projectId: string) => request<Execution[]>(`/projects/${projectId}/executions`),
+  execution: (id: string) => request<Execution>(`/executions/${id}`),
+  cancelExecution: (id: string) => request<Execution>(`/executions/${id}/cancel`, { method: "POST" }),
+  retryFailedExecution: (id: string) => request<Execution>(`/executions/${id}/retry-failed`, { method: "POST" }),
+  deleteExecution: (id: string) => request<{ deleted: boolean; reports_deleted: number }>(`/executions/${id}`, { method: "DELETE" }),
+  executionSamples: (id: string, params: { offset?: number; limit?: number; status?: string } = {}) =>
+    request<{ items: SampleEntry[]; total: number; offset: number; limit: number; counts: Record<string, number> }>(`/executions/${id}/samples${qs(params)}`),
+  executionWideRows: (id: string, offset = 0, limit = 50) =>
+    request<ExecutionWideRows>(`/executions/${id}/wide-rows${qs({ offset, limit })}`),
+  sampleProcess: (executionId: string, sampleId: string) =>
+    request<SampleProcess>(`/executions/${executionId}/samples/${encodeURIComponent(sampleId)}/process`),
 
-  // reports
-  reports: (params: { project_id?: string; run_id?: string } = {}) => request<ReportInfo[]>(`/reports${qs(params)}`),
-  report: (id: string) => request<ReportInfo>(`/reports/${id}`),
-  createReport: (payload: {
-    project_id: string;
-    kind: "run" | "comparison";
-    run_id: string;
-    baseline_run_id?: string | null;
-    title?: string | null;
-    session_id?: string | null;
-    config?: Record<string, any> | null;
-  }) => request<ReportInfo>("/reports", { method: "POST", body: JSON.stringify(payload) }),
+  // stage 4 · 评测报告（eval reports）
+  createEvalReport: (executionId: string, payload: { title?: string; metric_config: MetricConfig }) =>
+    request<EvalReport>(`/executions/${executionId}/reports`, { method: "POST", body: JSON.stringify(payload) }),
+  evalReports: (projectId: string) => request<EvalReport[]>(`/projects/${projectId}/eval-reports`),
+  evalReport: (id: string) => request<EvalReport>(`/eval-reports/${id}`),
+  evalReportDownloadUrl: (id: string, format: "md" | "json" | "csv") =>
+    `/api/eval-reports/${id}/download${qs({ format })}`,
 
   // demo
-  seedWorkflowDemo: () => request<WorkflowDemoResult>("/demo/workflow", { method: "POST" }),
+  demoEval: () => request<EvalDemoResult>("/demo/eval", { method: "POST" }),
 };
-
-export type { RunBrief };

@@ -166,7 +166,7 @@ export default function Sidebar({
           className="demo-btn"
           onClick={onSeedWorkflowDemo}
           disabled={preparingWorkflow}
-          title="结构化 RFQ 全流程示例：四阶段已完成、配置预填、无 stale，generate/judge/人工均为模拟"
+          title="四阶段示例：评测数据 → 评测配置 → 模拟执行 → 评测报告全部完成，全程不调用真实模型"
         >
           {preparingWorkflow ? <Spinner size={14} /> : <Workflow size={14} />}
           {preparingWorkflow ? "正在准备全流程示例…" : "载入全流程示例"}

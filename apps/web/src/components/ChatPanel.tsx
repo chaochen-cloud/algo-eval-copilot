@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { AgentProfile, Project, SessionEvent, SessionInfo } from "../types";
-import { primaryMetricName, sessionStatusLabel } from "../format";
+import { sessionStatusLabel } from "../format";
 import Timeline, { buildTimeline } from "./Timeline";
 import { LogoMark, Spinner, StatusPill } from "./ui";
 
@@ -40,8 +40,8 @@ interface Props {
   onCancel: () => void;
   onResolvePermission: (requestId: string, decision: "allow_once" | "allow_always" | "reject") => Promise<void>;
   resolvingPermissionId: string | null;
-  onOpenRun: (runId: string, opts?: { tab?: "overview" | "samples" | "compare" | "report" }) => void;
-  onOpenReport: (payload: { runId: string; reportId: string; baselineId?: string | null }) => void;
+  onOpenRun: (runId: string) => void;
+  onOpenReport: (reportId: string) => void;
   onRenameSession: (title: string) => Promise<void>;
   onNewSession: () => void;
   onOpenHelp: () => void;
@@ -177,9 +177,9 @@ export default function ChatPanel({
   };
 
   const suggestions = [
-    "先查看当前项目的配置、数据集和最近评测记录",
-    "对比最近两次评测运行，总结指标变化和原因",
-    "基于最近一次候选运行生成一份对比报告",
+    "先查看当前项目的评测表、标注规范和最近执行记录",
+    "总结最近一次评测执行的标注结果与失败样本原因",
+    "基于最近一次执行生成一份评测报告",
   ];
 
   const helpButton = (
@@ -231,7 +231,7 @@ export default function ChatPanel({
               都有据可依。
             </h1>
             <p className="empty-lead">
-              选择业务配置，与本地 Agent 对话，由平台完成数据集对齐、指标计算、基线对比与报告导出。
+              与本地 Agent 对话，或在引导工作流中完成评测数据、评测配置、评测执行与评测报告四阶段。
               指标始终可复现，结论始终有出处。
             </p>
             <div className="empty-actions">
@@ -250,8 +250,8 @@ export default function ChatPanel({
                   <FlaskConical size={19} />
                 </div>
                 <div>
-                  <div className="empty-step-title">配置业务与数据</div>
-                  <div className="empty-step-text">在右侧设定任务类型、默认指标与分桶字段，上传 JSONL / CSV 数据集。</div>
+                  <div className="empty-step-title">准备数据与规范</div>
+                  <div className="empty-step-text">上传含待评内容的二维表（csv / xlsx / json / jsonl），编写标注维度与规则。</div>
                 </div>
               </div>
               <div className="empty-step">
@@ -268,8 +268,8 @@ export default function ChatPanel({
                   <GitCompareArrows size={19} />
                 </div>
                 <div>
-                  <div className="empty-step-title">对比与报告</div>
-                  <div className="empty-step-text">查看指标、分桶差异与样本胜负，一键导出可分享的 Markdown 报告包。</div>
+                  <div className="empty-step-title">执行与报告</div>
+                  <div className="empty-step-text">选择 Qoder 模型逐行评判，实时查看进度与样本过程，配置度量并导出报告。</div>
                 </div>
               </div>
             </div>

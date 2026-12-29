@@ -10,10 +10,10 @@ from . import config
 from .acp.manager import manager
 from .acp.judge import judge_pool
 from .db import SessionLocal, init_db
-from .eval.metrics import LLMJudgeMetric, default_metric_specs, normalize_metric_specs
 from .events import emit
-from .models import AgentProfile, EvalRun, PermissionRequest, Project, ResultSet, Session as SessionModel
+from .models import AgentProfile, EvalTable, Execution, PermissionRequest, Project, Session as SessionModel
 from .routes import router
+from .routes_eval import router as eval_router
 from .utils import now_utc
 
 
@@ -68,26 +68,14 @@ def seed_defaults() -> None:
                 Project(
                     id="default",
                     name="我的评测项目",
-                    description="通用离线评测项目，可在右侧调整任务类型、默认指标与分桶字段。",
+                    description="通用离线评测项目：评测数据 → 评测配置 → 评测执行 → 评测报告。",
                     task_type="classification",
-                    metric_specs=normalize_metric_specs(
-                        "classification", default_metric_specs("classification")
-                    ),
+                    metric_specs=[],
                     slice_fields=[],
                     created_at=now_utc(),
                     updated_at=now_utc(),
                 )
             )
-        for project in db.scalars(select(Project)).all():
-            specs = [
-                {"type": "llm_judge", "params": LLMJudgeMetric.normalize_params(spec.get("params") or {})}
-                if spec.get("type") == "llm_judge" else spec
-                for spec in project.metric_specs or []
-            ]
-            if specs != project.metric_specs:
-                project.metric_specs = specs
-            if project.id == "demo-llm-judge":
-                project.description = project.description.replace("实际评分前请配置模型与服务端密钥，并确认费用。", "实际评分通过本机 Qoder ACP 独立裁判会话进行，请先确认 Qoder 登录状态与额度。")
         db.commit()
 
 
@@ -95,15 +83,14 @@ async def recover_interrupted() -> None:
     now = now_utc()
     recovered_sessions: list[str] = []
     with SessionLocal() as db:
-        for rs in db.scalars(select(ResultSet).where(ResultSet.status.in_(["pending", "running"]))).all():
-            rs.status = "failed"
-            rs.error = "服务重启导致结果集准备中断，请重新创建"
-            rs.updated_at = now
-        for run in db.scalars(select(EvalRun).where(EvalRun.status.in_(["queued", "running"]))).all():
-            run.status = "failed"
-            run.error = "服务重启导致评测运行中断，请重新发起"
-            run.finished_at = now
-            run.progress = 1.0
+        for exe in db.scalars(select(Execution).where(Execution.status.in_(["queued", "running"]))).all():
+            exe.status = "failed"
+            exe.error = "服务重启导致执行中断，请重新发起"
+            exe.finished_at = now
+        for table in db.scalars(select(EvalTable).where(EvalTable.status.in_(["pending", "running"]))).all():
+            table.status = "failed"
+            table.error = "服务重启导致评测表准备中断，请重新创建"
+            table.updated_at = now
         for perm in db.scalars(select(PermissionRequest).where(PermissionRequest.status == "pending")).all():
             perm.status = "expired"
             perm.decision = "expired"
@@ -163,6 +150,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(router)
+app.include_router(eval_router)
 
 
 @app.get("/")

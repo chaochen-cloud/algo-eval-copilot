@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import sys
 from dataclasses import dataclass, field
@@ -134,33 +133,25 @@ class SessionManager:
 ## 当前上下文
 - 会话 ID: `{row.id}`（环境变量 `EVAL_SESSION_ID`）
 - 项目: {project.get('name', '')}（`{project.get('id', row.project_id)}`，环境变量 `EVAL_PROJECT_ID`）
-- 任务类型: {project.get('task_type', '')}
-- 默认指标: `{json.dumps(project.get('metric_specs') or [], ensure_ascii=False)}`
-- 默认分桶字段: `{json.dumps(project.get('slice_fields') or [], ensure_ascii=False)}`
 - Agent: {agent.get('name', '')}
 
 ## 可用工具：evalctl
-`evalctl` 已加入 PATH；它调用本地评测平台 API，并自动把运行、报告等事件写入当前会话时间线。
+`evalctl` 已加入 PATH；它调用本地评测平台 API。评测流程分四阶段：评测数据 → 评测配置 → 评测执行 → 评测报告。
 
 常用命令：
 - `evalctl projects list` / `evalctl projects show [项目ID]`
-- `evalctl datasets list` / `evalctl datasets show <数据集ID>`
-- `evalctl results list --dataset <数据集ID>` / `evalctl results show <结果集ID>`
-- `evalctl results create --dataset <数据集ID> --name <名称> --provider-type command --config '<JSON>'`
-- `evalctl annotations list --project <项目ID>` / `evalctl annotations create ...` / `evalctl annotations run <作业ID>`
-- `evalctl runs list --dataset <数据集ID>` / `evalctl runs show <运行ID>`
-- 普通评测：`evalctl runs create --dataset <数据集ID> --result-set <结果集ID> --metrics '<JSON指标数组>' [--name <名称>] [--slice-fields a,b]`
-- 宽表快照（structured / 允许缺少参考值的数据集必用）：`evalctl runs create --dataset <数据集ID> --result-set <结果集ID> --jobs <评判作业ID,...> [--name <名称>] [--slice-fields a,b]`；每个作业一列评分，列 id = 作业 id。旧 `--combination` 已移除。
-- `evalctl runs import-human-scores <运行ID> <评分文件> --expected-revision <修订号>`（人工评分列回填）
-- `evalctl compare <候选运行ID> --baseline <基线运行ID>`
-- `evalctl reports create --run <运行ID> [--baseline <基线运行ID>] [--title <标题>]`
-- 运行默认等待完成，`--no-wait` 立即返回；不确定参数时运行 `evalctl <子命令> --help`。
+- `evalctl eval-tables list` / `evalctl eval-tables show <评测表ID>` / `evalctl eval-tables upload <文件> [--name <名称>]`
+- `evalctl eval-specs list` / `evalctl eval-specs show <规范ID>` / `evalctl eval-specs create --config '<规范JSON或@文件>'`
+- `evalctl executions create --table <评测表ID> --spec <规范ID> [--name <名称>] [--model <模型>] [--simulated]`
+- `evalctl executions list` / `evalctl executions show <执行ID>` / `evalctl executions wide-rows <执行ID>` / `evalctl executions cancel <执行ID>`
+- `evalctl reports create --execution <执行ID> [--title <标题>] [--config '<指标配置JSON>']` / `evalctl reports list` / `evalctl reports show <报告ID>`
+- 执行默认等待完成，`--no-wait` 立即返回；不确定参数时运行 `evalctl <子命令> --help`。
 
 ## 工作规则
-1. 指标计算、分桶和对比都由平台完成，**不要自行估算或编造指标数字**，一律以 evalctl 返回结果为准。
-2. 先查看当前项目配置；创建运行前确认数据集 ID、结果集 ID 与指标配置。
-3. 创建运行后把运行 ID、关键指标和变化结论用简洁中文告诉用户；需要正式产物时生成报告。
-4. 缺少数据集、结果来源或必要参数时，先向用户提问，不要猜测。
+1. 标注、指标计算和分桶都由平台完成，**不要自行估算或编造指标数字**，一律以 evalctl 返回结果为准。
+2. 先查看当前项目配置；发起执行前确认评测表 ID 与规范 ID。
+3. 执行结束后把执行 ID、关键指标和结论用简洁中文告诉用户；需要正式产物时生成报告。
+4. 缺少评测表、规范或必要参数时，先向用户提问，不要猜测。
 5. 仅操作当前工作区与平台允许的文件；执行命令要可解释。
 """
         (workspace / "AGENTS.md").write_text(agents_md, encoding="utf-8")

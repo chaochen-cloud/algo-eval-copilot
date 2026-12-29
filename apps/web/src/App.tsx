@@ -1,26 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FolderPlus, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { FolderPlus, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sparkles } from "lucide-react";
 import { api } from "./api";
-import type { AgentProfile, AnnotationJob, Dataset, EvalRun, Project, ProjectDeletionResult, ResultSet, SessionEvent, SessionInfo } from "./types";
+import type { AgentProfile, Project, ProjectDeletionResult, SessionEvent, SessionInfo } from "./types";
 import ChatPanel from "./components/ChatPanel";
 import DeleteProjectModal from "./components/DeleteProjectModal";
-import DatasetPreviewModal from "./components/DatasetPreviewModal";
 import HelpGuideModal from "./components/HelpGuideModal";
 import NewSessionModal from "./components/NewSessionModal";
 import NewProjectModal from "./components/NewProjectModal";
 import RightPanel from "./components/RightPanel";
-import RunDetailModal from "./components/RunDetailModal";
 import Sidebar from "./components/Sidebar";
 import WorkflowStepper from "./components/WorkflowStepper";
 import { LogoMark, Spinner, ToastStack, type Toast } from "./components/ui";
-
-type RunDetailState = {
-  runId: string;
-  tab?: "overview" | "samples" | "compare" | "report";
-  reportId?: string | null;
-  baselineId?: string | null;
-  key: number;
-};
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -33,10 +23,6 @@ export default function App() {
   const [events, setEvents] = useState<SessionEvent[]>([]);
   const [eventsLoading, setEventsLoading] = useState(false);
   const [streamState, setStreamState] = useState<"connecting" | "live" | "reconnecting">("connecting");
-  const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [runs, setRuns] = useState<EvalRun[]>([]);
-  const [resultSets, setResultSets] = useState<ResultSet[]>([]);
-  const [annotationJobs, setAnnotationJobs] = useState<AnnotationJob[]>([]);
   const [rightTab, setRightTab] = useState<"agent" | "business">("business");
   const [mainView, setMainView] = useState<"chat" | "workflow">(() =>
     localStorage.getItem("aec.mainView") === "chat" ? "chat" : "workflow");
@@ -52,8 +38,6 @@ export default function App() {
   const [helpGuideOpen, setHelpGuideOpen] = useState(false);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [deleteProject, setDeleteProject] = useState<Project | null>(null);
-  const [previewDatasetId, setPreviewDatasetId] = useState<string | null>(null);
-  const [runDetail, setRunDetail] = useState<RunDetailState | null>(null);
 
   const toastSeq = useRef(0);
   const projectIdRef = useRef<string>("");
@@ -125,7 +109,7 @@ export default function App() {
     localStorage.setItem("aec.mainView", mainView);
   }, [mainView]);
 
-  // ---------------------------------------------------------------- project data
+  // ---------------------------------------------------------------- project sessions
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
@@ -137,28 +121,12 @@ export default function App() {
         setSessionId((prev) => (prev && list.some((s) => s.id === prev) ? prev : list[0]?.id || null));
       })
       .catch((err) => !cancelled && toast("error", `加载会话失败：${err?.message || err}`));
-    api
-      .datasets(projectId)
-      .then((list) => !cancelled && setDatasets(list))
-      .catch(() => undefined);
-    api
-      .runs({ project_id: projectId, limit: 50 })
-      .then((list) => !cancelled && setRuns(list))
-      .catch(() => undefined);
-    api
-      .results({ project_id: projectId })
-      .then((list) => !cancelled && setResultSets(list))
-      .catch(() => undefined);
-    api
-      .annotations({ project_id: projectId })
-      .then((list) => !cancelled && setAnnotationJobs(list))
-      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [projectId, toast]);
 
-  // ---------------------------------------------------------------- session events + SSE
+  // ---------------------------------------------------------------- session events + SSE（对话视图）
   useEffect(() => {
     if (!sessionId) {
       setSessionDetail(null);
@@ -214,29 +182,6 @@ export default function App() {
         case "session.mode": {
           setSessionDetail((prev) => (prev && prev.id === sid ? { ...prev, current_mode_id: p.mode_id } : prev));
           setSessions((prev) => prev.map((s) => (s.id === sid ? { ...s, current_mode_id: p.mode_id } : s)));
-          break;
-        }
-        case "eval.run": {
-          const run = p as EvalRun;
-          if (!run?.id) break;
-          setRuns((prev) => {
-            const exists = prev.some((r) => r.id === run.id);
-            return exists ? prev.map((r) => (r.id === run.id ? run : r)) : [run, ...prev];
-          });
-          break;
-        }
-        case "result_set.status":
-        case "annotation_job.status": {
-          const pid = projectIdRef.current;
-          if (!pid) break;
-          api.results({ project_id: pid }).then((list) => !cancelled && setResultSets(list)).catch(() => undefined);
-          api.annotations({ project_id: pid }).then((list) => !cancelled && setAnnotationJobs(list)).catch(() => undefined);
-          break;
-        }
-        case "dataset.status": {
-          const pid = projectIdRef.current;
-          if (!pid) break;
-          api.datasets(pid).then((list) => !cancelled && setDatasets(list)).catch(() => undefined);
           break;
         }
         case "turn.completed":
@@ -300,33 +245,7 @@ export default function App() {
     setProjectId(id);
     setSessionId(null);
     setSessions([]);
-    setDatasets([]);
-    setRuns([]);
-    setResultSets([]);
-    setAnnotationJobs([]);
-    setRunDetail(null);
   };
-
-  const refreshProjectData = useCallback(async () => {
-    const pid = projectIdRef.current;
-    if (!pid) return;
-    try {
-      const [ds, rn, ps, rs, aj] = await Promise.all([
-        api.datasets(pid),
-        api.runs({ project_id: pid, limit: 50 }),
-        api.projects(),
-        api.results({ project_id: pid }),
-        api.annotations({ project_id: pid }),
-      ]);
-      setDatasets(ds);
-      setRuns(rn);
-      setProjects(ps);
-      setResultSets(rs);
-      setAnnotationJobs(aj);
-    } catch (err: any) {
-      toast("error", `刷新失败：${err?.message || err}`);
-    }
-  }, [toast]);
 
   const handleProjectDeleted = (result: ProjectDeletionResult) => {
     const remaining = projects.filter((p) => p.id !== result.project_id);
@@ -339,10 +258,6 @@ export default function App() {
       setSessionDetail(null);
       setEvents([]);
       setSessions([]);
-      setDatasets([]);
-      setRuns([]);
-      setRunDetail(null);
-      setPreviewDatasetId(null);
       setNewSessionOpen(false);
     }
     toast("success", "项目及其关联记录已删除");
@@ -354,14 +269,12 @@ export default function App() {
     setProjects((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
     setProjectId(created.id);
     setSessionId(null);
-    setDatasets([]);
-    setRuns([]);
     setRightTab("business");
     setMainView("workflow");
-    toast("success", `项目「${created.name}」已创建，已进入引导工作流：从阶段 1 导入评测种子开始`);
+    toast("success", `项目「${created.name}」已创建，已进入引导工作流：从阶段 1 上传评测数据开始`);
   };
 
-  const handleEditStage = (stage: number) => {
+  const handleOpenStage = (stage: number) => {
     setMainView("workflow");
     setStageFocus({ stage, seq: Date.now() });
   };
@@ -463,59 +376,26 @@ export default function App() {
 
   const handleProjectUpdated = (updated: Project) => {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    api
-      .projects()
-      .then(setProjects)
-      .catch(() => undefined);
-  };
-
-  const handleRunUpdated = useCallback((updated: EvalRun) => {
-    setRuns((prev) => {
-      const exists = prev.some((r) => r.id === updated.id);
-      return exists ? prev.map((r) => (r.id === updated.id ? updated : r)) : [updated, ...prev];
-    });
-  }, []);
-
-  const openRunDetail = (runId: string, opts?: { tab?: "overview" | "samples" | "compare" | "report" }) => {
-    setRunDetail({ runId, tab: opts?.tab, key: Date.now() });
-  };
-
-  const openReport = (payload: { runId: string; reportId: string; baselineId?: string | null }) => {
-    setRunDetail({
-      runId: payload.runId,
-      tab: "report",
-      reportId: payload.reportId,
-      baselineId: payload.baselineId || null,
-      key: Date.now(),
-    });
   };
 
   const handleSeedWorkflowDemo = async () => {
     setPreparingWorkflow(true);
     try {
-      const demo = await api.seedWorkflowDemo();
-      const [ps, ds, rn, ss, rs, aj] = await Promise.all([
-        api.projects(), api.datasets(demo.project.id),
-        api.runs({ project_id: demo.project.id, limit: 50 }), api.sessions(demo.project.id),
-        api.results({ project_id: demo.project.id }), api.annotations({ project_id: demo.project.id }),
-      ]);
+      const demo = await api.demoEval();
+      const [ps, ss] = await Promise.all([api.projects(), api.sessions(demo.project.id)]);
       setProjects(ps);
       setProjectId(demo.project.id);
       setSessionId(null);
       setSessionDetail(null);
       setEvents([]);
-      setDatasets(ds);
-      setRuns(rn);
       setSessions(ss);
-      setResultSets(rs);
-      setAnnotationJobs(aj);
-      setRunDetail(null);
       setRightTab("business");
       setRightOpen(true);
       setMainView("workflow");
-      toast("success", `全流程示例已${demo.created ? "准备" : "复用"}：四阶段全部完成、无 stale，generate/judge 与人工评分均为模拟；阶段④可查看报告，右栏阶段配置已预填`);
+      setStageFocus({ stage: 4, seq: Date.now() });
+      toast("success", `四阶段示例已${demo.created ? "准备" : "复用"}：评测数据 → 评测配置 → 模拟执行 → 评测报告全部完成，全程不调用真实模型`);
     } catch (err: any) {
-      toast("error", `准备全流程示例失败：${err?.message || err}`);
+      toast("error", `准备示例失败：${err?.message || err}`);
     } finally {
       setPreparingWorkflow(false);
     }
@@ -577,8 +457,8 @@ export default function App() {
             onCancel={handleCancel}
             onResolvePermission={handleResolvePermission}
             resolvingPermissionId={resolvingPermissionId}
-            onOpenRun={openRunDetail}
-            onOpenReport={openReport}
+            onOpenRun={() => handleOpenStage(3)}
+            onOpenReport={() => handleOpenStage(4)}
             onRenameSession={handleRenameSession}
             onOpenHelp={() => setHelpGuideOpen(true)}
             onNewSession={() => setNewSessionOpen(true)}
@@ -614,15 +494,9 @@ export default function App() {
               <WorkflowStepper
                 key={project.id}
                 project={project}
-                datasets={datasets}
-                resultSets={resultSets}
-                annotationJobs={annotationJobs}
-                runs={runs}
-                onRefresh={refreshProjectData}
-                onOpenReport={openReport}
+                onProjectUpdated={handleProjectUpdated}
                 onToast={toast}
                 focusStage={stageFocus}
-                sessionId={sessionDetail?.id ?? null}
               />
             </div>
           </div>
@@ -655,12 +529,15 @@ export default function App() {
                   <FolderPlus size={20} />
                   <div>
                     <strong>还没有评测项目</strong>
-                    <span>项目代表一类算法评测任务。新建后进入四阶段引导工作流：① 评测种子 → ② 评测数据 → ③ 评测配置 → ④ 汇总报告。</span>
+                    <span>项目代表一类算法评测任务。新建后进入四阶段引导工作流：① 评测数据 → ② 评测配置 → ③ 评测执行 → ④ 评测报告。</span>
                   </div>
                 </div>
                 <div className="modal-actions">
                   <button className="btn btn-primary btn-sm" onClick={() => setNewProjectOpen(true)}>
                     <FolderPlus size={14} /> 新建项目
+                  </button>
+                  <button className="btn btn-outline btn-sm" onClick={() => void handleSeedWorkflowDemo()} disabled={preparingWorkflow}>
+                    {preparingWorkflow ? <Spinner size={14} /> : <Sparkles size={14} />} 载入示例
                   </button>
                 </div>
               </div>
@@ -678,19 +555,10 @@ export default function App() {
             selectedAgentId={selectedAgentId}
             onSelectAgent={setSelectedAgentId}
             session={sessionDetail}
-            datasets={datasets}
-            runs={runs}
-            resultSets={resultSets}
-            annotationJobs={annotationJobs}
-            onPreviewDataset={(id) => setPreviewDatasetId(id)}
-            onOpenRun={(id) => openRunDetail(id)}
-            onOpenReport={openReport}
             onProjectUpdated={handleProjectUpdated}
             onSetMode={handleSetMode}
             onToast={toast}
-            onRefreshData={() => void refreshProjectData()}
-            onRefreshProjectData={refreshProjectData}
-            sessionId={sessionDetail?.id ?? null}
+            onOpenStage={handleOpenStage}
           />
         )}
       </div>
@@ -715,24 +583,6 @@ export default function App() {
 
       {deleteProject && (
         <DeleteProjectModal project={deleteProject} onClose={() => setDeleteProject(null)} onDeleted={handleProjectDeleted} />
-      )}
-
-      {previewDatasetId && (
-        <DatasetPreviewModal datasetId={previewDatasetId} onClose={() => setPreviewDatasetId(null)} />
-      )}
-
-      {runDetail && (
-        <RunDetailModal
-          key={runDetail.key}
-          runId={runDetail.runId}
-          initialTab={runDetail.tab}
-          initialReportId={runDetail.reportId}
-          initialBaselineId={runDetail.baselineId}
-          sessionId={sessionDetail?.id ?? null}
-          onClose={() => setRunDetail(null)}
-          onToast={toast}
-          onRunUpdated={handleRunUpdated}
-        />
       )}
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
 WORKFLOW_SAMPLES: list[tuple] = [
     ("求购 304 不锈钢保温杯 5000 个", "需要 500ml 容量、可印 logo，交期 30 天内",
      {"title": "304 不锈钢保温杯询价单", "description": "采购 5000 个 304 不锈钢保温杯，500ml，支持 logo 印刷，交期 30 天内。", "quantity": "5000", "quantityUnit": "个"},
@@ -49,42 +47,3 @@ WORKFLOW_SAMPLES: list[tuple] = [
      {"title": "增值税专用发票重开申请", "description": "因税号填写错误申请重开增值税专用发票。", "quantity": "1", "quantityUnit": "张"},
      (8, 8, 8, 8, "PASS", [], "错误原因与票种明确，可执行。")),
 ]
-
-
-def _fixtures() -> dict[str, tuple]:
-    return {f"wf-{index:03d}": sample for index, sample in enumerate(WORKFLOW_SAMPLES, start=1)}
-
-
-def _stub(typ: Any) -> Any:
-    return {"string": "（模拟值）", "number": 0, "integer": 0, "boolean": False, "object": {}, "array": []}.get(str(typ), "")
-
-
-def simulated_generation_rows(dataset_rows: list[dict], schema: dict) -> list[dict]:
-    fixtures = _fixtures()
-    rows = []
-    for row in dataset_rows:
-        sid = str(row["sample_id"])
-        sample = fixtures.get(sid)
-        prediction = sample[5] if sample is not None else {key: _stub(typ) for key, typ in schema.items()}
-        rows.append({"sample_id": sid, **prediction, "status": "generated", "reason": "（模拟 generate，未调用真实模型）"})
-    return rows
-
-
-def simulated_annotation_rows(dataset_rows: list[dict], low: float, high: float) -> list[dict]:
-    fixtures = _fixtures()
-    rows = []
-    for row in dataset_rows:
-        sid = str(row["sample_id"])
-        sample = fixtures.get(sid)
-        if sample is not None:
-            clarity, completeness, accuracy, actionability, verdict, flags, reason = sample[6]
-            score = round((clarity + completeness + accuracy + actionability) / 4, 1)
-            breakdown = f"clarity {clarity} / completeness {completeness} / accuracy {accuracy} / actionability {actionability}；判定 {verdict}"
-            if flags:
-                breakdown += f"；风险 {'、'.join(flags)}"
-            reason_text = f"（模拟裁判，未调用真实模型）{breakdown}。{reason}"
-        else:
-            score = round((low + high) / 2, 1)
-            reason_text = "（模拟裁判，未调用真实模型）统一模拟分。"
-        rows.append({"sample_id": sid, "score": min(max(score, low), high), "status": "scored", "reason": reason_text, "reviewer": ""})
-    return rows

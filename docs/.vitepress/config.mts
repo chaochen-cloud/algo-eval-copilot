@@ -6,7 +6,7 @@ const base = basePath ? `/${basePath}/` : '/'
 export default defineConfig({
   lang: 'zh-CN',
   title: 'AlgoEval Copilot',
-  description: '算法效果评测工作台：安装、评测、报告与本地 Agent 使用指南。',
+  description: '算法效果评测工作台：评测数据、评测配置、评测执行、评测报告与本地 Agent 使用指南。',
   base,
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }]],
   themeConfig: {
@@ -23,7 +23,7 @@ export default defineConfig({
         items: [
           { text: '快速上手', link: '/guide/getting-started' },
           { text: '配置并运行评测', link: '/guide/evaluation' },
-          { text: '对比与导出报告', link: '/guide/reports' },
+          { text: '评测报告与导出', link: '/guide/reports' },
           { text: '使用本地 ACP Agent', link: '/guide/agent' },
         ],
       },

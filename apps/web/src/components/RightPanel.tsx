@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bot,
-  Check,
   CheckCircle2,
   ChevronRight,
   Database,
-  Eye,
   FileText,
   FlaskConical,
   Info,
+  Layers,
   RefreshCw,
   Save,
   Settings2,
@@ -16,27 +15,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
-import type { AgentHealth, AgentProfile, AnnotationJob, Dataset, EvalRun, Project, ResultSet, SessionInfo, TaskType } from "../types";
-import {
-  TASK_DATASET_HINT,
-  TASK_DESCRIPTIONS,
-  TASK_LABELS,
-  fmtDate,
-  fmtNumber,
-  fmtShortDate,
-  metricLabel,
-  primaryMetricName,
-  runStatusLabel,
-  sessionStatusLabel,
-} from "../format";
-import {
-  MetricFormFields,
-  defaultMetricForm,
-  metricFormFromSpecs,
-  metricFormToSpecs,
-  type MetricFormState,
-} from "./MetricConfig";
-import { ErrorBox, InfoBox, Spinner, StatusDot, StatusPill } from "./ui";
+import type { AgentHealth, AgentProfile, EvalReport, EvalSpec, EvalTable, Execution, Project, SessionInfo } from "../types";
+import { fmtShortDate, sessionStatusLabel } from "../format";
+import { ErrorBox, InfoBox, Spinner, StatusPill } from "./ui";
 
 interface RightPanelProps {
   tab: "agent" | "business";
@@ -47,19 +28,10 @@ interface RightPanelProps {
   selectedAgentId: string;
   onSelectAgent: (id: string) => void;
   session: SessionInfo | null;
-  datasets: Dataset[];
-  runs: EvalRun[];
-  resultSets: ResultSet[];
-  annotationJobs: AnnotationJob[];
-  onPreviewDataset: (id: string) => void;
-  onOpenRun: (id: string) => void;
-  onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onProjectUpdated: (project: Project) => void;
   onSetMode: (modeId: string) => Promise<void>;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
-  onRefreshData: () => void;
-  onRefreshProjectData: () => Promise<void>;
-  sessionId?: string | null;
+  onOpenStage: (stage: number) => void;
 }
 
 function AgentTab({
@@ -343,54 +315,66 @@ function AgentTab({
   );
 }
 
+const EXEC_STATUS_LABELS: Record<string, string> = {
+  queued: "排队中",
+  running: "执行中",
+  succeeded: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
 function BusinessTab({
   project,
-  datasets,
-  runs,
-  resultSets,
-  annotationJobs,
-  onPreviewDataset,
-  onOpenRun,
-  onOpenReport,
   onProjectUpdated,
   onToast,
-  onRefreshData,
-  onRefreshProjectData,
-  sessionId,
+  onOpenStage,
 }: {
   project: Project | null;
-  datasets: Dataset[];
-  runs: EvalRun[];
-  resultSets: ResultSet[];
-  annotationJobs: AnnotationJob[];
-  onPreviewDataset: (id: string) => void;
-  onOpenRun: (id: string) => void;
-  onOpenReport: (payload: { runId: string; reportId: string }) => void;
   onProjectUpdated: (project: Project) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
-  onRefreshData: () => void;
-  onRefreshProjectData: () => Promise<void>;
-  sessionId?: string | null;
+  onOpenStage: (stage: number) => void;
 }) {
   const [name, setName] = useState(project?.name || "");
   const [description, setDescription] = useState(project?.description || "");
-  const [taskType, setTaskType] = useState<TaskType>(project?.task_type || "classification");
-  const [metricForm, setMetricForm] = useState<MetricFormState>(() =>
-    metricFormFromSpecs(project?.task_type || "classification", project?.metric_specs),
-  );
-  const [sliceText, setSliceText] = useState((project?.slice_fields || []).join(", "));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tables, setTables] = useState<EvalTable[]>([]);
+  const [specs, setSpecs] = useState<EvalSpec[]>([]);
+  const [executions, setExecutions] = useState<Execution[]>([]);
+  const [reports, setReports] = useState<EvalReport[]>([]);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!project) return;
     setName(project.name);
     setDescription(project.description);
-    setTaskType(project.task_type);
-    setMetricForm(metricFormFromSpecs(project.task_type, project.metric_specs));
-    setSliceText((project.slice_fields || []).join(", "));
     setError(null);
   }, [project?.id, project?.updated_at]);
+
+  const loadLists = useCallback(async () => {
+    if (!project) return;
+    setLoading(true);
+    try {
+      const [t, s, e, r] = await Promise.all([
+        api.evalTables(project.id),
+        api.evalSpecs(project.id),
+        api.executions(project.id),
+        api.evalReports(project.id),
+      ]);
+      setTables(t);
+      setSpecs(s);
+      setExecutions(e);
+      setReports(r);
+    } catch {
+      // 列表加载失败不打断项目配置
+    } finally {
+      setLoading(false);
+    }
+  }, [project?.id]);
+
+  useEffect(() => {
+    void loadLists();
+  }, [loadLists]);
 
   if (!project) {
     return (
@@ -400,43 +384,17 @@ function BusinessTab({
     );
   }
 
-  const changeTask = (next: TaskType) => {
-    setTaskType(next);
-    setMetricForm(defaultMetricForm(next));
-  };
-
   const saveProject = async () => {
     setError(null);
     if (!name.trim()) {
       setError("项目名称不能为空");
       return;
     }
-    let specs;
-    try {
-      specs = metricFormToSpecs(taskType, metricForm);
-    } catch (err: any) {
-      setError(err?.message || "指标配置无效");
-      return;
-    }
-    const sliceFields = Array.from(
-      new Set(
-        sliceText
-          .split(/[,，\s]+/)
-          .map((s) => s.trim())
-          .filter(Boolean),
-      ),
-    );
     setSaving(true);
     try {
-      const updated = await api.updateProject(project.id, {
-        name: name.trim(),
-        description,
-        task_type: taskType,
-        metric_specs: specs,
-        slice_fields: sliceFields,
-      });
+      const updated = await api.updateProject(project.id, { name: name.trim(), description });
       onProjectUpdated(updated);
-      onToast("success", "业务配置已保存，新会话与新评测将使用最新配置");
+      onToast("success", "项目信息已保存");
     } catch (err: any) {
       setError(err?.message || "保存失败");
     } finally {
@@ -444,40 +402,47 @@ function BusinessTab({
     }
   };
 
-  const availableSlices = useMemo(() => {
-    const set = new Set<string>();
-    datasets.forEach((d) => (d.metadata_available || []).forEach((f) => set.add(f)));
-    return Array.from(set);
-  }, [datasets]);
-
-  const selectedSlices = sliceText
-    .split(/[,，\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const toggleSlice = (field: string) => {
-    const next = selectedSlices.includes(field)
-      ? selectedSlices.filter((f) => f !== field)
-      : [...selectedSlices, field];
-    setSliceText(next.join(", "));
-  };
+  const sections: { stage: number; title: string; count: number; icon: JSX.Element; items: { id: string; title: string; sub: string }[] }[] = [
+    {
+      stage: 1,
+      title: "评测表",
+      count: tables.length,
+      icon: <Database size={16} />,
+      items: tables.map((t) => ({ id: t.id, title: t.name, sub: `${t.row_count} 行 · ${t.status === "ready" ? "就绪" : t.status === "pending" ? "准备中" : "失败"}` })),
+    },
+    {
+      stage: 2,
+      title: "标注规范",
+      count: specs.length,
+      icon: <Layers size={16} />,
+      items: specs.map((s) => ({ id: s.id, title: s.name, sub: `v${s.version} · ${s.dimensions.length} 个维度 · ${s.annotation_columns.length} 个标注列` })),
+    },
+    {
+      stage: 3,
+      title: "评测执行",
+      count: executions.length,
+      icon: <FlaskConical size={16} />,
+      items: executions.map((e) => ({ id: e.id, title: e.name, sub: `${e.processed}/${e.total} · ${EXEC_STATUS_LABELS[e.status] || e.status} · ${fmtShortDate(e.created_at)}` })),
+    },
+    {
+      stage: 4,
+      title: "评测报告",
+      count: reports.length,
+      icon: <FileText size={16} />,
+      items: reports.map((r) => ({ id: r.id, title: r.title, sub: fmtShortDate(r.created_at) })),
+    },
+  ];
 
   return (
-    <>
     <div className="panel-scroll">
       <section className="panel-section">
         <div className="section-head">
           <div>
-            <div className="section-title">项目配置</div>
-            <div className="section-desc">定义任务类型、默认指标与分桶字段。修改只影响新会话与新评测，已有会话保留配置快照。</div>
+            <div className="section-title">项目信息</div>
+            <div className="section-desc">项目代表一类算法评测任务，承载四阶段工作流：评测数据 → 评测配置 → 评测执行 → 评测报告。</div>
           </div>
         </div>
         <div className="form-stack">
-          {metricForm.llm_judge.enabled && (
-            <InfoBox>
-              准备数据、编辑规则和保存配置不会调用 Agent。只有显式点击「发起执行」后才会启动本机 Qoder 的独立 ACP 裁判会话，可能消耗 Qoder 额度；请先在 Agent 页面确认 Qoder 配置与登录状态。
-            </InfoBox>
-          )}
           <label className="field">
             <span className="field-label">项目名称</span>
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
@@ -486,181 +451,58 @@ function BusinessTab({
             <span className="field-label">描述</span>
             <textarea className="textarea" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
           </label>
-          <label className="field">
-            <span className="field-label">任务类型</span>
-            <select className="select" value={taskType} onChange={(e) => changeTask(e.target.value as TaskType)}>
-              {(Object.keys(TASK_LABELS) as TaskType[]).map((t) => (
-                <option key={t} value={t}>
-                  {TASK_LABELS[t]} · {TASK_DESCRIPTIONS[t]}
-                </option>
-              ))}
-            </select>
-            <span className="field-hint">切换任务类型会重置默认指标。{TASK_DATASET_HINT[taskType]}</span>
-          </label>
-
-          <div className="field">
-            <span className="field-label">默认指标</span>
-            {taskType === "structured" ? (
-              <InfoBox>结构化任务没有参考指标插件。评测在引导工作流阶段 3 通过评判作业产出评分列（机评 / 人工），形成宽表快照。</InfoBox>
-            ) : (
-              <MetricFormFields task={taskType} value={metricForm} onChange={setMetricForm} />
-            )}
-          </div>
-
-          <div className="field">
-            <span className="field-label">默认分桶字段</span>
-            {availableSlices.length > 0 && (
-              <div className="chip-select">
-                {availableSlices.map((field) => (
-                  <button
-                    key={field}
-                    type="button"
-                    className={`select-chip ${selectedSlices.includes(field) ? "active" : ""}`}
-                    onClick={() => toggleSlice(field)}
-                  >
-                    {field}
-                  </button>
-                ))}
-              </div>
-            )}
-            <input
-              className="input"
-              value={sliceText}
-              placeholder="例如 channel, difficulty（逗号分隔）"
-              onChange={(e) => setSliceText(e.target.value)}
-            />
-            <span className="field-hint">来自数据集 metadata 字段，用于按桶查看指标与对比差异。</span>
-          </div>
-
           {error && <ErrorBox>{error}</ErrorBox>}
           <div className="form-actions">
             <button className="btn btn-primary btn-sm" onClick={() => void saveProject()} disabled={saving}>
               {saving ? <Spinner size={13} /> : <Save size={14} />}
-              保存配置
+              保存
             </button>
           </div>
         </div>
       </section>
 
-      <section className="panel-section">
-        <div className="section-head">
-          <div>
-            <div className="section-title">
-              数据集 <span className="section-count">{datasets.length}</span>
-            </div>
-            <div className="section-desc">JSONL / CSV，按样本 ID 对齐标注与预测。</div>
-          </div>
-        </div>
-        {datasets.length === 0 ? (
-          <div className="empty-card">
-            <Database size={20} />
+      {sections.map((section) => (
+        <section key={section.stage} className="panel-section">
+          <div className="section-head">
             <div>
-              <strong>还没有数据集</strong>
-              <span>在引导工作流阶段 1 导入数据集（上传表格或 HTTP 拉取），或选用历史数据集。宽表快照允许导入缺少参考值的样本。</span>
-            </div>
-          </div>
-        ) : (
-          <div className="list-cards">
-            {datasets.map((d) => (
-              <div key={d.id} className="list-card">
-                <div className="list-card-icon">
-                  <Database size={16} />
-                </div>
-                <div className="list-card-body">
-                  <div className="list-card-title">{d.name}</div>
-                  <div className="list-card-sub">
-                    {d.row_count} 条样本 <span className="dot-sep">·</span> {d.metadata_available.length} 个可用分桶字段{" "}
-                    <span className="dot-sep">·</span> {fmtShortDate(d.created_at)}
-                    {d.reference_policy === "optional" && <><span className="dot-sep">·</span> 参考值可选</>}
-                  </div>
-                </div>
-                <button className="mini-btn" onClick={() => onPreviewDataset(d.id)} title="预览数据集">
-                  <Eye size={14} />
-                  预览
-                </button>
+              <div className="section-title">
+                {section.title} <span className="section-count">{section.count}</span>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="panel-section">
-        <div className="section-head">
-          <div>
-            <div className="section-title">
-              评测运行 <span className="section-count">{runs.length}</span>
             </div>
-            <div className="section-desc">查看指标、分桶差异与版本对比。</div>
-          </div>
-          <div className="section-actions">
-            <button className="icon-btn" title="刷新" onClick={onRefreshData}>
-              <RefreshCw size={15} />
-            </button>
-          </div>
-        </div>
-        {datasets.length === 0 && <div className="field-hint standalone">请先在引导工作流阶段 1–2 准备数据集与待评数据，再发起执行。</div>}
-        {runs.length === 0 ? (
-          <div className="empty-card">
-            <FlaskConical size={20} />
-            <div>
-              <strong>还没有评测运行</strong>
-              <span>在引导工作流阶段 3 发起执行，或直接和 Agent 对话让它帮你完成。</span>
-            </div>
-          </div>
-        ) : (
-          <div className="run-list">
-            {runs.map((run) => {
-              const combination = run.summary?.combination;
-              const primary = combination ? null : primaryMetricName(run.task_type, run.metrics || {});
-              const running = run.status === "queued" || run.status === "running";
-              const extraMetrics = Object.entries(run.metrics || {})
-                .filter(([k]) => k !== primary)
-                .slice(0, 1);
-              return (
-                <button key={run.id} className="run-list-item" onClick={() => onOpenRun(run.id)}>
-                  <div className="run-list-status">
-                    <StatusDot status={run.status} />
-                  </div>
-                  <div className="run-list-body">
-                    <div className="run-list-title-row">
-                      <span className="run-list-title">{run.name}</span>
-                      <span className={`run-status-chip tone-${run.status === "completed" ? "good" : run.status === "failed" ? "danger" : "active"}`}>
-                        {runStatusLabel(run.status)}
-                      </span>
-                    </div>
-                    <div className="run-list-sub">
-                      {run.result_name} <span className="dot-sep">·</span> {fmtShortDate(run.created_at)}
-                      {combination && <><span className="dot-sep">·</span> 宽表快照 · {(combination.dimensions || []).length} 个评分列</>}
-                    </div>
-                    {run.status === "completed" && primary && (
-                      <div className="run-list-metrics">
-                        <span className="run-mini-metric">
-                          {metricLabel(primary)} <strong>{fmtNumber(run.metrics[primary])}</strong>
-                        </span>
-                        {extraMetrics.map(([k, v]) => (
-                          <span key={k} className="run-mini-metric muted">
-                            {metricLabel(k)} {fmtNumber(v)}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {running && <div className="run-mini-running">正在计算指标…</div>}
-                    {run.status === "failed" && run.error && <div className="run-mini-error">{run.error}</div>}
-                  </div>
-                  <ChevronRight size={16} className="run-list-arrow" />
+            <div className="section-actions">
+              {section.stage === 1 && (
+                <button className="icon-btn" title="刷新列表" onClick={() => void loadLists()} disabled={loading}>
+                  {loading ? <Spinner size={14} /> : <RefreshCw size={15} />}
                 </button>
-              );
-            })}
+              )}
+              <button className="mini-btn" onClick={() => onOpenStage(section.stage)} title={`前往阶段 ${section.stage}`}>
+                前往 <ChevronRight size={13} />
+              </button>
+            </div>
           </div>
-        )}
-      </section>
+          {section.items.length === 0 ? (
+            <div className="field-hint standalone">暂无记录，在引导工作流阶段 {section.stage} 创建。</div>
+          ) : (
+            <div className="list-cards">
+              {section.items.slice(0, 6).map((item) => (
+                <button key={item.id} className="list-card list-card-main" onClick={() => onOpenStage(section.stage)}>
+                  <div className="list-card-icon">{section.icon}</div>
+                  <div className="list-card-body">
+                    <div className="list-card-title">{item.title}</div>
+                    <div className="list-card-sub">{item.sub}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      ))}
 
       <div className="panel-foot-note">
         <Info size={13} />
         <span>评测引擎在本地运行，数据与报告保存在项目 workspace 目录。</span>
       </div>
     </div>
-    </>
   );
 }
 
@@ -692,18 +534,9 @@ export default function RightPanel(props: RightPanelProps) {
         <BusinessTab
           key={project?.id || "none"}
           project={project}
-          datasets={props.datasets}
-          runs={props.runs}
-          resultSets={props.resultSets}
-          annotationJobs={props.annotationJobs}
-          onPreviewDataset={props.onPreviewDataset}
-          onOpenRun={props.onOpenRun}
-          onOpenReport={props.onOpenReport}
           onProjectUpdated={props.onProjectUpdated}
           onToast={props.onToast}
-          onRefreshData={props.onRefreshData}
-          onRefreshProjectData={props.onRefreshProjectData}
-          sessionId={props.sessionId}
+          onOpenStage={props.onOpenStage}
         />
       )}
     </aside>

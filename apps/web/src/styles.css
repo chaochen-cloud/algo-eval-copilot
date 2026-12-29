@@ -747,6 +747,10 @@ code {
   border-color: #bfe6d5;
 }
 
+.count-good { color: var(--good); font-weight: 600; }
+.count-wait { color: var(--amber); font-weight: 600; }
+.count-danger { color: var(--red); font-weight: 600; }
+
 /* ------------------------------------------------------------------ chat panel */
 
 .chat-panel {
@@ -5556,4 +5560,167 @@ button.dropzone:focus-visible {
 .stage-config-body {
   padding: 4px 12px 12px;
   border-top: 1px solid var(--line);
+}
+
+/* ---------------------------------------------------------------------------
+   新四阶段评测工作流
+--------------------------------------------------------------------------- */
+.workflow-step.done .workflow-step-num {
+  background: var(--good);
+  color: #fff;
+}
+.list-card.active {
+  border-color: var(--brand);
+  background: var(--brand-tint);
+}
+.list-card-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.list-card-delete {
+  flex-shrink: 0;
+  color: #9aa39c;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+.list-card:hover .list-card-delete,
+.list-card.active .list-card-delete {
+  opacity: 1;
+}
+.list-card-delete:hover {
+  color: var(--red);
+}
+.list-card-delete:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.list-scroll-cap {
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.spec-dim-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: 12px;
+}
+.spec-dim-head {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.spec-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.spec-field-row .input,
+.spec-field-row .select {
+  flex: 1;
+  min-width: 110px;
+}
+.spec-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.spec-range .input {
+  width: 72px;
+  flex: 0 0 72px;
+  min-width: 0;
+}
+.exec-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.exec-progress-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.exec-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--good);
+  transition: width 0.3s ease;
+}
+.exec-progress-fill.active {
+  background: var(--brand);
+}
+.exec-progress-fill.failed {
+  background: var(--red);
+}
+.exec-progress-text {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sample-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.sample-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  transition: border-color 0.15s;
+}
+.sample-item:hover {
+  border-color: var(--brand);
+}
+.sample-id {
+  font-family: var(--font-mono);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.process-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.data-table tbody tr.clickable-row {
+  cursor: pointer;
 }

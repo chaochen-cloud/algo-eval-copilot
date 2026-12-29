@@ -24,6 +24,7 @@ class FakeClient:
         self.closed = False
         self.authenticated = False
         self.auth_calls = 0
+        self.auth_methods = []
         self.alive = False
         self.proc = None
         type(self).clients.append(self)
@@ -34,6 +35,7 @@ class FakeClient:
     async def initialize(self):
         assert self.options["client_capabilities"] == {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}
         assert self.options["args"][-7:] == ["--tools", "", "--permission-mode", "dont_ask", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+        self.auth_methods = [{"id": "qodercli-login"}]
         return {"agentInfo": {"name": "qoder-cli", "version": "fake"}, "authMethods": [{"id": "qodercli-login"}]}
 
     async def authenticate(self, method):
@@ -42,6 +44,8 @@ class FakeClient:
         self.auth_calls += 1
 
     async def new_session(self, cwd):
+        if not self.authenticated:
+            raise RpcError(401, "authentication required")
         session_id = f"fake-{id(self)}-{len(self.sessions)}"
         self.sessions.append({"id": session_id, "cwd": cwd})
         return {"sessionId": session_id, "modes": {"availableModes": [{"id": "dontAsk"}]}}
@@ -196,7 +200,7 @@ async def test_agent_configuration_updates_only_invalidate_connection_changes(cl
         response = await client.patch("/api/agents/qoder", json={"name": "Renamed Qoder profile", "args": profile["args"]})
         assert response.status_code == 200 and not connection.client.closed
         reused = await judge_pool.acquire(QoderJudge.from_database())
-        assert reused is connection and reused.client.auth_calls == 1
+        assert reused is connection and reused.client.auth_calls == 0  # 按需认证：未跑样本不触发登录
         await judge_pool.release(reused, healthy=True)
         response = await client.patch("/api/agents/qoder", json={"args": ["--acp", "--model", "auto"]})
         assert response.status_code == 200 and connection.client.closed

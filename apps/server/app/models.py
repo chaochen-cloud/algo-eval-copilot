@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -22,16 +22,6 @@ class Project(Base):
     slice_fields: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
-
-
-class DemoProject(Base):
-    __tablename__ = "demo_projects"
-
-    task_type: Mapped[str] = mapped_column(String(32), primary_key=True)
-    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), unique=True)
-    baseline_run_id: Mapped[str] = mapped_column(ForeignKey("eval_runs.id"))
-    candidate_run_id: Mapped[str] = mapped_column(ForeignKey("eval_runs.id"))
-    report_id: Mapped[str] = mapped_column(ForeignKey("reports.id"))
 
 
 class AgentProfile(Base):
@@ -94,125 +84,89 @@ class PermissionRequest(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class AnnotationJob(Base):
-    __tablename__ = "annotation_jobs"
+# ---------------------------------------------------------------------------
+# New four-stage annotation evaluation domain (评测数据 → 配置 → 执行 → 报告)
+# ---------------------------------------------------------------------------
 
-    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ann"))
+
+class EvalTable(Base):
+    __tablename__ = "eval_tables"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("tbl"))
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
-    dataset_id: Mapped[str] = mapped_column(ForeignKey("datasets.id"), index=True)
-    name: Mapped[str] = mapped_column(String(200))
-    annotator_type: Mapped[str] = mapped_column(String(16), default="agent")
-    mode: Mapped[str] = mapped_column(String(16), default="judge", server_default="judge")
-    rubric: Mapped[str] = mapped_column(Text, default="")
-    rule_version: Mapped[str] = mapped_column(String(80), default="v1")
-    min_score: Mapped[float] = mapped_column(Float, default=0.0)
-    max_score: Mapped[float] = mapped_column(Float, default=10.0)
-    pass_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
-    output_schema: Mapped[dict] = mapped_column(JSON, default=dict)
-    source_result_set_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    agent_profile_id: Mapped[str] = mapped_column(String(60), default="qoder")
-    status: Mapped[str] = mapped_column(String(24), default="pending")
-    revision: Mapped[int] = mapped_column(Integer, default=0)
-    revisions: Mapped[list] = mapped_column(JSON, default=list)
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    session_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
-
-
-class Dataset(Base):
-    __tablename__ = "datasets"
-
-    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ds"))
-    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
-    # legacy migrated: orphan column from the removed workspace asset layer; unused.
-    asset_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
-    filename: Mapped[str] = mapped_column(String(260), default="")
-    source_type: Mapped[str] = mapped_column(String(16), default="upload", server_default="upload")
-    source_config: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
-    field_mapping: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    source_type: Mapped[str] = mapped_column(String(16), default="upload")
+    source_config: Mapped[dict] = mapped_column(JSON, default=dict)
     format: Mapped[str] = mapped_column(String(16), default="jsonl")
+    columns: Mapped[list] = mapped_column(JSON, default=list)
     row_count: Mapped[int] = mapped_column(Integer, default=0)
     sample_id_field: Mapped[str] = mapped_column(String(80), default="sample_id")
-    label_field: Mapped[str] = mapped_column(String(80), default="label")
-    reference_policy: Mapped[str] = mapped_column(String(16), default="required", server_default="required")
-    metadata_fields: Mapped[list] = mapped_column(JSON, default=list)
-    fields: Mapped[list] = mapped_column(JSON, default=list)
-    metadata_available: Mapped[list] = mapped_column(JSON, default=list)
-    checksum: Mapped[str] = mapped_column(String(64), default="")
-    status: Mapped[str] = mapped_column(String(24), default="ready", server_default="ready")
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    artifact_path: Mapped[str] = mapped_column(String(500), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
-
-
-class ResultSet(Base):
-    __tablename__ = "result_sets"
-
-    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("rs"))
-    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
-    dataset_id: Mapped[str] = mapped_column(ForeignKey("datasets.id"), index=True)
-    name: Mapped[str] = mapped_column(String(200))
-    task_type: Mapped[str] = mapped_column(String(32))
-    provider_type: Mapped[str] = mapped_column(String(32), default="upload")
-    provider_config: Mapped[dict] = mapped_column(JSON, default=dict)
-    sample_id_field: Mapped[str] = mapped_column(String(80), default="sample_id")
-    value_field: Mapped[str] = mapped_column(String(80), default="prediction")
-    annotation_job_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    annotation_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(24), default="pending")
-    row_count: Mapped[int] = mapped_column(Integer, default=0)
-    summary: Mapped[dict] = mapped_column(JSON, default=dict)
-    artifact_path: Mapped[str] = mapped_column(String(500), default="")
-    logs_path: Mapped[str] = mapped_column(String(500), default="")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    session_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    artifact_path: Mapped[str] = mapped_column(String(500), default="")
+    checksum: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
 
 
-class EvalRun(Base):
-    __tablename__ = "eval_runs"
+class EvalSpec(Base):
+    __tablename__ = "eval_specs"
 
-    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("run"))
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("spec"))
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
-    dataset_id: Mapped[str] = mapped_column(ForeignKey("datasets.id"), index=True)
-    dataset_name: Mapped[str] = mapped_column(String(200), default="")
-    result_set_id: Mapped[str] = mapped_column(ForeignKey("result_sets.id"))
-    result_name: Mapped[str] = mapped_column(String(200), default="")
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    rules: Mapped[str] = mapped_column(Text, default="")
+    dimensions: Mapped[list] = mapped_column(JSON, default=list)
+    input_columns: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(24), default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class Execution(Base):
+    __tablename__ = "executions"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("exe"))
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    eval_table_id: Mapped[str] = mapped_column(ForeignKey("eval_tables.id"), index=True)
+    eval_spec_id: Mapped[str] = mapped_column(ForeignKey("eval_specs.id"))
     name: Mapped[str] = mapped_column(String(240), default="")
-    task_type: Mapped[str] = mapped_column(String(32))
-    metric_specs: Mapped[list] = mapped_column(JSON, default=list)
-    slice_fields: Mapped[list] = mapped_column(JSON, default=list)
+    spec_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    agent_profile_id: Mapped[str] = mapped_column(String(60), default="qoder")
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    model_args: Mapped[dict] = mapped_column(JSON, default=dict)
+    simulated: Mapped[bool] = mapped_column(Integer, default=0)
+    concurrency: Mapped[int] = mapped_column(Integer, default=2)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=120)
+    isolate_errors: Mapped[bool] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(24), default="queued")
-    progress: Mapped[float] = mapped_column(Float, default=0.0)
-    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
-    metric_results: Mapped[list] = mapped_column(JSON, default=list)
-    slices: Mapped[dict] = mapped_column(JSON, default=dict)
-    summary: Mapped[dict] = mapped_column(JSON, default=dict)
-    samples_path: Mapped[str] = mapped_column(String(500), default="")
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    processed: Mapped[int] = mapped_column(Integer, default=0)
+    succeeded: Mapped[int] = mapped_column(Integer, default=0)
+    warnings: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
     session_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    wide_table_path: Mapped[str] = mapped_column(String(500), default="")
+    process_dir: Mapped[str] = mapped_column(String(500), default="")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class Report(Base):
-    __tablename__ = "reports"
+class EvalReport(Base):
+    __tablename__ = "eval_reports"
 
-    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("rep"))
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("rpt"))
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(24), default="run")
-    run_id: Mapped[str] = mapped_column(ForeignKey("eval_runs.id"), index=True)
-    baseline_run_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    execution_id: Mapped[str] = mapped_column(ForeignKey("executions.id"), index=True)
     title: Mapped[str] = mapped_column(String(260), default="")
+    metric_config: Mapped[dict] = mapped_column(JSON, default=dict)
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
     markdown_path: Mapped[str] = mapped_column(String(500), default="")
     json_path: Mapped[str] = mapped_column(String(500), default="")
-    zip_path: Mapped[str] = mapped_column(String(500), default="")
-    session_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="ready")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

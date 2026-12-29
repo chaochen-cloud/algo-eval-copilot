@@ -52,6 +52,7 @@ export type TimelineItem =
     }
   | { kind: "permission"; key: string; requestId: string; toolCall: any; options: any[]; decision?: string; auto?: boolean; at: string }
   | { kind: "run"; key: string; run: EvalRun; at: string }
+  | { kind: "execution"; key: string; executionId: string; status: string; total: number; processed: number; succeeded: number; failed: number; error?: string | null; at: string }
   | { kind: "report"; key: string; report: any; at: string }
   | { kind: "result"; key: string; data: any; at: string }
   | { kind: "notice"; key: string; text: string; level: string; at: string }
@@ -64,6 +65,7 @@ export function buildTimeline(events: SessionEvent[]): TimelineItem[] {
   const permMap = new Map<string, number>();
   const runMap = new Map<string, number>();
   const resultMap = new Map<string, number>();
+  const executionMap = new Map<string, number>();
 
   for (const ev of events) {
     const p = ev.payload || {};
@@ -193,6 +195,31 @@ export function buildTimeline(events: SessionEvent[]): TimelineItem[] {
         } else {
           runMap.set(rid, items.length);
           items.push({ kind: "run", key: `run-${rid}`, run, at: ev.created_at });
+        }
+        break;
+      }
+      case "execution.status":
+      case "execution.progress": {
+        const eid = String(p.execution_id || "");
+        if (!eid) break;
+        const idx = executionMap.get(eid);
+        const prev = idx !== undefined ? (items[idx] as Extract<TimelineItem, { kind: "execution" }>) : null;
+        const item: TimelineItem = {
+          kind: "execution",
+          key: `exe-${eid}`,
+          executionId: eid,
+          status: String(p.status ?? prev?.status ?? "running"),
+          total: Number(p.total ?? prev?.total ?? 0),
+          processed: Number(p.processed ?? prev?.processed ?? 0),
+          succeeded: Number(p.succeeded ?? prev?.succeeded ?? 0),
+          failed: Number(p.failed ?? prev?.failed ?? 0),
+          error: p.error !== undefined ? p.error : prev?.error ?? null,
+          at: ev.created_at,
+        };
+        if (idx !== undefined) items[idx] = item;
+        else {
+          executionMap.set(eid, items.length);
+          items.push(item);
         }
         break;
       }
@@ -378,13 +405,13 @@ function RunCard({
   streaming = false,
 }: {
   run: EvalRun;
-  onOpen: (runId: string, opts?: { tab?: "overview" | "samples" | "compare" | "report" }) => void;
+  onOpen: (runId: string) => void;
   streaming?: boolean;
 }) {
   const running = run.status === "queued" || run.status === "running";
   const failed = run.status === "failed";
   const combination = run.summary?.combination;
-  const primary = combination ? null : primaryMetricName(run.task_type, run.metrics || {});
+  const primary = combination ? null : primaryMetricName(run.task_type || "generation", run.metrics || {});
   const entries = combination ? [] : Object.entries(run.metrics || {});
   const ordered = primary ? [...entries.filter(([k]) => k === primary), ...entries.filter(([k]) => k !== primary)] : entries;
   return (
@@ -441,11 +468,54 @@ function RunCard({
       <div className="run-card-foot">
         <span className="run-time">{fmtShortDate(run.finished_at || run.created_at)}</span>
         <button className="btn btn-outline btn-sm" onClick={() => onOpen(run.id)}>
-          {combination ? "查看评估详情" : "查看详情与对比"}
+          前往评测执行
           <ArrowUpRight size={14} />
         </button>
       </div>
       {streaming ? null : null}
+    </div>
+  );
+}
+
+function ExecutionCard({
+  item,
+  onOpen,
+}: {
+  item: Extract<TimelineItem, { kind: "execution" }>;
+  onOpen: (executionId: string) => void;
+}) {
+  const running = item.status === "queued" || item.status === "running";
+  const failed = item.status === "failed";
+  const percent = item.total > 0 ? Math.min(100, Math.round((item.processed / item.total) * 100)) : 0;
+  const statusLabel: Record<string, string> = { queued: "排队中", running: "执行中", succeeded: "已完成", failed: "失败", cancelled: "已取消" };
+  return (
+    <div className={`run-card status-${item.status}`}>
+      <div className="run-card-head">
+        <div className={`run-icon ${running ? "running" : failed ? "failed" : "done"}`}>
+          {running ? <Spinner size={18} /> : failed ? <XCircle size={19} /> : <FlaskConical size={19} />}
+        </div>
+        <div className="run-head-text">
+          <div className="run-title-row">
+            <span className="run-title">评测执行</span>
+            <span className={`run-status-chip tone-${statusTone(item.status === "succeeded" ? "completed" : item.status)}`}>
+              {statusLabel[item.status] || item.status}
+            </span>
+          </div>
+          <div className="run-sub">
+            <span className="mono">{item.executionId}</span>
+            <span className="dot-sep">·</span>
+            {item.processed}/{item.total}（{percent}%）· 成功 {item.succeeded} · 失败 {item.failed}
+          </div>
+        </div>
+      </div>
+      {failed && item.error && <div className="run-error">{item.error}</div>}
+      <div className="run-card-foot">
+        <span className="run-time">{fmtShortDate(item.at)}</span>
+        <button className="btn btn-outline btn-sm" onClick={() => onOpen(item.executionId)}>
+          前往评测执行
+          <ArrowUpRight size={14} />
+        </button>
+      </div>
     </div>
   );
 }
@@ -475,7 +545,7 @@ function ReportCard({
   onOpenReport,
 }: {
   report: any;
-  onOpenReport: (payload: { runId: string; reportId: string; baselineId?: string | null }) => void;
+  onOpenReport: (reportId: string) => void;
 }) {
   const isComparison = report.kind === "comparison";
   return (
@@ -493,7 +563,7 @@ function ReportCard({
       <div className="report-actions">
         <button
           className="btn btn-outline btn-sm"
-          onClick={() => onOpenReport({ runId: report.run_id, reportId: report.report_id, baselineId: report.baseline_run_id })}
+          onClick={() => onOpenReport(String(report.report_id || report.id || ""))}
         >
           查看报告
         </button>
@@ -518,8 +588,8 @@ export default function Timeline({
   sessionStatus: string;
   resolvingPermissionId: string | null;
   onResolvePermission: (requestId: string, decision: "allow_once" | "allow_always" | "reject") => void;
-  onOpenRun: (runId: string, opts?: { tab?: "overview" | "samples" | "compare" | "report" }) => void;
-  onOpenReport: (payload: { runId: string; reportId: string; baselineId?: string | null }) => void;
+  onOpenRun: (runId: string) => void;
+  onOpenReport: (reportId: string) => void;
 }) {
   const running = sessionStatus === "running";
   const lastItem = items[items.length - 1];
@@ -582,6 +652,12 @@ export default function Timeline({
             return (
               <div key={item.key} className="block-row">
                 <RunCard run={item.run} onOpen={onOpenRun} />
+              </div>
+            );
+          case "execution":
+            return (
+              <div key={item.key} className="block-row">
+                <ExecutionCard item={item} onOpen={onOpenRun} />
               </div>
             );
           case "report":

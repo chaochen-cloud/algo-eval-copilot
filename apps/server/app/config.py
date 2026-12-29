@@ -19,13 +19,11 @@ DATABASE_URL: str = os.getenv(
 PUBLIC_BASE_URL: str = os.getenv("AEC_PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 SERVER_DIR: Path = Path(__file__).resolve().parents[1]
 
-PROJECTS_DIR = "projects"
-DATASETS_DIR = "datasets"
-ANNOTATIONS_DIR = "annotations"
-RESULTS_DIR = "results"
-RUNS_DIR = "runs"
-REPORTS_DIR = "reports"
 SESSIONS_DIR = "sessions"
+
+EVAL_TABLES_DIR = "eval_tables"
+EXECUTIONS_DIR = "executions"
+EVAL_REPORTS_DIR = "eval_reports"
 
 
 def ensure_dir(path: Path) -> Path:
@@ -35,7 +33,3 @@ def ensure_dir(path: Path) -> Path:
 
 def session_workspace(session_id: str) -> Path:
     return WORKSPACE_DIR / SESSIONS_DIR / session_id
-
-
-def dataset_path(parts: list[str] | tuple[str, ...]) -> Path:
-    return WORKSPACE_DIR.joinpath(*parts)

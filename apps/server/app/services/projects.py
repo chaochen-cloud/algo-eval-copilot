@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select, text
 
 from .. import config
 from ..acp.manager import manager
-from ..models import Dataset, DemoProject, EvalRun, PermissionRequest, Project, Report, ResultSet, Session, SessionEvent
+from ..models import EvalReport, EvalSpec, EvalTable, Execution, PermissionRequest, Project, Session, SessionEvent
 from ..schemas import ProjectDelete
 from ..utils import iso, new_id
 
@@ -25,8 +25,8 @@ def _records(db, project_id: str) -> dict[str, list]:
     return {
         key: list(db.scalars(select(model).where(model.project_id == project_id).order_by(model.id)).all())
         for key, model in (
-            ("datasets", Dataset), ("results", ResultSet), ("runs", EvalRun),
-            ("reports", Report), ("sessions", Session),
+            ("eval_tables", EvalTable), ("eval_specs", EvalSpec), ("executions", Execution),
+            ("eval_reports", EvalReport), ("sessions", Session),
         )
     }
 
@@ -43,8 +43,8 @@ def _preview(db, project: Project, records: dict[str, list]) -> dict[str, Any]:
     blockers = []
     for key, active_statuses, label in (
         ("sessions", {"starting", "running", "waiting_permission"}, "会话"),
-        ("results", {"pending", "running"}, "结果来源"),
-        ("runs", {"queued", "running"}, "评测运行"),
+        ("eval_tables", {"pending", "running"}, "评测表"),
+        ("executions", {"queued", "running"}, "评测执行"),
     ):
         for row in records[key]:
             runtime = manager.runtimes.get(row.id) if key == "sessions" else None
@@ -77,9 +77,8 @@ def _artifact_directories(records: dict[str, list]) -> list[Path]:
     workspace = config.WORKSPACE_DIR.resolve()
     paths = []
     for key, bucket in (
-        ("datasets", config.DATASETS_DIR), ("results", config.RESULTS_DIR),
-        ("runs", config.RUNS_DIR), ("reports", config.REPORTS_DIR),
-        ("sessions", config.SESSIONS_DIR),
+        ("eval_tables", config.EVAL_TABLES_DIR), ("executions", config.EXECUTIONS_DIR),
+        ("eval_reports", config.EVAL_REPORTS_DIR), ("sessions", config.SESSIONS_DIR),
     ):
         parent = config.WORKSPACE_DIR / bucket
         if parent.resolve() != workspace / bucket:
@@ -123,10 +122,9 @@ def delete_project(db, project_id: str, confirmation: ProjectDelete) -> dict[str
             moved.append((path, destination))
 
         session_ids = [session.id for session in records["sessions"]]
-        db.execute(delete(DemoProject).where(DemoProject.project_id == project_id))
         db.execute(delete(PermissionRequest).where(PermissionRequest.session_id.in_(session_ids)))
         db.execute(delete(SessionEvent).where(SessionEvent.session_id.in_(session_ids)))
-        for model in (Report, EvalRun, ResultSet, Dataset, Session):
+        for model in (EvalReport, Execution, EvalSpec, EvalTable, Session):
             db.execute(delete(model).where(model.project_id == project_id))
         db.execute(delete(Project).where(Project.id == project_id))
         db.commit()
