@@ -28,7 +28,7 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     assert project["task_type"] == "structured"
     assert project["metric_specs"] == []
     wf = project["workflow"]
-    assert wf["version"] == 1 and wf["stage"] == 4
+    assert wf["version"] == 2 and wf["stage"] == 4
 
     # Stage 1: ready upload dataset carrying its own import provenance.
     dataset = demo["dataset"]
@@ -42,22 +42,26 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     assert wf["datasetChecksum"] == dataset["checksum"]
 
     # Stage 2: model-free generate + judge jobs with simulated derived sets.
-    gen_job, judge_job = demo["jobs"]
+    gen_job, judge_job, completeness_job = demo["jobs"]
     assert gen_job["mode"] == "generate" and gen_job["status"] == "ready"
     assert judge_job["mode"] == "judge" and judge_job["status"] == "ready"
+    assert completeness_job["mode"] == "judge" and completeness_job["status"] == "ready"
+    assert completeness_job["output_schema"] == {"completeness_score": "number"}
     assert gen_job["output_schema"] == {"title": "string", "description": "string", "quantity": "string", "quantityUnit": "string"}
     assert set(judge_job["output_schema"]) == {
         "clarity_score", "completeness_score", "accuracy_score", "actionability_score",
         "overall_verdict", "risk_flags", "reason",
     }
     results = (await client.get(f"/api/results?project_id={project['id']}")).json()
-    by_provider = {rs["provider_type"]: rs for rs in results}
-    gen_rs, judge_rs = by_provider["generation"], by_provider["annotation"]
-    assert gen_rs["status"] == "ready" and judge_rs["status"] == "ready"
+    gen_rs = next(rs for rs in results if rs["provider_type"] == "generation")
+    judge_rs = next(rs for rs in results if rs["annotation_job_id"] == judge_job["id"])
+    completeness_rs = next(rs for rs in results if rs["annotation_job_id"] == completeness_job["id"])
+    assert gen_rs["status"] == "ready" and judge_rs["status"] == "ready" and completeness_rs["status"] == "ready"
     assert gen_rs["provider_config"]["provenance"]["simulated"] is True
     assert judge_rs["provider_config"]["provenance"]["simulated"] is True
+    assert completeness_rs["provider_config"]["provenance"]["simulated"] is True
     assert judge_job["source_result_set_id"] == gen_rs["id"]
-    assert gen_job["revision"] == judge_job["revision"] == 1
+    assert gen_job["revision"] == judge_job["revision"] == completeness_job["revision"] == 1
 
     stage2 = wf["stage2"]
     assert stage2["kind"] == "generate"
@@ -68,31 +72,27 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     assert stage2["configFingerprint"] == stage2["appliedFingerprint"] is not None
     assert gen_rs["dataset_id"] == wf["datasetId"]
 
-    # Stage 3: completed combination run with three dimensions and human revision 2.
+    # Stage 3: completed combination run with two machine (agent) dimensions.
     run = demo["run"]
     assert run["status"] == "completed" and run["task_type"] == "structured"
     plan = run["summary"]["combination"]
-    assert plan["revision"] == 2
+    assert plan["revision"] == 1
     dims = {d["id"]: d for d in plan["dimensions"]}
-    assert dims["reference"]["method"] == "human" and dims["reference"]["scope"]["kind"] == "has_reference"
-    assert dims["reference"]["prediction_source"] == gen_rs["id"]
+    assert set(dims) == {"judge", "completeness"}
     assert dims["judge"]["method"] == "agent" and dims["judge"]["annotation_source"] == judge_rs["id"]
-    assert dims["review"]["method"] == "human" and dims["review"]["scope"]["kind"] == "all"
-    assert dims["review"]["prediction_source"] == gen_rs["id"]
+    assert dims["completeness"]["method"] == "agent" and dims["completeness"]["annotation_source"] == completeness_rs["id"]
     summaries = {s["id"]: s for s in run["metric_results"]}
-    assert summaries["reference"]["counts"] == {
-        "total": 10, "applicable": 5, "scored": 2, "pending": 2, "failed": 1, "not_applicable": 5,
-    }
     assert summaries["judge"]["counts"]["scored"] == 10
-    assert summaries["review"]["counts"] == {
-        "total": 10, "applicable": 10, "scored": 2, "pending": 7, "failed": 1, "not_applicable": 0,
-    }
+    assert summaries["completeness"]["counts"]["scored"] == 10
     stage3 = wf["stage3"]
     assert stage3["runId"] == run["id"]
     assert stage3["combination"]["dimensions"] == plan["dimensions"]
     assert stage3["sliceFields"] == ["topic"]
-    assert stage3["judgeJobs"] == [{"jobId": judge_job["id"], "resultSetId": judge_rs["id"]}]
-    assert stage3["revisionSnapshot"] == {judge_job["id"]: judge_job["revision"]}
+    assert stage3["judgeJobs"] == [
+        {"jobId": judge_job["id"], "resultSetId": judge_rs["id"]},
+        {"jobId": completeness_job["id"], "resultSetId": completeness_rs["id"]},
+    ]
+    assert stage3["revisionSnapshot"] == {judge_job["id"]: judge_job["revision"], completeness_job["id"]: completeness_job["revision"]}
     assert stage3["configFingerprint"] == stage3["appliedFingerprint"] is not None
     assert run["dataset_id"] == wf["datasetId"]
 
@@ -104,17 +104,16 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     assert report["run_id"] == run["id"]
     assert report["markdown"].strip()
 
-    # Sample-level human states match the prefill.
+    # Sample-level machine scores match the simulated fixtures.
     samples = (await client.get(f"/api/runs/{run['id']}/samples")).json()["items"]
     by_id = {row["sample_id"]: row for row in samples}
-    assert by_id["wf-001"]["dimensions"]["reference"]["status"] == "scored"
-    assert by_id["wf-003"]["dimensions"]["reference"]["status"] == "failed"
-    assert by_id["wf-005"]["dimensions"]["reference"]["status"] == "pending"
-    assert by_id["wf-006"]["dimensions"]["reference"]["status"] == "not_applicable"
-    assert by_id["wf-006"]["dimensions"]["review"]["status"] == "scored"
-    assert by_id["wf-007"]["dimensions"]["review"]["status"] == "failed"
-    assert by_id["wf-009"]["dimensions"]["review"]["status"] == "pending"
     assert by_id["wf-001"]["dimensions"]["judge"]["status"] == "scored"
+    assert by_id["wf-001"]["dimensions"]["completeness"]["score"] == 9.0
+    assert by_id["wf-007"]["dimensions"]["completeness"]["score"] == 3.0
+    assert all(row["dimensions"]["judge"]["status"] == "scored" for row in samples)
+    assert all(row["dimensions"]["completeness"]["status"] == "scored" for row in samples)
+    report_md = (await client.get(f"/api/reports/{demo['report_id']}")).json()["markdown"]
+    assert "Agent 多字段评审" in report_md and "报价要素完整性" in report_md
 
 
 async def test_workflow_demo_reuse_is_idempotent(client, forbid_model):
@@ -130,7 +129,7 @@ async def test_workflow_demo_reuse_is_idempotent(client, forbid_model):
     runs = (await client.get(f"/api/runs?project_id={project_id}")).json()
     jobs = (await client.get(f"/api/annotations?project_id={project_id}")).json()
     results = (await client.get(f"/api/results?project_id={project_id}")).json()
-    assert len(runs) == 1 and len(jobs) == 2 and len(results) == 2
+    assert len(runs) == 1 and len(jobs) == 3 and len(results) == 3
 
 
 async def test_workflow_demo_concurrent_seed_reuses_single_project(client, forbid_model):
@@ -151,13 +150,13 @@ async def test_workflow_demo_simulated_jobs_rerun_without_model(client, forbid_m
     response = await client.post("/api/demo/workflow")
     assert response.status_code == 201
     demo = response.json()
-    gen_job, judge_job = demo["jobs"]
-    for job in (gen_job, judge_job):
+    gen_job, judge_job, completeness_job = demo["jobs"]
+    for job in (gen_job, judge_job, completeness_job):
         resp = await client.post(f"/api/annotations/{job['id']}/run")
         assert resp.status_code == 200, resp.text
 
     async def done():
-        states = [(await client.get(f"/api/annotations/{j['id']}")).json() for j in (gen_job, judge_job)]
+        states = [(await client.get(f"/api/annotations/{j['id']}")).json() for j in (gen_job, judge_job, completeness_job)]
         return states if all(s["revision"] >= 2 and s["status"] in ("ready", "failed") for s in states) else None
 
     states = await wait_until(done, timeout=15.0)

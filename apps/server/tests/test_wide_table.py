@@ -90,21 +90,21 @@ async def test_export_csv_folded_and_expanded(client):
     assert resp.content.startswith(b"\xef\xbb\xbf")
     rows = list(csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig"))))
     assert len(rows) == 10
-    assert {"sample_id", "input", "label", "prediction", "metadata", "reference", "judge", "review"} <= set(rows[0])
+    assert {"sample_id", "input", "label", "prediction", "metadata", "judge", "completeness"} <= set(rows[0])
     assert json.loads(rows[0]["judge"])["status"] == "scored"
 
     resp = await client.get(f"/api/runs/{run_id}/wide-table/export?format=csv&mode=expanded")
     assert resp.status_code == 200
     headers = next(csv.reader(io.StringIO(resp.content.decode("utf-8-sig"))))
     assert "input.title" in headers and "judge.status" in headers and "judge.score" in headers and "judge.reason" in headers
-    assert "reference.status" in headers
+    assert "completeness.status" in headers
 
 
 async def test_export_dimension_filter_and_errors(client):
     _, run_id = await _demo(client)
     resp = await client.get(f"/api/runs/{run_id}/wide-table/export?dimensions=judge")
     rows = list(csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig"))))
-    assert "judge" in rows[0] and "reference" not in rows[0] and "review" not in rows[0]
+    assert "judge" in rows[0] and "completeness" not in rows[0]
     assert (await client.get(f"/api/runs/{run_id}/wide-table/export?dimensions=nope")).status_code == 400
     assert (await client.get(f"/api/runs/{run_id}/wide-table/export?format=pdf")).status_code == 422
     assert (await client.get(f"/api/runs/{run_id}/wide-table/export?mode=wide")).status_code == 422
@@ -147,7 +147,18 @@ async def test_export_non_combination_and_not_completed(client, monkeypatch):
 
 
 async def test_export_reflects_human_backfill(client):
-    _, run_id = await _demo(client)
+    from .test_api_flow import create_project, upload_mixed_dataset, upload_structured_result, wait_run
+
+    project = await create_project(client, "generation", "旧人评链路")
+    dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1", "label": "a"}, {"sample_id": "s2", "label": "b"}])).json()
+    result = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "a"}, {"sample_id": "s2", "prediction": "b"}])
+    dim = {"id": "review", "name": "人工复核", "method": "human", "scope": {"kind": "all"},
+           "rubric": "按清晰度评分", "rule_version": "v1", "min_score": 0, "max_score": 10, "pass_threshold": 7}
+    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"],
+                                                   "result_set_id": result["id"], "combination": {"dimensions": [dim]}})
+    assert response.status_code == 201, response.text
+    run_id = response.json()["id"]
+    await wait_run(client, run_id)
     samples = (await client.get(f"/api/runs/{run_id}/samples?limit=50")).json()["items"]
     pending = [r["sample_id"] for r in samples if (r["dimensions"].get("review") or {}).get("status") == "pending"]
     assert pending
@@ -169,7 +180,7 @@ async def test_report_dimensions_filter(client):
     report = response.json()
     markdown = (await client.get(f"/api/reports/{report['id']}")).json()["markdown"]
     assert "Agent 多字段评审" in markdown
-    assert "参考答案比对" not in markdown and "人工可用性复核" not in markdown
+    assert "报价要素完整性" not in markdown
     import zipfile
     download = await client.get(f"/api/reports/{report['id']}/download")
     assert download.status_code == 200

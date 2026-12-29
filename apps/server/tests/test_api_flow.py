@@ -721,7 +721,7 @@ async def test_deleting_project_removes_associations_files_and_idle_agent_only(c
     assert all(path.exists() for path in paths)
     preview = (await client.get(f"/api/projects/{pid}/deletion-preview")).json()
     assert preview["counts"]["datasets"] == 1
-    assert preview["counts"]["results"] == 2
+    assert preview["counts"]["results"] == 3
     assert preview["counts"]["runs"] == 1
     assert preview["counts"]["reports"] == 1
     assert preview["counts"]["sessions"] == 1
