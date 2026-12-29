@@ -51,6 +51,7 @@ export default function App() {
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [preparingLLMJudge, setPreparingLLMJudge] = useState(false);
   const [preparingCombination, setPreparingCombination] = useState(false);
+  const [preparingWorkflow, setPreparingWorkflow] = useState(false);
   const [resolvingPermissionId, setResolvingPermissionId] = useState<string | null>(null);
 
   const [helpGuideOpen, setHelpGuideOpen] = useState(false);
@@ -600,6 +601,37 @@ export default function App() {
     }
   };
 
+  const handleSeedWorkflowDemo = async () => {
+    setPreparingWorkflow(true);
+    try {
+      const demo = await api.seedWorkflowDemo();
+      const [ps, ds, rn, ss, rs, aj] = await Promise.all([
+        api.projects(), api.datasets(demo.project.id),
+        api.runs({ project_id: demo.project.id, limit: 50 }), api.sessions(demo.project.id),
+        api.results({ project_id: demo.project.id }), api.annotations({ project_id: demo.project.id }),
+      ]);
+      setProjects(ps);
+      setProjectId(demo.project.id);
+      setSessionId(null);
+      setSessionDetail(null);
+      setEvents([]);
+      setDatasets(ds);
+      setRuns(rn);
+      setSessions(ss);
+      setResultSets(rs);
+      setAnnotationJobs(aj);
+      setRunDetail(null);
+      setRightTab("business");
+      setRightOpen(true);
+      setMainView("workflow");
+      toast("success", `全流程示例已${demo.created ? "准备" : "复用"}：四阶段全部完成、无 stale，generate/judge 与人工评分均为模拟；阶段④可查看报告，右栏阶段配置已预填`);
+    } catch (err: any) {
+      toast("error", `准备全流程示例失败：${err?.message || err}`);
+    } finally {
+      setPreparingWorkflow(false);
+    }
+  };
+
   const handleAgentsChange = (next: AgentProfile[]) => {
     setAgents(next);
     if (!next.some((a) => a.id === selectedAgentId) && next[0]) {
@@ -638,6 +670,8 @@ export default function App() {
           preparingLLMJudge={preparingLLMJudge}
           onSeedCombinationDemo={() => void handleSeedCombinationDemo()}
           preparingCombination={preparingCombination}
+          onSeedWorkflowDemo={() => void handleSeedWorkflowDemo()}
+          preparingWorkflow={preparingWorkflow}
           onToggleLeft={() => setLeftOpen(false)}
         />
       )}

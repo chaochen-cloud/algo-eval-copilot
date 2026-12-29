@@ -26,6 +26,7 @@ import type {
   SessionEvent,
   SessionInfo,
   TaskType,
+  WorkflowDemoResult,
 } from "./types";
 
 export class ApiError extends Error {
@@ -205,6 +206,7 @@ export const api = {
   seedDemo: () => request<DemoSeedResult>("/demo/seed", { method: "POST" }),
   seedLLMJudgeDemo: () => request<LLMJudgeDemoResult>("/demo/llm-judge", { method: "POST" }),
   seedCombinationDemo: () => request<CombinationDemoResult>("/demo/combination", { method: "POST" }),
+  seedWorkflowDemo: () => request<WorkflowDemoResult>("/demo/workflow", { method: "POST" }),
 };
 
 export type { RunBrief };

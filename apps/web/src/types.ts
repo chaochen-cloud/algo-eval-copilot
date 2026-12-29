@@ -551,6 +551,16 @@ export interface CombinationDemoResult {
   created: boolean;
 }
 
+export interface WorkflowDemoResult {
+  project: Project;
+  dataset: Dataset;
+  asset: DataAsset;
+  jobs: AnnotationJob[];
+  run: EvalRun;
+  report_id: string;
+  created: boolean;
+}
+
 export interface DemoSeedResult {
   projects: {
     project_id: string;

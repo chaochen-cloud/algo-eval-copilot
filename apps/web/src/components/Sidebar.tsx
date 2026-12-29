@@ -8,6 +8,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Workflow,
 } from "lucide-react";
 import type { Project, SessionInfo } from "../types";
 import { groupSessionsByDate, sessionTime } from "../format";
@@ -29,6 +30,8 @@ interface Props {
   preparingLLMJudge: boolean;
   onSeedCombinationDemo: () => void;
   preparingCombination: boolean;
+  onSeedWorkflowDemo: () => void;
+  preparingWorkflow: boolean;
   onToggleLeft: () => void;
 }
 
@@ -48,6 +51,8 @@ export default function Sidebar({
   preparingLLMJudge,
   onSeedCombinationDemo,
   preparingCombination,
+  onSeedWorkflowDemo,
+  preparingWorkflow,
   onToggleLeft,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -89,7 +94,7 @@ export default function Sidebar({
               onClick={onDeleteProject}
               title="删除当前项目"
               aria-label="删除当前项目"
-              disabled={!project || seedingDemo || preparingLLMJudge || preparingCombination}
+              disabled={!project || seedingDemo || preparingLLMJudge || preparingCombination || preparingWorkflow}
             >
               <Trash2 size={14} />
             </button>
@@ -171,14 +176,14 @@ export default function Sidebar({
       </div>
 
       <div className="sidebar-footer">
-        <button className="demo-btn" onClick={onSeedDemo} disabled={seedingDemo || preparingLLMJudge || preparingCombination}>
+        <button className="demo-btn" onClick={onSeedDemo} disabled={seedingDemo || preparingLLMJudge || preparingCombination || preparingWorkflow}>
           {seedingDemo ? <Spinner size={14} /> : <Sparkles size={14} />}
           {seedingDemo ? "正在生成示例…" : "载入示例评测项目"}
         </button>
         <button
           className="demo-btn"
           onClick={onSeedLLMJudgeDemo}
-          disabled={preparingLLMJudge || seedingDemo || preparingCombination}
+          disabled={preparingLLMJudge || seedingDemo || preparingCombination || preparingWorkflow}
           title="仅准备示例数据与评分规则，不调用模型"
         >
           {preparingLLMJudge ? <Spinner size={14} /> : <FlaskConical size={14} />}
@@ -187,11 +192,20 @@ export default function Sidebar({
         <button
           className="demo-btn"
           onClick={onSeedCombinationDemo}
-          disabled={preparingCombination || seedingDemo || preparingLLMJudge}
+          disabled={preparingCombination || seedingDemo || preparingLLMJudge || preparingWorkflow}
           title="混合有/无参考值数据，预置参考比对与人工复核，不调用模型"
         >
           {preparingCombination ? <Spinner size={14} /> : <Layers size={14} />}
           {preparingCombination ? "正在准备组合示例…" : "载入组合评估示例"}
+        </button>
+        <button
+          className="demo-btn"
+          onClick={onSeedWorkflowDemo}
+          disabled={preparingWorkflow || seedingDemo || preparingLLMJudge || preparingCombination}
+          title="结构化 RFQ 全流程示例：四阶段已完成、配置预填、无 stale，generate/judge/人工均为模拟"
+        >
+          {preparingWorkflow ? <Spinner size={14} /> : <Workflow size={14} />}
+          {preparingWorkflow ? "正在准备全流程示例…" : "载入全流程示例"}
         </button>
         <div className="sidebar-foot-note">
           <span className="local-dot" />

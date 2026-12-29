@@ -1447,3 +1447,10 @@ async def prepare_combination_demo():
     from .services.demo import seed_combination_demo
 
     return await seed_combination_demo()
+
+
+@router.post("/demo/workflow", status_code=201)
+async def prepare_workflow_demo():
+    from .services.demo import seed_workflow_demo
+
+    return await seed_workflow_demo()
