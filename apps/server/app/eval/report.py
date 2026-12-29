@@ -85,6 +85,11 @@ def _combination_markdown(project: Project, run: EvalRun, plan: dict, config: di
     methods = {"reference": "参考值比对", "agent": "Agent 规则评分", "human": "人工评分"}
     allowed_metrics = (config or {}).get("metrics")
     allowed_slices = (config or {}).get("sliceFields")
+    allowed_dims = (config or {}).get("dimensions")
+
+    def keep(dim: dict) -> bool:
+        return allowed_dims is None or dim["id"] in allowed_dims
+
     lines = [f"# 组合评估报告 · {run.name}", "", f"项目：{project.name} · 运行 `{run.id}` · 修订 **{plan['revision']}**", "",
              "各维度独立统计，不合成总分。待评、失败和不适用不计为零分；分数仅基于有效评分，离线任务成功率按确定性规则计入任务失败。"]
 
@@ -104,12 +109,12 @@ def _combination_markdown(project: Project, run: EvalRun, plan: dict, config: di
     if _on(config, "quality"):
         lines += ["", "## 数据质量", "", _md_table(["项目", "数量"], _quality_rows(run))]
     if _on(config, "scoreStatus"):
-        lines += ["", "## 评分状态", "", status_table(run.metric_results)]
+        lines += ["", "## 评分状态", "", status_table([dim for dim in run.metric_results if keep(dim)])]
     if _on(config, "perDimension"):
-        lines += ["", "## 逐维度指标", "", numeric_table(run.metric_results)]
+        lines += ["", "## 逐维度指标", "", numeric_table([dim for dim in run.metric_results if keep(dim)])]
     if _on(config, "rubricConfig"):
         lines += ["", "## 评分配置", ""]
-        for dim in plan["dimensions"]:
+        for dim in [d for d in plan["dimensions"] if keep(d)]:
             lines += [f"### {dim['name']} (`{dim['id']}`)", "", f"方式：{methods[dim['method']]}；范围：`{json.dumps(dim['scope'], ensure_ascii=False)}`", ""]
             if dim.get("rubric"):
                 lines += [f"规则版本：{dim['rule_version']}；分数范围：{dim['min_score']}–{dim['max_score']}；通过阈值：{fmt_num(dim['pass_threshold'])}", "", dim["rubric"], ""]
@@ -119,7 +124,7 @@ def _combination_markdown(project: Project, run: EvalRun, plan: dict, config: di
                 continue
             lines += [f"## 分桶 · {field}", ""]
             for value in block["values"]:
-                lines += [f"### {value['value']}（{value['count']} 条）", "", status_table(value["dimensions"]), "", numeric_table(value["dimensions"]), ""]
+                lines += [f"### {value['value']}（{value['count']} 条）", "", status_table([dim for dim in value["dimensions"] if keep(dim)]), "", numeric_table([dim for dim in value["dimensions"] if keep(dim)]), ""]
     lines += ["逐样本状态、评分来源、版本及原因见导出包的 `candidate_samples.jsonl`。", ""]
     return "\n".join(lines)
 
@@ -270,6 +275,11 @@ def _run_markdown(project: Project, run: EvalRun, config: dict[str, Any] | None 
 
 
 def _combination_comparison_markdown(project: Project, comparison: dict[str, Any], candidate: EvalRun, baseline: EvalRun, config: dict[str, Any] | None = None) -> str:
+    allowed_dims = (config or {}).get("dimensions")
+
+    def keep_id(ident: str | None) -> bool:
+        return allowed_dims is None or ident is None or ident in allowed_dims
+
     gate = comparison.get("gate") or {}
     counts = comparison.get("counts") or {}
     changes = comparison.get("changes") or {}
@@ -303,7 +313,7 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
                   ["新增单元 / 样本（new）", counts.get("new", 0)],
                   ["移除单元 / 样本（removed）", counts.get("removed", 0)],
               ]), "", "## 逐维度指标对比", ""]
-    for dim in comparison.get("dimensions") or []:
+    for dim in [d for d in (comparison.get("dimensions") or []) if keep_id(d["id"])]:
         scope_note = "" if dim.get("in_baseline") and dim.get("in_candidate") else "（仅存在于单次运行，单元计入新增 / 移除清单）"
         lines += [f"### {dim['name']} (`{dim['id']}`){scope_note}", ""]
         rows = [
@@ -313,6 +323,7 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
         lines += [_md_table(["指标", "基线", "候选", "变化", "结论"], rows) if rows else "无可比较的指标。", ""]
 
     def cell_table(title: str, items: list[dict]) -> list[str]:
+        items = [item for item in items if keep_id(item.get("dimension_id"))]
         if not items:
             return [f"## {title}", "", "无。", ""]
         rows = []
@@ -328,7 +339,7 @@ def _combination_comparison_markdown(project: Project, comparison: dict[str, Any
     lines += ["## 输出变化清单（得分未回归 / 未提升）", ""]
     lines += [_md_table(["样本", "基线预测", "候选预测"], [[item["sample_id"], item.get("baseline_prediction"), item.get("candidate_prediction")] for item in changed]) if changed else "无。", ""]
     for title, key in (("新增单元 / 样本", "new"), ("移除单元 / 样本", "removed")):
-        items = changes.get(key) or []
+        items = [item for item in (changes.get(key) or []) if keep_id(item.get("dimension_id"))]
         rows = [
             [item["sample_id"], item.get("dimension_id") or "（整条样本）",
              item.get("candidate_status") or item.get("baseline_status") or "—",

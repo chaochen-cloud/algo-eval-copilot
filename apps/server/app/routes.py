@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import hashlib
+import io
 import json
 import re
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session as DbSession
@@ -41,6 +43,7 @@ from .eval.providers import (
 )
 from .eval.report import create_report_record, emit_report_created, stage_report_record
 from .eval.runner import execute_run
+from .eval.wide_table import build_table, xlsx_safe
 from .events import bus, emit
 from .models import (
     AgentProfile,
@@ -1165,6 +1168,47 @@ def get_run_samples(
     except OSError:
         rows = []
     return {"items": rows[offset : offset + limit], "total": len(rows), "limit": limit, "offset": offset}
+
+
+@router.get("/runs/{run_id}/wide-table/export")
+def export_wide_table(
+    run_id: str,
+    format: str = Query(default="csv", pattern="^(csv|xlsx)$"),
+    mode: str = Query(default="folded", pattern="^(folded|expanded)$"),
+    dimensions: str | None = None,
+    db: DbSession = Depends(get_db),
+):
+    run = _get_or_404(db, EvalRun, run_id, "评测运行")
+    if run.status != "completed" or not run.samples_path or not Path(run.samples_path).exists():
+        raise HTTPException(status_code=409, detail="运行未完成或样本文件不存在，无法导出宽表")
+    rows = read_jsonl(Path(run.samples_path))
+    plan = (run.summary or {}).get("combination")
+    dims = [d.strip() for d in dimensions.split(",") if d.strip()] if dimensions else None
+    try:
+        headers, table = build_table(rows, plan, mode, dims)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    filename = f"wide-table-{run_id}-{mode}.{format}"
+    if format == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(headers)
+        writer.writerows(table)
+        content = buf.getvalue().encode("utf-8-sig")
+        media = "text/csv; charset=utf-8"
+    else:
+        from openpyxl import Workbook
+
+        wb = Workbook(write_only=True)
+        ws = wb.create_sheet("wide_table")
+        ws.append(headers)
+        for row in table:
+            ws.append([xlsx_safe(cell) for cell in row])
+        out = io.BytesIO()
+        wb.save(out)
+        content = out.getvalue()
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return Response(content=content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @router.post("/runs/{run_id}/human-scores")
