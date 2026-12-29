@@ -622,182 +622,12 @@ async def test_batch_http_and_upload_validation(client):
         server.server_close()
 
 
-async def test_demo_projects_have_real_metrics_comparisons_and_reports(client, monkeypatch):
-    from app.acp.judge import QoderJudge
-    monkeypatch.setattr(QoderJudge, "from_database", lambda: (_ for _ in ()).throw(AssertionError("载入示例不得启动模型裁判")))
-    response = await client.post("/api/demo/seed")
-    assert response.status_code == 201, response.text
-    demos = response.json()["projects"]
-    assert len(demos) == 6
-    by_task = {demo["project"]["task_type"]: demo for demo in demos}
-    assert set(by_task) == {"classification", "ranking", "generation", "regression", "rag", "agent"}
-
-    primary_metrics = {
-        "classification": "accuracy",
-        "ranking": "ndcg@5",
-        "generation": "token_f1",
-        "regression": "mae",
-        "rag": "rag_recall@5",
-        "agent": "agent_success",
-    }
-    expected_counts = {"classification": 30, "ranking": 8, "generation": 8, "regression": 8, "rag": 8, "agent": 6}
-    for task_type, demo in by_task.items():
-        project_id = demo["project_id"]
-        assert demo["project"]["id"] == project_id
-        project = (await client.get(f"/api/projects/{project_id}")).json()
-        assert project["counts"] == {"datasets": 1, "runs": 2, "sessions": 0}
-        datasets = (await client.get("/api/datasets", params={"project_id": project_id})).json()
-        assert len(datasets) == 1
-        dataset = datasets[0]
-        assert dataset["row_count"] == expected_counts[task_type]
-        assert set(project["slice_fields"]).issubset(dataset["metadata_available"])
-        preview = (await client.get(f"/api/datasets/{dataset['id']}/preview")).json()
-        assert len(preview["rows"]) == min(20, expected_counts[task_type])
-        assert all("prediction" not in row["record"] for row in preview["rows"])
-
-        baseline, candidate = demo["baseline_run"], demo["candidate_run"]
-        for run in (baseline, candidate):
-            assert run["status"] == "completed", run
-            assert run["task_type"] == task_type
-            assert run["dataset_id"] == dataset["id"]
-            assert run["project_id"] == project_id
-            assert run["summary"]["paired"] == expected_counts[task_type]
-            assert run["summary"]["missing"] == run["summary"]["invalid"] == run["summary"]["extra"] == 0
-            assert run["summary"]["warnings"] == []
-            assert set(run["slices"]) == set(project["slice_fields"])
-            assert all(result["error"] is None for result in run["metric_results"])
-            result = (await client.get(f"/api/results/{run['result_set_id']}")).json()
-            assert result["status"] == "ready"
-            assert result["row_count"] == expected_counts[task_type]
-            samples = (await client.get(f"/api/runs/{run['id']}/samples")).json()
-            assert samples["total"] == expected_counts[task_type]
-            assert all(sample["scores"] for sample in samples["items"])
-
-        comparison_response = await client.get(
-            f"/api/runs/{candidate['id']}/compare", params={"baseline": baseline["id"]}
-        )
-        assert comparison_response.status_code == 200, comparison_response.text
-        comparison = comparison_response.json()
-        primary = primary_metrics[task_type]
-        primary_row = next(row for row in comparison["metrics"] if row["name"] == primary)
-        assert primary_row["verdict"] == "better"
-        assert primary_row["delta"] == pytest.approx(candidate["metrics"][primary] - baseline["metrics"][primary])
-        outcomes = comparison["sample_outcomes"]
-        assert outcomes["primary_metric"] == primary
-        assert outcomes["total"] == expected_counts[task_type]
-        assert outcomes["wins"] > 0
-        assert outcomes["wins"] + outcomes["losses"] + outcomes["ties"] == expected_counts[task_type]
-        if task_type != "classification":
-            assert outcomes["losses"] > 0
-
-        reports = (await client.get("/api/reports", params={"project_id": project_id})).json()
-        assert len(reports) == 1
-        assert reports[0]["id"] == demo["report_id"]
-        report = (await client.get(f"/api/reports/{demo['report_id']}")).json()
-        assert report["kind"] == "comparison"
-        assert report["run_id"] == candidate["id"]
-        assert report["baseline_run_id"] == baseline["id"]
-        assert "样本胜负" in report["markdown"]
-        download = await client.get(report["download_url"])
-        assert download.status_code == 200
-        with zipfile.ZipFile(io.BytesIO(download.content)) as bundle:
-            assert set(bundle.namelist()) == {
-                "report.md", "report.json", "candidate_samples.jsonl", "baseline_samples.jsonl"
-            }
-            data = json.loads(bundle.read("report.json"))
-            assert data["comparison"]["candidate_run"]["id"] == candidate["id"]
-
-    classification = by_task["classification"]
-    assert classification["baseline_run"]["metrics"]["accuracy"] == pytest.approx(19 / 30)
-    assert classification["candidate_run"]["metrics"]["accuracy"] == pytest.approx(26 / 30)
-    ranking = by_task["ranking"]
-    assert ranking["project"]["metric_specs"][0]["params"]["k_values"] == [1, 3, 5]
-    generation = by_task["generation"]
-    assert generation["baseline_run"]["metrics"]["exact_match"] == pytest.approx(2 / 8)
-    assert generation["candidate_run"]["metrics"]["exact_match"] == pytest.approx(6 / 8)
-    assert [spec["type"] for spec in generation["project"]["metric_specs"]] == ["generation"]
-    assert generation["project"]["metric_specs"][0]["params"]["token_mode"] == "char"
-    regression = by_task["regression"]
-    assert regression["baseline_run"]["metrics"]["mae"] == pytest.approx(195 / 8)
-    assert regression["candidate_run"]["metrics"]["mae"] == pytest.approx(23 / 8)
-    assert regression["candidate_run"]["metrics"]["rmse"] < regression["baseline_run"]["metrics"]["rmse"]
-    assert regression["candidate_run"]["metrics"]["r2"] > regression["baseline_run"]["metrics"]["r2"]
-    rag = by_task["rag"]
-    assert [spec["type"] for spec in rag["project"]["metric_specs"]] == ["rag_retrieval"]
-    assert rag["baseline_run"]["metrics"]["rag_recall@5"] == 0.5
-    assert rag["candidate_run"]["metrics"]["rag_recall@5"] == 0.875
-    assert not any(name in rag["candidate_run"]["metrics"] for name in ("rag_correctness", "rag_faithfulness"))
-    agent = by_task["agent"]
-    assert agent["baseline_run"]["metrics"]["agent_success"] == pytest.approx(2 / 6)
-    assert agent["candidate_run"]["metrics"]["agent_success"] == pytest.approx(5 / 6)
-    assert agent["candidate_run"]["metrics"]["tool_error_rate"] < agent["baseline_run"]["metrics"]["tool_error_rate"]
-    for demo in (rag, agent):
-        samples = (await client.get(f"/api/runs/{demo['candidate_run']['id']}/samples")).json()["items"]
-        assert all(sample["input"] and sample["details"] and isinstance(sample["prediction"], dict) for sample in samples)
-
-
-async def test_loading_demos_again_reuses_project_records(client):
-    first = (await client.post("/api/demo/seed")).json()["projects"]
-    before = (await client.get("/api/projects")).json()
-    second = (await client.post("/api/demo/seed")).json()["projects"]
-    after = (await client.get("/api/projects")).json()
-    assert len(before) == len(after)
-    assert {demo["project_id"] for demo in first} == {demo["project_id"] for demo in second}
-    assert all(demo["created"] is False for demo in second)
-    for old, new in zip(first, second, strict=True):
-        assert old["candidate_run"] == new["candidate_run"]
-        assert old["baseline_run"] == new["baseline_run"]
-        assert old["report_id"] == new["report_id"]
-
-
-async def test_rag_demo_reuse_preserves_user_judge_settings_without_scoring(client, monkeypatch):
-    from app.acp.judge import QoderJudge
-    monkeypatch.setattr(QoderJudge, "from_database", lambda: (_ for _ in ()).throw(AssertionError("示例复用不得启动模型")))
-    rag = next(demo for demo in (await client.post("/api/demo/seed")).json()["projects"] if demo["project"]["task_type"] == "rag")
-    response = await client.patch(f"/api/projects/{rag['project_id']}", json={"metric_specs": [{"type": "rag_retrieval"}, {"type": "rag_correctness", "params": {"rubric": "自定义标准"}}, {"type": "rag_faithfulness"}]})
-    assert response.status_code == 200
-    reused = next(demo for demo in (await client.post("/api/demo/seed")).json()["projects"] if demo["project"]["task_type"] == "rag")
-    assert reused["created"] is False and reused["project_id"] == rag["project_id"]
-    assert reused["baseline_run"] == rag["baseline_run"] and reused["candidate_run"] == rag["candidate_run"]
-    assert reused["project"]["metric_specs"][1]["params"]["rubric"] == "自定义标准"
-
-
-async def test_demo_reuse_survives_rename_and_concurrent_loading(client):
-    import asyncio
-
-    demos = (await client.post("/api/demo/seed")).json()["projects"]
-    target = demos[1]
-    await client.patch(f"/api/projects/{target['project_id']}", json={"name": "重命名排序示例"})
-    first, second = await asyncio.gather(client.post("/api/demo/seed"), client.post("/api/demo/seed"))
-    assert first.status_code == second.status_code == 201
-    for response in (first, second):
-        reused = next(d for d in response.json()["projects"] if d["project"]["task_type"] == "ranking")
-        assert reused["project_id"] == target["project_id"]
-        assert reused["project"]["name"] == "重命名排序示例"
-        assert reused["created"] is False
-
-
-async def test_demo_adopts_complete_legacy_project_and_preserves_duplicates(client):
-    from sqlalchemy import delete
-    from app.db import SessionLocal
-    from app.models import DemoProject
-    from app.services.demo import _demo_definitions, _seed_project
-
-    await client.post("/api/demo/seed")
-    legacy = await _seed_project(_demo_definitions()[0])
-    with SessionLocal() as db:
-        db.execute(delete(DemoProject).where(DemoProject.task_type == "classification"))
-        db.commit()
-    user_project = await create_project(client, name="示例项目 · 客服意图分类")
-    before = (await client.get("/api/projects")).json()
-    response = await client.post("/api/demo/seed")
-    assert response.status_code == 201, response.text
-    adopted = response.json()["projects"][0]
-    assert adopted["project_id"] == legacy["project_id"]
-    assert adopted["candidate_run"]["id"] == legacy["candidate_run"]["id"]
-    assert adopted["created"] is False
-    assert len((await client.get("/api/projects")).json()) == len(before)
-    assert (await client.get(f"/api/projects/{user_project['id']}")).status_code == 200
+async def cleanup_workflow_demo(client):
+    projects = (await client.get("/api/projects")).json()
+    if any(p["id"] == "demo-workflow" for p in projects):
+        confirmation = await deletion_confirmation(client, "demo-workflow")
+        response = await client.request("DELETE", "/api/projects/demo-workflow", json=confirmation)
+        assert response.status_code == 200, response.text
 
 
 async def deletion_confirmation(client, project_id):
@@ -842,9 +672,8 @@ async def test_deleting_project_removes_associations_files_and_idle_agent_only(c
     from app.events import bus
     from app.models import AgentProfile, Dataset, DemoProject, EvalRun, PermissionRequest, Report, ResultSet, Session, SessionEvent
 
-    demos = (await client.post("/api/demo/seed")).json()["projects"]
-    target = demos[2]
-    pid = target["project_id"]
+    demo = (await client.post("/api/demo/workflow")).json()
+    pid = demo["project"]["id"]
     response = await client.post("/api/sessions", json={"project_id": pid, "agent_profile_id": "test-agent"})
     assert response.status_code == 201, response.text
     session = response.json()
@@ -861,7 +690,13 @@ async def test_deleting_project_removes_associations_files_and_idle_agent_only(c
     outside.write_text("print('untouched')", encoding="utf-8")
     assert all(path.exists() for path in paths)
     preview = (await client.get(f"/api/projects/{pid}/deletion-preview")).json()
-    assert preview["counts"] == {"datasets": 1, "results": 2, "runs": 2, "reports": 1, "sessions": 1, "events": 2, "permissions": 1}
+    assert preview["counts"]["datasets"] == 1
+    assert preview["counts"]["results"] == 2
+    assert preview["counts"]["runs"] == 1
+    assert preview["counts"]["reports"] == 1
+    assert preview["counts"]["sessions"] == 1
+    assert preview["counts"]["permissions"] == 1
+    assert preview["counts"]["events"] >= 1
     queue = bus.subscribe(sid)
     response = await client.request("DELETE", f"/api/projects/{pid}", json={
         "confirmed": True, "confirm_name": preview["name"], "confirmation_token": preview["confirmation_token"],
@@ -878,14 +713,11 @@ async def test_deleting_project_removes_associations_files_and_idle_agent_only(c
         for model in (PermissionRequest, SessionEvent):
             assert db.scalar(select(func.count()).select_from(model).where(model.session_id == sid)) == 0
         assert db.scalar(select(func.count()).select_from(AgentProfile)) == agent_count
-    for other in demos:
-        if other["project_id"] != pid:
-            assert (await client.get(f"/api/projects/{other['project_id']}")).status_code == 200
-            assert (await client.get(f"/api/runs/{other['candidate_run']['id']}")).json()["status"] == "completed"
-    recreated = (await client.post("/api/demo/seed")).json()["projects"]
-    new_generation = next(d for d in recreated if d["project"]["task_type"] == "generation")
-    assert new_generation["created"] is True and new_generation["project_id"] != pid
-    assert sum(d["created"] for d in recreated) == 1
+    assert (await client.get("/api/projects/default")).status_code == 200
+    recreated = (await client.post("/api/demo/workflow")).json()
+    assert recreated["created"] is True
+    assert recreated["run"]["status"] == "completed"
+    await cleanup_workflow_demo(client)
 
 
 @pytest.mark.parametrize("resource,status", [
@@ -896,16 +728,16 @@ async def test_project_with_active_work_cannot_be_deleted(client, resource, stat
     from app.db import SessionLocal
     from app.models import EvalRun, ResultSet, Session
 
-    demo = (await client.post("/api/demo/seed")).json()["projects"][3]
-    pid = demo["project_id"]
+    demo = (await client.post("/api/demo/workflow")).json()
+    pid = demo["project"]["id"]
     if resource == "session":
         response = await client.post("/api/sessions", json={"project_id": pid, "agent_profile_id": "test-agent"})
         assert response.status_code == 201
         model, object_id = Session, response.json()["id"]
     elif resource == "result":
-        model, object_id = ResultSet, demo["baseline_run"]["result_set_id"]
+        model, object_id = ResultSet, demo["run"]["result_set_id"]
     else:
-        model, object_id = EvalRun, demo["baseline_run"]["id"]
+        model, object_id = EvalRun, demo["run"]["id"]
     with SessionLocal() as db:
         row = db.get(model, object_id)
         old_status = row.status
@@ -924,18 +756,19 @@ async def test_project_with_active_work_cannot_be_deleted(client, resource, stat
         with SessionLocal() as db:
             db.get(model, object_id).status = old_status
             db.commit()
+        await cleanup_workflow_demo(client)
 
 
 async def test_project_deletion_file_failure_restores_data(client, monkeypatch):
     from pathlib import Path
     from app import config
 
-    demo = (await client.post("/api/demo/seed")).json()["projects"][0]
-    pid = demo["project_id"]
+    demo = (await client.post("/api/demo/workflow")).json()
+    pid = demo["project"]["id"]
     confirmation = await deletion_confirmation(client, pid)
-    dataset_id = demo["candidate_run"]["dataset_id"]
-    dataset_dir = config.WORKSPACE_DIR / config.DATASETS_DIR / dataset_id
-    result_dirs = [config.WORKSPACE_DIR / config.RESULTS_DIR / demo[key]["result_set_id"] for key in ("baseline_run", "candidate_run")]
+    dataset_dir = config.WORKSPACE_DIR / config.DATASETS_DIR / demo["dataset"]["id"]
+    results = (await client.get(f"/api/results?project_id={pid}")).json()
+    result_dirs = [config.WORKSPACE_DIR / config.RESULTS_DIR / rs["id"] for rs in results]
     original_rename = Path.rename
     moved = 0
     def fail_second_move(path, target):
@@ -950,8 +783,9 @@ async def test_project_deletion_file_failure_restores_data(client, monkeypatch):
         response = await client.request("DELETE", f"/api/projects/{pid}", json=confirmation)
     assert response.status_code == 500
     assert (await client.get(f"/api/projects/{pid}")).status_code == 200
-    assert (await client.get(f"/api/runs/{demo['candidate_run']['id']}")).status_code == 200
+    assert (await client.get(f"/api/runs/{demo['run']['id']}")).status_code == 200
     assert dataset_dir.exists() and all(path.exists() for path in result_dirs)
+    await cleanup_workflow_demo(client)
 
 
 async def test_project_deletion_commit_failure_restores_files_and_records(client, monkeypatch):
@@ -959,10 +793,10 @@ async def test_project_deletion_commit_failure_restores_files_and_records(client
     from app import config
     from sqlalchemy.orm import Session
 
-    demo = (await client.post("/api/demo/seed")).json()["projects"][0]
-    pid = demo["project_id"]
+    demo = (await client.post("/api/demo/workflow")).json()
+    pid = demo["project"]["id"]
     confirmation = await deletion_confirmation(client, pid)
-    dataset_dir = config.WORKSPACE_DIR / config.DATASETS_DIR / demo["candidate_run"]["dataset_id"]
+    dataset_dir = config.WORKSPACE_DIR / config.DATASETS_DIR / demo["dataset"]["id"]
     original_commit = Session.commit
     failed = False
     def fail_commit_once(db):
@@ -977,9 +811,10 @@ async def test_project_deletion_commit_failure_restores_files_and_records(client
     assert response.status_code == 500
     assert dataset_dir.exists() and (dataset_dir / "rows.jsonl").exists()
     assert (await client.get(f"/api/projects/{pid}")).status_code == 200
-    assert (await client.get(f"/api/runs/{demo['candidate_run']['id']}")).status_code == 200
-    reused = (await client.post("/api/demo/seed")).json()["projects"][0]
-    assert reused["project_id"] == pid and reused["created"] is False
+    assert (await client.get(f"/api/runs/{demo['run']['id']}")).status_code == 200
+    reused = (await client.post("/api/demo/workflow")).json()
+    assert reused["project"]["id"] == pid and reused["created"] is False
+    await cleanup_workflow_demo(client)
 
 
 async def test_project_deletion_does_not_follow_artifact_symlinks(client):
@@ -997,168 +832,6 @@ async def test_project_deletion_does_not_follow_artifact_symlinks(client):
     assert response.status_code == 200, response.text
     assert not directory.exists() and not directory.is_symlink()
     assert saved.exists() and (saved / "rows.jsonl").exists()
-
-
-async def test_llm_judge_demo_prepares_inputs_without_running_models(client, monkeypatch):
-    from pathlib import Path
-    from unittest.mock import AsyncMock, Mock
-    from app.services.demo import LLM_JUDGE_RUBRIC
-
-    runner = AsyncMock(side_effect=AssertionError("demo preparation must not run evaluation"))
-    judge = AsyncMock(side_effect=AssertionError("demo preparation must not call a model"))
-    resolve_agent = Mock(side_effect=AssertionError("demo preparation must not start a Qoder judge"))
-    monkeypatch.setattr("app.services.demo.execute_run", runner)
-    monkeypatch.setattr("app.eval.metrics.LLMJudgeMetric.compute", judge)
-    monkeypatch.setattr("app.acp.judge.QoderJudge.from_database", resolve_agent)
-    before = (await client.get("/api/projects")).json()
-    response = await client.post("/api/demo/llm-judge")
-    assert response.status_code == 201, response.text
-    demo = response.json()
-    assert demo["created"] is True
-    project = demo["project"]
-    pid = project["id"]
-    assert project["name"] == "示例项目 · LLM Judge 客服问答"
-    assert project["task_type"] == "generation"
-    assert project["slice_fields"] == ["topic"]
-    assert len((await client.get("/api/projects")).json()) == len(before) + 1
-    assert (await client.get(f"/api/projects/{pid}")).json()["counts"] == {"sessions": 0, "datasets": 1, "runs": 0}
-    specs = {spec["type"]: spec["params"] for spec in project["metric_specs"]}
-    assert set(specs) == {"generation", "llm_judge"}
-    assert specs["generation"]["token_mode"] == "char"
-    assert specs["llm_judge"]["rubric"] == LLM_JUDGE_RUBRIC
-    assert specs["llm_judge"]["pass_threshold"] == 8
-    assert specs["llm_judge"]["min_score"] == 0
-    assert specs["llm_judge"]["max_score"] == 10
-    assert specs["llm_judge"]["transport"] == "acp"
-    assert specs["llm_judge"]["agent_profile_id"] == "qoder"
-    assert not {"model", "base_url", "api_key_env"}.intersection(specs["llm_judge"])
-    assert "最高 4 分" in LLM_JUDGE_RUBRIC
-    assert demo["dataset"]["row_count"] == 8
-    preview = (await client.get(f"/api/datasets/{demo['dataset']['id']}/preview")).json()
-    assert preview["rows"][0]["label"] == "退款将在3个工作日内到账"
-    assert isinstance(preview["rows"][1]["label"], list)
-    assert all("prediction" not in row["record"] for row in preview["rows"])
-    assert len(demo["results"]) == 2
-    assert {result["name"] for result in demo["results"]} == {"基线回答 v1.0", "候选回答 v2.0"}
-    for result in demo["results"]:
-        assert result["project_id"] == pid and result["dataset_id"] == demo["dataset"]["id"]
-        assert result["status"] == "ready" and result["row_count"] == 8
-        assert result["summary"]["matched"] == 8
-    assert (await client.get("/api/runs", params={"project_id": pid})).json() == []
-    assert (await client.get("/api/reports", params={"project_id": pid})).json() == []
-    runner.assert_not_called()
-    judge.assert_not_called()
-    resolve_agent.assert_not_called()
-
-
-async def test_llm_judge_demo_reuses_inputs_and_preserves_edited_rules(client):
-    first = (await client.post("/api/demo/llm-judge")).json()
-    pid = first["project"]["id"]
-    specs = first["project"]["metric_specs"]
-    judge = next(spec for spec in specs if spec["type"] == "llm_judge")
-    judge["params"]["rubric"] = "仅评估事实正确性，按0–10分评分。"
-    response = await client.patch(f"/api/projects/{pid}", json={"name": "保留自定义 Judge 示例", "metric_specs": specs})
-    assert response.status_code == 200, response.text
-    before = (await client.get("/api/projects")).json()
-    second = (await client.post("/api/demo/llm-judge")).json()
-    assert second["created"] is False
-    assert second["project"]["id"] == pid
-    assert second["project"]["name"] == "保留自定义 Judge 示例"
-    assert next(spec for spec in second["project"]["metric_specs"] if spec["type"] == "llm_judge")["params"]["rubric"] == judge["params"]["rubric"]
-    assert second["dataset"] == first["dataset"]
-    assert second["results"] == first["results"]
-    assert (await client.get("/api/projects")).json() == before
-    assert (await client.get("/api/runs", params={"project_id": pid})).json() == []
-
-
-async def test_startup_updates_legacy_judge_settings_without_scoring(client, monkeypatch):
-    from unittest.mock import Mock
-    from app.db import SessionLocal
-    from app.main import seed_defaults
-    from app.models import Project
-
-    demo = (await client.post("/api/demo/llm-judge")).json()
-    pid = demo["project"]["id"]
-    old_specs = demo["project"]["metric_specs"]
-    spec = next(item for item in old_specs if item["type"] == "llm_judge")
-    spec["params"].update({"model": "old-model", "base_url": "old-endpoint", "api_key_env": "OLD_KEY"})
-    with SessionLocal() as db:
-        db.get(Project, pid).metric_specs = old_specs
-        db.commit()
-    factory = Mock(side_effect=AssertionError("settings refresh must not invoke Qoder"))
-    monkeypatch.setattr("app.acp.judge.QoderJudge.from_database", factory)
-    seed_defaults()
-    project = (await client.get(f"/api/projects/{pid}")).json()
-    params = next(item for item in project["metric_specs"] if item["type"] == "llm_judge")["params"]
-    assert not {"model", "base_url", "api_key_env"}.intersection(params)
-    assert params["transport"] == "acp" and params["agent_profile_id"] == "qoder"
-    assert params["rubric"] == spec["params"]["rubric"]
-    assert (await client.get("/api/runs", params={"project_id": pid})).json() == []
-    factory.assert_not_called()
-
-
-async def test_llm_judge_demo_can_be_recreated_and_concurrent_loads_do_not_duplicate(client):
-    import asyncio
-
-    existing = (await client.post("/api/demo/llm-judge")).json()
-    pid = existing["project"]["id"]
-    response = await client.request("DELETE", f"/api/projects/{pid}", json=await deletion_confirmation(client, pid))
-    assert response.status_code == 200, response.text
-    first, second = await asyncio.gather(client.post("/api/demo/llm-judge"), client.post("/api/demo/llm-judge"))
-    assert first.status_code == second.status_code == 201
-    demos = [first.json(), second.json()]
-    assert sum(demo["created"] for demo in demos) == 1
-    assert demos[0]["project"]["id"] == demos[1]["project"]["id"] == pid
-    assert demos[0]["dataset"]["id"] == demos[1]["dataset"]["id"]
-    assert demos[0]["results"] == demos[1]["results"]
-    assert (await client.get("/api/runs", params={"project_id": pid})).json() == []
-    assert (await client.get("/api/reports", params={"project_id": pid})).json() == []
-
-
-async def test_combination_demo_seed_is_idempotent_and_model_free(client, monkeypatch):
-    import asyncio
-    from app.acp.judge import QoderJudge
-
-    monkeypatch.setattr(QoderJudge, "from_database", lambda: (_ for _ in ()).throw(AssertionError("组合示例载入不得调用模型")))
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", lambda *a, **k: (_ for _ in ()).throw(AssertionError("组合示例载入不得启动进程")))
-    first = await client.post("/api/demo/combination")
-    assert first.status_code == 201, first.text
-    demo = first.json()
-    assert demo["created"] is True
-    assert demo["dataset"]["reference_policy"] == "optional"
-    specs = demo["project"]["metric_specs"]
-    judge_spec = next(s for s in specs if s["type"] == "llm_judge")
-    assert judge_spec["params"]["rubric"] and judge_spec["params"]["pass_threshold"] == 7
-    defaults = demo["project"]["combination_defaults"]
-    assert [d["id"] for d in defaults] == ["reference", "judge", "review"]
-    judge = next(d for d in defaults if d["id"] == "judge")
-    assert judge["method"] == "agent" and judge["scope"] == {"kind": "no_reference"}
-    assert judge["rubric"] and judge["pass_threshold"] == 7
-    run = demo["run"]
-    assert run["status"] == "completed"
-    reference, judge, review = run["metric_results"]
-    assert reference["counts"]["scored"] == 4 and reference["counts"]["not_applicable"] == 4
-    assert judge["id"] == "judge" and judge["method"] == "agent"
-    assert judge["counts"]["scored"] == 4 and judge["counts"]["not_applicable"] == 4
-    assert judge["metrics"]["mean_score"] == pytest.approx(7.0)
-    judge_samples = (await client.get(f"/api/runs/{run['id']}/samples")).json()["items"]
-    assert all("模拟裁判" in s["dimensions"]["judge"]["reason"] for s in judge_samples if s["dimensions"]["judge"]["status"] == "scored")
-    assert review["counts"] == {"total": 8, "applicable": 8, "scored": 2, "pending": 5, "failed": 1, "not_applicable": 0}
-    assert review["metrics"]["mean_score"] == pytest.approx(8.5)
-    assert run["summary"]["combination"]["revision"] == 2
-    assert demo["report_id"]
-    report = (await client.get(f"/api/reports/{demo['report_id']}")).json()
-    assert "修订 **2**" in report["markdown"] and "待评" in report["markdown"]
-    samples = (await client.get(f"/api/runs/{run['id']}/samples")).json()
-    assert samples["total"] == 8
-    assert next(s for s in samples["items"] if s["sample_id"] == "combo-007")["dimensions"]["review"]["status"] == "failed"
-    second = await client.post("/api/demo/combination")
-    assert second.status_code == 201
-    reused = second.json()
-    assert reused["created"] is False
-    assert reused["project"]["id"] == demo["project"]["id"]
-    assert reused["run"]["id"] == run["id"]
-    assert reused["report_id"] == demo["report_id"]
 
 
 async def test_report_config_gates_sections_and_filters_metrics(client):

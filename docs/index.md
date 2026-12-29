@@ -8,8 +8,8 @@ hero:
   tagline: 从对齐样本、计算指标到对比基线和导出报告。你可以直接在工作台操作，也可以让本地 Agent 编排评测。
   actions:
     - theme: brand
-      text: 跑一次示例评测
-      link: /guide/getting-started#载入示例评测
+      text: 四阶段快速上手
+      link: /guide/getting-started#快速上手四阶段引导工作流
     - theme: alt
       text: 查阅评测指南
       link: /guide/evaluation

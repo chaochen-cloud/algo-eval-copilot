@@ -200,7 +200,12 @@ def _seed_workflow_generation(project_id: str, dataset_id: str) -> tuple[str, st
             ).order_by(AnnotationJob.created_at.asc())
         )
         if job is not None and job.revision:
-            return job.id, job.revisions[-1]["result_set_id"]
+            if db.get(ResultSet, job.revisions[-1]["result_set_id"]) is not None:
+                return job.id, job.revisions[-1]["result_set_id"]
+            # 项目删除后遗留的孤儿作业：派生集已不存在，重置后重新模拟，保持示例幂等。
+            db.delete(job)
+            db.flush()
+            job = None
         project = db.get(Project, project_id)
         dataset = db.get(Dataset, dataset_id)
         assert project is not None and dataset is not None
@@ -238,7 +243,12 @@ def _seed_workflow_judge(project_id: str, dataset_id: str, gen_rs_id: str) -> tu
             ).order_by(AnnotationJob.created_at.asc())
         )
         if job is not None and job.revision:
-            return job.id, job.revisions[-1]["result_set_id"]
+            if db.get(ResultSet, job.revisions[-1]["result_set_id"]) is not None:
+                return job.id, job.revisions[-1]["result_set_id"]
+            # 项目删除后遗留的孤儿作业：派生集已不存在，重置后重新模拟，保持示例幂等。
+            db.delete(job)
+            db.flush()
+            job = None
         project = db.get(Project, project_id)
         dataset = db.get(Dataset, dataset_id)
         assert project is not None and dataset is not None
