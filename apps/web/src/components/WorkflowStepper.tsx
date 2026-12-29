@@ -7,6 +7,7 @@ import SeedBrowser from "./SeedBrowser";
 import Stage2Panel from "./Stage2Panel";
 import Stage3Panel from "./Stage3Panel";
 import Stage4ConfigPanel from "./Stage4ConfigPanel";
+import WideTablePanel from "./WideTablePanel";
 import { ErrorBox, InfoBox, Spinner } from "./ui";
 
 const STAGES = [
@@ -145,6 +146,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
                 </div>
               </div>
               {stale[4] && <InfoBox>上游已变化（stale），建议重跑后重新生成报告。</InfoBox>}
+              <WideTablePanel run={runs.find((r) => r.id === workflow.stage3!.runId) ?? null} configDimensions={workflow.stage4?.reportConfig?.dimensions} />
               <Stage4ConfigPanel run={runs.find((r) => r.id === workflow.stage3!.runId) ?? null} initial={workflow.stage4?.reportConfig} onSave={wf.saveStage4Config} saving={busy === "save-stage4"} />
             </>
           ) : <InfoBox>请先在阶段 3 发起执行。</InfoBox>}

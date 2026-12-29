@@ -132,6 +132,8 @@ export const api = {
   run: (id: string) => request<EvalRun>(`/runs/${id}`),
   runSamples: (id: string, limit = 100, offset = 0) =>
     request<{ items: SampleRow[]; total: number; limit: number; offset: number }>(`/runs/${id}/samples${qs({ limit, offset })}`),
+  wideTableExportUrl: (runId: string, opts: { format: "csv" | "xlsx"; mode: "folded" | "expanded"; dimensions?: string[] | null }) =>
+    `/api/runs/${runId}/wide-table/export${qs({ format: opts.format, mode: opts.mode, dimensions: opts.dimensions?.join(",") })}`,
   importHumanScores: (id: string, file: File, expectedRevision: number) => {
     const form = new FormData();
     form.append("file", file);

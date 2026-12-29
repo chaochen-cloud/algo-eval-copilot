@@ -144,6 +144,7 @@ export interface ReportConfig {
   };
   metrics?: string[] | null;
   sliceFields?: string[] | null;
+  dimensions?: string[] | null;
   sampleLimit?: number;
 }
 

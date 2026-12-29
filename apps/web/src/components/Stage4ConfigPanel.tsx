@@ -42,10 +42,12 @@ export default function Stage4ConfigPanel({ run, initial, onSave, saving }: {
   });
   const [metrics, setMetrics] = useState<string[] | null>(initial?.metrics ?? null);
   const [sliceFields, setSliceFields] = useState<string[] | null>(initial?.sliceFields ?? null);
+  const [dimensions, setDimensions] = useState<string[] | null>(initial?.dimensions ?? null);
   const [sampleLimit, setSampleLimit] = useState<string>(initial?.sampleLimit != null ? String(initial.sampleLimit) : "20");
 
   const metricOptions = runMetricNames(run);
   const sliceOptions = Object.keys(run?.slices || {});
+  const dimensionOptions = run?.summary?.combination?.dimensions ?? [];
 
   const toggleSection = (key: string) => setSections((prev) => ({ ...prev, [key]: !prev[key] }));
   const toggleMetric = (name: string) => setMetrics((prev) => {
@@ -59,12 +61,19 @@ export default function Stage4ConfigPanel({ run, initial, onSave, saving }: {
     return next.length === sliceOptions.length ? null : next;
   });
 
+  const toggleDimension = (id: string) => setDimensions((prev) => {
+    const current = prev ?? dimensionOptions.map((d) => d.id);
+    const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+    return next.length === dimensionOptions.length ? null : next;
+  });
+
   const save = () => {
     const limit = Number(sampleLimit);
     const config: ReportConfig = {
       sections: Object.fromEntries(SECTION_LABELS.map(({ key }) => [key, sections[key] ?? true])),
       metrics,
       sliceFields,
+      dimensions,
       sampleLimit: Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 20,
     };
     void onSave(config);
@@ -76,6 +85,7 @@ export default function Stage4ConfigPanel({ run, initial, onSave, saving }: {
     setSections(base);
     setMetrics(null);
     setSliceFields(null);
+    setDimensions(null);
     setSampleLimit("20");
     void onSave(null);
   };
@@ -100,6 +110,17 @@ export default function Stage4ConfigPanel({ run, initial, onSave, saving }: {
               <button key={name} type="button" className={`select-chip ${(metrics ?? metricOptions).includes(name) ? "active" : ""}`} onClick={() => toggleMetric(name)} disabled={saving}>{metricLabel(name)}</button>
             ))}
           </div>
+        </div>
+      )}
+      {dimensionOptions.length > 0 && (
+        <div className="field">
+          <span className="field-label">评估列（维度）</span>
+          <div className="chip-select">
+            {dimensionOptions.map((dim) => (
+              <button key={dim.id} type="button" className={`select-chip ${(dimensions ?? dimensionOptions.map((d) => d.id)).includes(dim.id) ? "active" : ""}`} onClick={() => toggleDimension(dim.id)} disabled={saving}>{dim.name}</button>
+            ))}
+          </div>
+          <span className="field-hint">选中的维度写入报告的逐维板块与样本明细，并作为标注宽表预览 / 导出的默认评估列；全不选等同于全选。</span>
         </div>
       )}
       {sliceOptions.length > 0 && (
