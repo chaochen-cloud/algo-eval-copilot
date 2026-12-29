@@ -676,7 +676,7 @@ export function MetricFormFields({
               {value[key].enabled && <label className="field"><span className="field-label">{label}评分标准（Rubric）</span><textarea className="textarea" rows={2} value={value[key].rubric} onChange={(e) => patch(key, { rubric: e.target.value })} placeholder="留空使用该维度的默认标准" /></label>}
             </div>
           ))}
-          {!referenceOnly && <p className="field-hint">只有开始评测才调用裁判，每个启用的评分维度可能消耗 Qoder 额度；缺少参考答案或检索文本时不编造分数，不自动重发评分。</p>}
+          {!referenceOnly && <p className="field-hint">只有发起执行才调用裁判，每个启用的评分维度可能消耗 Qoder 额度；缺少参考答案或检索文本时不编造分数，不自动重发评分。</p>}
         </>
       )}
       {task === "agent" && (

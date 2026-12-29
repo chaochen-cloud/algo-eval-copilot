@@ -691,7 +691,7 @@ function BusinessTab({
         <div className="form-stack">
           {metricForm.llm_judge.enabled && (
             <InfoBox>
-              准备数据、编辑规则和保存配置不会调用 Agent。只有显式点击「开始评测」后才会启动本机 Qoder 的独立 ACP 裁判会话，可能消耗 Qoder 额度；请先在 Agent 页面确认 Qoder 配置与登录状态。
+              准备数据、编辑规则和保存配置不会调用 Agent。只有显式点击「发起执行」后才会启动本机 Qoder 的独立 ACP 裁判会话，可能消耗 Qoder 额度；请先在 Agent 页面确认 Qoder 配置与登录状态。
             </InfoBox>
           )}
           <label className="field">
@@ -717,7 +717,7 @@ function BusinessTab({
           <div className="field">
             <span className="field-label">默认指标</span>
             {taskType === "structured" ? (
-              <InfoBox>结构化任务没有参考指标插件。评测在「新建评测」中以组合评估进行，仅支持 Agent 规则评分与人工评分维度。</InfoBox>
+              <InfoBox>结构化任务没有参考指标插件。评测在引导工作流阶段 3 以组合评估进行，仅支持 Agent 规则评分与人工评分维度。</InfoBox>
             ) : (
               <MetricFormFields task={taskType} value={metricForm} onChange={setMetricForm} />
             )}
