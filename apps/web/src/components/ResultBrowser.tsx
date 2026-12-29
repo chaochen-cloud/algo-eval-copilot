@@ -9,9 +9,10 @@ const LIST_PAGE_SIZE = 8;
 const PREVIEW_PAGE_SIZE = 20;
 const PROVIDER_LABELS: Record<string, string> = { upload: "上传文件", command: "本机命令", http: "HTTP 接口", annotation: "标注派生", generation: "Agent 生成" };
 
-export default function ResultBrowser({ project, datasets, initialSelectedId, onSelect, disabled }: {
+export default function ResultBrowser({ project, datasets, currentDatasetId, initialSelectedId, onSelect, disabled }: {
   project: Project;
   datasets: Dataset[];
+  currentDatasetId?: string | null;
   initialSelectedId?: string | null;
   onSelect: (rs: ResultSet) => void;
   disabled?: boolean;
@@ -20,7 +21,7 @@ export default function ResultBrowser({ project, datasets, initialSelectedId, on
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [datasetId, setDatasetId] = useState("");
+  const [datasetId, setDatasetId] = useState(currentDatasetId || "");
   const [provider, setProvider] = useState("");
   const [listPage, setListPage] = useState(1);
   const [focusId, setFocusId] = useState(initialSelectedId || "");

@@ -212,7 +212,7 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
       </div>
 
       {dataTab === "history" && (
-        <ResultBrowser project={project} datasets={datasets ?? [dataset]} initialSelectedId={initial?.resultSetId} onSelect={pickExisting} disabled={busy} />
+        <ResultBrowser project={project} datasets={datasets ?? [dataset]} currentDatasetId={dataset.id} initialSelectedId={initial?.resultSetId} onSelect={pickExisting} disabled={busy} />
       )}
 
       {dataTab === "acquire" && (
