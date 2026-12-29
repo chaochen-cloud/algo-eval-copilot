@@ -48,6 +48,7 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
   const filtered = useMemo(() => {
     const text = query.trim().toLowerCase();
     return results.filter((result) =>
+      (result.provider_type === "upload" || result.provider_type === "http" || result.provider_type === "command") &&
       (!currentDatasetId || result.dataset_id === currentDatasetId) &&
       (!text || [result.name, result.id, result.provider_config.filename || "", datasetNames.get(result.dataset_id) || ""]
         .some((value) => String(value).toLowerCase().includes(text))),
@@ -104,14 +105,14 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
           {loading ? <Spinner size={14} /> : <RefreshCw size={14} />} 刷新
         </button>
       </div>
-      <div className="detail-note">当前种子数据集的历史结果集，含 failed / pending 记录；仅 ready 可选用。点击条目预览，再点「用作待评结果」。</div>
+      <div className="detail-note">当前种子数据集的获取类结果集（上传 / 接口 / 命令），含 failed / pending；仅 ready 可选用。评判 / 生成派生集不在此列，在阶段③维度来源中引用。</div>
       {listError && <ErrorBox>{listError}</ErrorBox>}
       {loading ? (
         <div className="loading-row"><Spinner size={16} /> 正在加载结果集…</div>
       ) : !filtered.length ? (
         <div className="empty-card">
           <Database size={20} />
-          <div><strong>{results.length ? "没有符合筛选条件的结果集" : "这个项目还没有结果集"}</strong><span>可在「获取结果集」tab 产出结果，或清除搜索条件。</span></div>
+          <div><strong>{results.length ? "没有符合搜索条件的获取类结果集" : "还没有获取类结果集"}</strong><span>可在「获取结果集」tab 上传 / 调用接口 / 本机命令产出，或清除搜索条件。</span></div>
         </div>
       ) : (
         <div className="result-history-layout">
@@ -141,6 +142,7 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
                 <div className="result-history-detail-head">
                   <div><strong>{focused.name}</strong><code>{focused.id}</code></div>
                   <div className="report-toolbar-actions">
+                    {(focused.provider_type === "annotation" || focused.provider_type === "generation") && <span className="mini-tag accent">派生集 · 当前绑定</span>}
                     <StatusPill status={focused.status} label={runStatusLabel(focused.status)} />
                     {!renaming && (
                       <button className="btn btn-outline btn-sm" onClick={() => { setRenaming(true); setRenameValue(focused.name); setRenameError(null); }}>
@@ -168,6 +170,9 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
                     </div>
                     {renameError && <ErrorBox>{renameError}</ErrorBox>}
                   </div>
+                )}
+                {(focused.provider_type === "annotation" || focused.provider_type === "generation") && (
+                  <div className="detail-note">该结果集来自评判 / 生成作业，不在获取历史列表中；如需替换，从左侧选用获取类结果集。</div>
                 )}
                 <dl className="result-history-metadata">
                   <div><dt>数据集</dt><dd>{preview?.dataset_name || datasetNames.get(focused.dataset_id) || focused.dataset_id}</dd></div>
