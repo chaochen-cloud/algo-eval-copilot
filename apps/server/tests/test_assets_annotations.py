@@ -21,44 +21,53 @@ from .test_api_flow import (
 )
 
 
-async def wait_asset(client, asset_id, timeout=15.0):
+async def wait_dataset(client, dataset_id, timeout=15.0):
     async def done():
-        data = (await client.get(f"/api/assets/{asset_id}")).json()
+        data = (await client.get(f"/api/datasets/{dataset_id}")).json()
         return data if data["status"] in ("ready", "failed") else None
 
     return await wait_until(done, timeout=timeout)
 
 
-CSV_ASSET = "sample_id,label,channel\na1,退款,web\na2,物流,app\na3,退款,web\n"
+CSV_SEED = "sample_id,label,channel\na1,退款,web\na2,物流,app\na3,退款,web\n"
 
 
-async def test_asset_upload_preview_create_and_from_asset(client):
-    project = await create_project(client, "classification", "资产引用")
-    preview = await client.post("/api/assets/preview", files={"file": ("raw.csv", CSV_ASSET.encode(), "text/csv")})
+async def test_dataset_upload_preview_mapping_and_run(client):
+    project = await create_project(client, "classification", "导入数据集")
+    preview = await client.post("/api/datasets/preview", files={"file": ("raw.csv", CSV_SEED.encode(), "text/csv")})
     assert preview.status_code == 200, preview.text
     body = preview.json()
     assert body["fields"] == ["sample_id", "label", "channel"] and body["row_count"] == 3 and body["format"] == "csv"
     assert len(body["sample_rows"]) == 3
 
     created = await client.post(
-        "/api/assets",
-        data={"name": "客服原始表", "field_mapping": json.dumps({"metadata_fields": ["channel"]})},
-        files={"file": ("raw.csv", CSV_ASSET.encode(), "text/csv")},
+        "/api/datasets",
+        data={"project_id": project["id"], "name": "客服导入表", "field_mapping": json.dumps({"metadata_fields": ["channel"]})},
+        files={"file": ("raw.csv", CSV_SEED.encode(), "text/csv")},
     )
     assert created.status_code == 201, created.text
-    asset = await wait_asset(client, created.json()["id"])
-    assert asset["status"] == "ready" and asset["row_count"] == 3 and asset["source_type"] == "upload"
-    assert (await client.get("/api/assets")).json()[0]["id"] == asset["id"]
-    rows = (await client.get(f"/api/assets/{asset['id']}/preview")).json()["rows"]
+    dataset = created.json()
+    assert dataset["status"] == "ready" and dataset["row_count"] == 3 and dataset["source_type"] == "upload"
+    assert dataset["source_config"] == {"filename": "raw.csv", "suffix": ".csv"}
+    assert dataset["field_mapping"]["sample_id_field"] == "sample_id" and dataset["field_mapping"]["metadata_fields"] == ["channel"]
+    assert dataset["metadata_available"] == ["channel"] and dataset["checksum"]
+    assert (await client.get(f"/api/datasets?project_id={project['id']}")).json()[0]["id"] == dataset["id"]
+    preview_body = (await client.get(f"/api/datasets/{dataset['id']}/preview")).json()
+    assert preview_body["total"] == 3 and preview_body["offset"] == 0
+    rows = preview_body["rows"]
     assert rows[0]["sample_id"] == "a1" and rows[0]["label"] == "退款" and rows[0]["record"]["channel"] == "web"
+    page = (await client.get(f"/api/datasets/{dataset['id']}/preview", params={"offset": 2, "limit": 2})).json()
+    assert page["offset"] == 2 and len(page["rows"]) == 1 and page["rows"][0]["sample_id"] == "a3"
 
-    referenced = await client.post("/api/datasets/from-asset", json={
-        "project_id": project["id"], "asset_id": asset["id"], "name": "引用数据集",
-        "reference_policy": "required", "metadata_fields": ["channel"],
-    })
-    assert referenced.status_code == 201, referenced.text
-    dataset = referenced.json()
-    assert dataset["asset_id"] == asset["id"] and dataset["row_count"] == 3 and dataset["metadata_available"] == ["channel"]
+    renamed = "id,answer,channel\nb1,退款,web\nb2,物流,app\n"
+    mapped = await client.post(
+        "/api/datasets",
+        data={"project_id": project["id"], "name": "映射覆盖", "field_mapping": json.dumps({"sample_id_field": "id", "label_field": "answer"})},
+        files={"file": ("renamed.csv", renamed.encode(), "text/csv")},
+    )
+    assert mapped.status_code == 201, mapped.text
+    mapped_dataset = mapped.json()
+    assert mapped_dataset["sample_id_field"] == "id" and mapped_dataset["label_field"] == "answer" and mapped_dataset["row_count"] == 2
 
     result = await upload_structured_result(client, project, dataset, [{"sample_id": sid, "prediction": label} for sid, label in (("a1", "退款"), ("a2", "物流"), ("a3", "退款"))])
     response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": result["id"], "metric_specs": [{"type": "classification"}], "slice_fields": ["channel"]})
@@ -66,7 +75,7 @@ async def test_asset_upload_preview_create_and_from_asset(client):
     assert run["status"] == "completed" and run["metrics"]["accuracy"] == 1.0
 
 
-async def test_asset_xlsx_import_and_from_asset(client):
+async def test_dataset_xlsx_upload(client):
     from openpyxl import Workbook
 
     workbook = Workbook()
@@ -78,20 +87,22 @@ async def test_asset_xlsx_import_and_from_asset(client):
     workbook.save(buffer)
     data = buffer.getvalue()
 
-    project = await create_project(client, "classification", "xlsx 资产")
-    preview = await client.post("/api/assets/preview", files={"file": ("raw.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+    project = await create_project(client, "classification", "xlsx 导入")
+    preview = await client.post("/api/datasets/preview", files={"file": ("raw.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
     assert preview.status_code == 200, preview.text
     assert preview.json()["format"] == "xlsx" and preview.json()["row_count"] == 2
-    created = await client.post("/api/assets", data={"name": "xlsx 表"}, files={"file": ("raw.xlsx", data, "application/octet-stream")})
+    created = await client.post(
+        "/api/datasets",
+        data={"project_id": project["id"], "name": "xlsx 表"},
+        files={"file": ("raw.xlsx", data, "application/octet-stream")},
+    )
     assert created.status_code == 201, created.text
-    asset = await wait_asset(client, created.json()["id"])
-    assert asset["status"] == "ready" and asset["format"] == "xlsx"
-    referenced = await client.post("/api/datasets/from-asset", json={"project_id": project["id"], "asset_id": asset["id"], "name": "xlsx 引用"})
-    assert referenced.status_code == 201, referenced.text
-    assert referenced.json()["row_count"] == 2
+    dataset = created.json()
+    assert dataset["status"] == "ready" and dataset["format"] == "xlsx" and dataset["row_count"] == 2
+    assert dataset["source_config"] == {"filename": "raw.xlsx", "suffix": ".xlsx"}
 
 
-async def test_asset_http_import_and_from_asset(client):
+async def test_dataset_http_import_async_and_preview_guard(client):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             body = json.dumps({"results": [{"sample_id": "h1", "label": "退款", "channel": "web"}, {"sample_id": "h2", "label": "物流", "channel": "app"}]}).encode()
@@ -108,17 +119,26 @@ async def test_asset_http_import_and_from_asset(client):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/rows"
     try:
-        project = await create_project(client, "classification", "http 资产")
-        preview = await client.post("/api/assets/preview", json={"source_config": {"url": url, "method": "GET"}})
+        project = await create_project(client, "classification", "http 导入")
+        preview = await client.post("/api/datasets/preview", json={"source_config": {"url": url, "method": "GET"}})
         assert preview.status_code == 200, preview.text
         assert preview.json()["row_count"] == 2
-        created = await client.post("/api/assets", json={"name": "http 表", "source_type": "http", "source_config": {"url": url, "method": "GET"}})
+        created = await client.post("/api/datasets/http", json={"project_id": project["id"], "name": "http 表", "source_config": {"url": url, "method": "GET"}})
         assert created.status_code == 201, created.text
-        asset = await wait_asset(client, created.json()["id"])
-        assert asset["status"] == "ready" and asset["source_type"] == "http" and asset["row_count"] == 2
-        referenced = await client.post("/api/datasets/from-asset", json={"project_id": project["id"], "asset_id": asset["id"], "name": "http 引用"})
-        assert referenced.status_code == 201, referenced.text
-        assert referenced.json()["asset_id"] == asset["id"]
+        snapshot = created.json()
+        assert snapshot["status"] in ("pending", "running", "ready") and snapshot["source_type"] == "http"
+        dataset = await wait_dataset(client, snapshot["id"])
+        assert dataset["status"] == "ready" and dataset["row_count"] == 2 and dataset["checksum"]
+        assert dataset["metadata_available"] == ["channel"]
+        rows = (await client.get(f"/api/datasets/{dataset['id']}/preview")).json()["rows"]
+        assert rows[0]["sample_id"] == "h1" and rows[0]["record"]["channel"] == "web"
+
+        bad = await client.post("/api/datasets/http", json={"project_id": project["id"], "name": "坏地址", "source_config": {"url": "http://127.0.0.1:1/rows", "method": "GET", "retries": 0, "timeout_seconds": 1}})
+        assert bad.status_code == 201, bad.text
+        failed = await wait_dataset(client, bad.json()["id"])
+        assert failed["status"] == "failed" and failed["error"]
+        guard = await client.get(f"/api/datasets/{failed['id']}/preview")
+        assert guard.status_code == 409
     finally:
         server.shutdown()
         server.server_close()

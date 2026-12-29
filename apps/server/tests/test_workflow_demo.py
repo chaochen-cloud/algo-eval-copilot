@@ -30,15 +30,16 @@ async def test_workflow_demo_seed_completes_all_four_stages_without_stale(client
     wf = project["workflow"]
     assert wf["version"] == 1 and wf["stage"] == 4
 
-    # Stage 1: ready upload asset + dataset referencing it, checksum lineage intact.
-    asset = demo["asset"]
+    # Stage 1: ready upload dataset carrying its own import provenance.
     dataset = demo["dataset"]
-    assert asset["source_type"] == "upload" and asset["status"] == "ready"
-    assert asset["row_count"] == 10
-    assert dataset["asset_id"] == asset["id"]
+    assert "asset" not in demo
+    assert dataset["source_type"] == "upload" and dataset["status"] == "ready"
+    assert dataset["row_count"] == 10
+    assert dataset["source_config"] == {"filename": "demo_workflow_rfq.jsonl", "suffix": ".jsonl"}
     assert dataset["reference_policy"] == "optional"
-    assert wf["assetId"] == asset["id"] and wf["datasetId"] == dataset["id"]
-    assert wf["datasetChecksum"] == dataset["checksum"] == asset["checksum"]
+    assert wf["datasetId"] == dataset["id"]
+    assert "assetId" not in wf
+    assert wf["datasetChecksum"] == dataset["checksum"]
 
     # Stage 2: model-free generate + judge jobs with simulated derived sets.
     gen_job, judge_job = demo["jobs"]
@@ -122,7 +123,6 @@ async def test_workflow_demo_reuse_is_idempotent(client, forbid_model):
     assert second["created"] is False
     assert second["project"]["id"] == first["project"]["id"]
     assert second["dataset"]["id"] == first["dataset"]["id"]
-    assert second["asset"]["id"] == first["asset"]["id"]
     assert second["run"]["id"] == first["run"]["id"]
     assert second["report_id"] == first["report_id"]
     assert second["project"]["workflow"] == first["project"]["workflow"]

@@ -158,12 +158,12 @@ async def test_workflow_patch_round_trip_merge_and_cap(client):
     project = await create_project(client, "generation", "workflow 存储")
     pid = project["id"]
     assert project["workflow"] == {}
-    response = await client.patch(f"/api/projects/{pid}", json={"workflow": {"version": 1, "stage": 2, "assetId": "ast_1"}})
+    response = await client.patch(f"/api/projects/{pid}", json={"workflow": {"version": 1, "stage": 2, "datasetChecksum": "abc"}})
     assert response.status_code == 200, response.text
-    assert response.json()["workflow"] == {"version": 1, "stage": 2, "assetId": "ast_1"}
+    assert response.json()["workflow"] == {"version": 1, "stage": 2, "datasetChecksum": "abc"}
     # 浅合并：保留旧键，覆盖同名键
     response = await client.patch(f"/api/projects/{pid}", json={"workflow": {"stage": 3, "datasetId": "ds_1"}})
-    assert response.json()["workflow"] == {"version": 1, "stage": 3, "assetId": "ast_1", "datasetId": "ds_1"}
+    assert response.json()["workflow"] == {"version": 1, "stage": 3, "datasetChecksum": "abc", "datasetId": "ds_1"}
     # 其他 PATCH 不影响 workflow
     response = await client.patch(f"/api/projects/{pid}", json={"name": "改名"})
     assert response.json()["workflow"]["stage"] == 3

@@ -43,24 +43,23 @@ uv run evalctl reports create --run <candidate_run_id> --baseline <baseline_run_
 - REST `POST /api/reports`（ReportCreate）支持可选 `config` 字段定制报告结构：`{"sections": {"basic": true, "quality": true, "metrics": true, "perClass": true, "confusion": true, "samples": true, "slices": true, "warnings": true, "scoreStatus": true, "perDimension": true, "rubricConfig": true, "gate": true}, "metrics": ["accuracy"], "sliceFields": ["channel"], "sampleLimit": 20}`。`sections` 中置 `false` 的板块不写入 markdown；`metrics` / `sliceFields` 为 `null` 或省略表示全部纳入；`sampleLimit` 限制结构化任务判定明细条数（默认 20）。`config` 为 `null` 或省略时生成包含全部板块的完整报告（现行为），配置会记入报告包 `report.json` 的 `meta.config`。CLI `reports create` 暂未提供 `--config` 参数，需要定制时走 REST 或工作流阶段 4 的报告结构配置。
 - 查看具体子命令的选项，例如 `uv run evalctl runs create --help`。
 
-## 数据资产与标注作业
+## 数据集导入与标注作业
 
-先导入评测种子（原始数据）为工作区级资产，再由项目引用；标注作业把 agent / human 评分落地为可复用的派生结果集。
+评测种子（原始数据）直接导入为项目数据集（工作区级资产层已移除）；标注作业把 agent / human 评分落地为可复用的派生结果集。
 
 ```bash
 cd apps/server
 # 预览字段（不落库）：本地表格或 HTTP
-uv run evalctl assets preview --file /path/to/raw.xlsx
-uv run evalctl assets preview --config '{"url":"http://127.0.0.1:9000/rows","method":"GET","response_field":"results"}'
-# 导入资产（csv/xlsx/json/jsonl 或 HTTP）
-uv run evalctl assets import-upload /path/to/raw.xlsx --name '原始询价表' \
+uv run evalctl datasets preview --file /path/to/raw.xlsx
+uv run evalctl datasets preview --config '{"url":"http://127.0.0.1:9000/rows","method":"GET","response_field":"results"}'
+# 上传导入项目数据集（csv/xlsx/json/jsonl，同步，按项目任务类型校验标注）
+uv run evalctl datasets upload /path/to/raw.xlsx --project <project_id> --name '询价数据集' \
   --field-mapping '{"sample_id_field":"id","label_field":"label","metadata_fields":["channel"]}'
-uv run evalctl assets import-http --name 'HTTP 表' --config @http.json
-uv run evalctl assets list
-uv run evalctl assets show <asset_id>
-# 项目引用资产生成数据集（此时做任务级标注校验）
-uv run evalctl datasets create-from-asset --asset <asset_id> --project <project_id> \
-  --name '询价数据集' --reference-policy optional --metadata-fields channel
+# HTTP 拉取导入（异步，默认等待就绪）
+uv run evalctl datasets import-http --project <project_id> --name 'HTTP 表' --config @http.json \
+  --reference-policy optional --metadata-fields channel
+uv run evalctl datasets list --project <project_id>
+uv run evalctl datasets show <dataset_id> --preview 5
 # 标注作业：agent 运行 / human 导入
 uv run evalctl annotations create --dataset <dataset_id> --name '清晰性标注' \
   --annotator-type agent --rubric '按清晰性 0–10 分' --source-result-set <预测结果集_id>
@@ -75,13 +74,13 @@ uv run evalctl annotations list --project <project_id>
 uv run evalctl annotations show <job_id>
 ```
 
-- `assets preview` 用 `--file`（本地表格）或 `--config`（http JSON / @文件）二选一；返回字段、前 20 行与行数。`import-upload` / `import-http` 默认等待就绪，`--no-wait` 立即返回。`--field-mapping` 接受 `{sample_id_field,label_field,metadata_fields}` JSON 或 @文件。
-- `datasets create-from-asset` 复制资产行为新数据集并置 `asset_id`；`--reference-policy` / `--metadata-fields` 语义同 `datasets upload`。`datasets upload` API/CLI 保留，但界面直传弹窗已移除，工作台统一走资产引用。
+- `datasets preview` 用 `--file`（本地表格）或 `--config`（http JSON / @文件）二选一；返回字段、前 20 行与行数。`--field-mapping` 接受 `{sample_id_field,label_field,metadata_fields}` JSON 或 @文件，映射键覆盖 `upload` 的同名扁平参数（`--sample-id-field` / `--label-field` / `--metadata-fields`）。
+- `datasets upload` 同步导入并做任务级标注校验，成功即 ready；`datasets import-http` 异步准备（pending → running → ready / failed），默认等待就绪，`--no-wait` 立即返回。`--reference-policy` / `--metadata-fields` 两个入口语义一致。数据集未就绪时 `GET /api/datasets/{id}/preview` 返回 409。
 - `annotations create` 的 `--source-result-set` 为 agent 标注提供待评预测上下文；`run` 仅适用于 agent 作业（默认等待就绪并打印新修订派生集 ID），`import` 仅适用于 human 作业。每次 run / import 产生新修订新派生集（`provider_type=annotation`，带 provenance），旧集不可变可读。
 - **标注作业双模式（`--mode`）**：`judge`（默认）评判标注，派生集 `provider_type=annotation`，值为 `{score,status,reason,reviewer}`，用作组合维度 `annotation_source`；`generate` 生产输出，必填 `--output-schema`（1–32 个字段，字段名以字母开头、类型限 string/number/integer/boolean/object/array/null），可选 `--rubric` 作为自定义任务/评分规则文本（拼入生成提示词，≤8000 字符；留空用通用指令），不接受 `--source-result-set`，派生集 `provider_type=generation`、值为符合 schema 的预测对象（`value_field=prediction`），provenance 含 `mode=generate` 与 `schema_sha256`，主要用作 `prediction_source`。generate 作业禁止 `import`（返回 400）。两种模式都只有显式 `run` 才调用本机 Qoder。
 - **多字段评分示例**：generate 配合 `--rubric` 可产多字段结构化评分（子维度分 + 总判定 + 风险标记 + 理由）。前端「标注作业」generate 模式提供「载入示例（多字段评分）」一键预填提示词全文与配套 schema（`clarity_score`/`completeness_score`/`accuracy_score`/`actionability_score`/`overall_verdict`/`risk_flags`/`reason`）；全流程示例项目预置了模拟多字段 judge 作业与 annotation 派生集、模拟 generate 作业与 generation 派生集（model-free），无 Qoder 时也可直接查看多字段输出。提示词全文见 `agent-scoring-prompt.md`。
 - 派生结果集 ID 用作组合维度的 `annotation_source`（agent 必需）或 `prediction_source` / `reference_source`；generation 集自然作为 `prediction_source` 提供待评预测。
-- **项目工作流血缘（`workflow`）**：`PATCH /api/projects/{id}` 接受 `workflow` JSON 对象，后端按浅合并存储（保留旧键、覆盖同名键，上限约 16KB），不新增端点；形状由前端写入（`{version,stage,assetId,datasetId,datasetChecksum,stage2,stage3,stage4,updatedAt}`），后端视为 opaque JSON。`stage2` 可含 `config`（HTTP 设置）与 `configFingerprint`/`appliedFingerprint`；`stage3` 可含 `metricSpecs`、`combination`、`sliceFields` 与同名字段指纹。指纹为配置的稳定 JSON 序列化：保存设置写 `configFingerprint`，成功执行写 `appliedFingerprint`，两者不同即该阶段及下游 stale（前端手动重跑，后端不调度）；历史 workflow 无指纹字段时不参与该比对。因后端仅浅合并顶层键，前端保存阶段设置时自行合并完整 `stage2`/`stage3` 对象。`projects show --json` 可读取 `workflow`。旧项目默认 `workflow={}`、旧标注作业默认 `mode=judge`，迁移仅新增可空/默认列。
+- **项目工作流血缘（`workflow`）**：`PATCH /api/projects/{id}` 接受 `workflow` JSON 对象，后端按浅合并存储（保留旧键、覆盖同名键，上限约 16KB），不新增端点；形状由前端写入（`{version,stage,datasetId,datasetChecksum,stage2,stage3,stage4,updatedAt}`），后端视为 opaque JSON。`stage2` 可含 `config`（HTTP 设置）与 `configFingerprint`/`appliedFingerprint`；`stage3` 可含 `metricSpecs`、`combination`、`sliceFields` 与同名字段指纹。指纹为配置的稳定 JSON 序列化：保存设置写 `configFingerprint`，成功执行写 `appliedFingerprint`，两者不同即该阶段及下游 stale（前端手动重跑，后端不调度）；历史 workflow 无指纹字段时不参与该比对。因后端仅浅合并顶层键，前端保存阶段设置时自行合并完整 `stage2`/`stage3` 对象。`projects show --json` 可读取 `workflow`。旧项目默认 `workflow={}`、旧标注作业默认 `mode=judge`；启动自迁移为 `datasets` 补齐来源 / 状态列，并在旧库存在 `data_assets` 表时回填溯源后删除该表（详见[评测指南的迁移与兼容](../guide/evaluation.md#迁移与兼容)）。
 
 ## 组合评估和人工评分
 
