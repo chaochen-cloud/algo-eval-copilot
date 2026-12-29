@@ -59,6 +59,7 @@ from .schemas import (
     AgentProfileUpdate,
     AnnotationJobCreate,
     DatasetCreateHttp,
+    DatasetUpdate,
     MessageCreate,
     ModeSet,
     PermissionDecision,
@@ -701,6 +702,18 @@ def list_datasets(project_id: str | None = None, db: DbSession = Depends(get_db)
 @router.get("/datasets/{dataset_id}")
 def get_dataset(dataset_id: str, db: DbSession = Depends(get_db)):
     return dataset_dict(_get_or_404(db, Dataset, dataset_id, "数据集"))
+
+
+@router.patch("/datasets/{dataset_id}")
+def update_dataset(dataset_id: str, payload: DatasetUpdate, db: DbSession = Depends(get_db)):
+    dataset = _get_or_404(db, Dataset, dataset_id, "数据集")
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data and data["name"] is not None:
+        if not str(data["name"]).strip():
+            raise HTTPException(status_code=400, detail="数据集名称不能为空")
+        dataset.name = str(data["name"]).strip()
+    db.commit()
+    return dataset_dict(dataset)
 
 
 @router.get("/datasets/{dataset_id}/preview")

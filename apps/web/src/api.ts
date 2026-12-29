@@ -88,6 +88,7 @@ export const api = {
   // datasets
   datasets: (projectId?: string) => request<Dataset[]>(`/datasets${qs({ project_id: projectId })}`),
   dataset: (id: string) => request<Dataset>(`/datasets/${id}`),
+  updateDataset: (id: string, payload: { name?: string }) => request<Dataset>(`/datasets/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   datasetPreview: (id: string, limit = 20, offset = 0) => request<DatasetPreview>(`/datasets/${id}/preview${qs({ limit, offset })}`),
   uploadDataset: (form: FormData) => request<Dataset>("/datasets", { method: "POST", body: form }),
   importDatasetHttp: (payload: { project_id: string; name: string; description?: string; source_config: Record<string, any>; field_mapping?: Record<string, any>; reference_policy?: "required" | "optional"; metadata_fields?: string[] }) =>

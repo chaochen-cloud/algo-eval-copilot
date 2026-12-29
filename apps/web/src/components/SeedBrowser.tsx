@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Database, RefreshCw, Search, Sprout } from "lucide-react";
+import { ChevronLeft, ChevronRight, Database, Pencil, RefreshCw, Search, Sprout } from "lucide-react";
 import { api } from "../api";
 import type { Dataset, DatasetPreview } from "../types";
 import { fmtDate, stringifyValue } from "../format";
@@ -19,6 +19,10 @@ export default function SeedBrowser({ datasets, currentDatasetId, onPickSeed, pi
   const [query, setQuery] = useState("");
   const [listPage, setListPage] = useState(1);
   const [focusId, setFocusId] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
 
   const [datasetPreview, setDatasetPreview] = useState<DatasetPreview | null>(null);
   const [datasetPreviewLoading, setDatasetPreviewLoading] = useState(false);
@@ -33,8 +37,8 @@ export default function SeedBrowser({ datasets, currentDatasetId, onPickSeed, pi
   const filtered = useMemo(() =>
     datasets
       .filter((d) => !text || [d.name, d.id].some((v) => String(v).toLowerCase().includes(text)))
-      .sort((a, b) => b.created_at.localeCompare(a.created_at)),
-    [datasets, text]);
+      .sort((a, b) => Number(b.id === currentDatasetId) - Number(a.id === currentDatasetId) || b.created_at.localeCompare(a.created_at)),
+    [datasets, text, currentDatasetId]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / LIST_PAGE_SIZE));
   const page = Math.min(listPage, totalPages);
@@ -42,8 +46,27 @@ export default function SeedBrowser({ datasets, currentDatasetId, onPickSeed, pi
 
   const focusedDataset = datasets.find((d) => d.id === focusId) || null;
 
+  const saveRename = async () => {
+    if (!focusedDataset) return;
+    const name = renameValue.trim();
+    if (!name) { setRenameError("名称不能为空"); return; }
+    setRenameBusy(true);
+    setRenameError(null);
+    try {
+      await api.updateDataset(focusedDataset.id, { name });
+      setRenaming(false);
+      await onRefresh();
+    } catch (err: any) {
+      setRenameError(err?.message || "重命名失败");
+    } finally {
+      setRenameBusy(false);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
+    setRenaming(false);
+    setRenameError(null);
     setDatasetPreview(null);
     setDatasetPreviewError(null);
     if (!focusedDataset || (focusedDataset.status && focusedDataset.status !== "ready")) {
@@ -83,7 +106,7 @@ export default function SeedBrowser({ datasets, currentDatasetId, onPickSeed, pi
       ) : (
         <div className="result-history-layout">
           <div className="result-history-list">
-            <div className="detail-note">共 {filtered.length} 条，按创建时间倒序。</div>
+            <div className="detail-note">共 {filtered.length} 条，当前种子置顶，其余按创建时间倒序。</div>
             {pageItems.map((dataset) => (
               <button
                 className={`result-history-item ${focusId === dataset.id ? "active" : ""}`}
@@ -109,8 +132,35 @@ export default function SeedBrowser({ datasets, currentDatasetId, onPickSeed, pi
               <>
                 <div className="result-history-detail-head">
                   <div><strong>{focusedDataset.name}</strong><code>{focusedDataset.id}</code></div>
-                  {currentDatasetId === focusedDataset.id && <span className="mini-tag accent">当前种子</span>}
+                  <div className="report-toolbar-actions">
+                    {currentDatasetId === focusedDataset.id && <span className="mini-tag accent">当前种子</span>}
+                    {!renaming && (
+                      <button className="btn btn-outline btn-sm" onClick={() => { setRenaming(true); setRenameValue(focusedDataset.name); setRenameError(null); }}>
+                        <Pencil size={13} /> 重命名
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {renaming && (
+                  <div className="form-stack">
+                    <div className="result-history-filters">
+                      <input
+                        className="input"
+                        aria-label="数据集名称"
+                        value={renameValue}
+                        maxLength={200}
+                        disabled={renameBusy}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter") void saveRename(); if (e.key === "Escape") setRenaming(false); }}
+                      />
+                      <button className="btn btn-primary btn-sm" disabled={renameBusy} onClick={() => void saveRename()}>
+                        {renameBusy ? <Spinner size={14} /> : null} 保存
+                      </button>
+                      <button className="btn btn-outline btn-sm" disabled={renameBusy} onClick={() => setRenaming(false)}>取消</button>
+                    </div>
+                    {renameError && <ErrorBox>{renameError}</ErrorBox>}
+                  </div>
+                )}
                 <dl className="result-history-metadata">
                   <div><dt>行数</dt><dd>{focusedDataset.row_count}</dd></div>
                   <div><dt>参考值策略</dt><dd>{focusedDataset.reference_policy === "optional" ? "允许缺少参考值" : "要求参考值"}</dd></div>

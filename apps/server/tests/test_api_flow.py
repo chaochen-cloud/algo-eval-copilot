@@ -224,6 +224,20 @@ async def upload_csv_dataset(client, project_id):
     return resp.json()
 
 
+async def test_dataset_rename(client):
+    project = await create_project(client)
+    dataset = await upload_csv_dataset(client, project["id"])
+    resp = await client.patch(f"/api/datasets/{dataset['id']}", json={"name": "  改名后的种子  "})
+    assert resp.status_code == 200, resp.text
+    renamed = resp.json()
+    assert renamed["name"] == "改名后的种子"
+    assert renamed["checksum"] == dataset["checksum"]
+    assert renamed["row_count"] == dataset["row_count"]
+    assert (await client.get(f"/api/datasets/{dataset['id']}")).json()["name"] == "改名后的种子"
+    assert (await client.patch(f"/api/datasets/{dataset['id']}", json={"name": "   "})).status_code == 400
+    assert (await client.patch("/api/datasets/ds_missing", json={"name": "x"})).status_code == 404
+
+
 async def upload_result(client, project_id, dataset_id, rows, name="预测结果"):
     body = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
     resp = await client.post(

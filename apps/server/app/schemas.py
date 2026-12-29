@@ -157,6 +157,10 @@ class DatasetCreateHttp(BaseModel):
     metadata_fields: list[str] | None = None
 
 
+class DatasetUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
 class AnnotationJobCreate(BaseModel):
     project_id: str
     dataset_id: str

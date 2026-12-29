@@ -16,7 +16,7 @@
 - **组合评估**：同一数据集按样本范围混合参考值比对、Agent 规则评分（引用标注派生集）和人工评分；每个维度可选 `prediction_source` / `reference_source` / `annotation_source` 指向不同结果集。允许缺少参考值，支持回填人工评分和导出修订报告。按维度展示，不合成总分；支持同数据集组合运行间的回归对比（regression / fix / changed_output / new / removed 清单）与「零回归 + 人工批准」晋升门禁。
 - **结构化对象（中等档）**：`structured` 任务接受对象 prediction；上传时可用对象字段映射把多列拼成对象，`elapsed` / `http_code` / `retries` 等列可并入样本 metadata 并用于分桶。评分复用组合评估的 Agent 规则 / 人工维度；不含规则 DSL 引擎、performance 维度或在线 OAuth2 / Confluence / Jira 集成。
 - **Agent 编排**：工作区注入 `evalctl` CLI 与 `AGENTS.md`，Agent 可查看配置、发起评测、对比和生成报告，事件自动写入会话时间线。
-- **单一全流程示例**：左栏「载入全流程示例」创建结构化 RFQ 项目，端到端覆盖四阶段引导工作流：评测种子数据集 → 模拟被测系统输出（演示）与模拟 judge 派生集 → 三维组合评估（参考比对与复核为人工维度，含部分模拟人工回填）→ 修订报告。打开即四阶段完成、阶段配置卡预填、无 stale；structured 没有确定性参考比对插件，参考比对按人工规则评分；全程不调用真实模型，重跑 agent 作业才调用 Qoder。再次载入复用同一项目与记录。
+- **单一全流程示例**：左栏「载入全流程示例」创建结构化 RFQ 项目，端到端覆盖四阶段引导工作流：评测种子数据集 → 模拟被测系统输出（演示）与模拟 judge 派生集 → 三维组合评估（参考比对与复核为人工维度，含部分模拟人工回填）→ 修订报告。打开即四阶段完成、各阶段配置预填、无 stale；structured 没有确定性参考比对插件，参考比对按人工规则评分；全程不调用真实模型，重跑 agent 作业才调用 Qoder。再次载入复用同一项目与记录。
 - **确认删除**：按项目 ID 选择删除对象，显示关联数据数量并要求输入完整项目名；运行中任务或过期确认会阻止删除。
 
 ## 帮助站
@@ -158,7 +158,7 @@ LLM Judge 复用 Agent 页面中的 Qoder 配置和本机 `qoder login` 登录�
 - **组合 per-source**：每个维度可选 `prediction_source` / `reference_source`（结果集 id，null=主结果集 / dataset label）与 `annotation_source`（标注派生集）。**Agent 规则维度必须带 `annotation_source`**——运行内 inline judge 已移除，旧 payload 返回 400 迁移错误；human 不带 source 时保持 pending + 运行级导入。来源 id 的存在 / ready / 同项目 / 同数据集 / provider_type 校验在创建运行时执行。
 - **迁移说明**：历史运行的 stored plan / samples 不改写、仍可读取与生成报告、参与对比；启动时 `BEGIN IMMEDIATE` + inspect 自迁移为 `datasets` 新增 `source_type` / `source_config` / `field_mapping` / `status` / `error` / `updated_at` 列，旧库存在 `data_assets` 表时按 `asset_id` 回填溯源后删除该表（`datasets.asset_id` 保留为不再使用的可空孤儿列）；checksum 语义不变。六类任务、structured 与晋升门禁行为不变。
 
-CLI：`evalctl datasets {preview,upload,import-http,list,show}`、`evalctl annotations {create,run,import,list,show}`。详见 [CLI 参考](docs/reference/cli.md) 与 [评测指南](docs/guide/evaluation.md)。本档后端已通过 206 项测试（含数据集 xlsx/HTTP 导入、字段映射覆盖、自迁移回填与幂等、标注修订、per-source、缺失标注、legacy 拒绝与旧运行可读）；前端已提供阶段 1 数据集导入面板（上传表格 / HTTP → 预览 → 字段映射 + 参考值策略）、数据集历史浏览器（搜索 / 预览 / 用作种子）、标注作业弹窗（agent rubric 编辑 / human 导入 / run 重跑修订）、组合表单逐维 prediction/reference/annotation 来源选择与「建标注作业」快捷、运行详情逐单元 provenance 展示。
+CLI：`evalctl datasets {preview,upload,import-http,list,show}`、`evalctl annotations {create,run,import,list,show}`。详见 [CLI 参考](docs/reference/cli.md) 与 [评测指南](docs/guide/evaluation.md)。本档后端已通过 207 项测试（含数据集 xlsx/HTTP 导入、字段映射覆盖、自迁移回填与幂等、标注修订、per-source、缺失标注、legacy 拒绝与旧运行可读）；前端已提供阶段 1 数据集导入面板（上传表格 / HTTP → 预览 → 字段映射 + 参考值策略）、数据集历史浏览器（搜索 / 预览 / 用作种子 / 重命名，当前种子置顶、其余按创建时间倒序）、标注作业弹窗（agent rubric 编辑 / human 导入 / run 重跑修订）、组合表单逐维 prediction/reference/annotation 来源选择与「建标注作业」快捷、运行详情逐单元 provenance 展示。
 
 ## ACP 接入
 
