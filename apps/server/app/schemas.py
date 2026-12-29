@@ -147,19 +147,12 @@ class PromotionDecision(BaseModel):
         return value
 
 
-class AssetCreateHttp(BaseModel):
+class DatasetCreateHttp(BaseModel):
+    project_id: str
     name: str = Field(min_length=1, max_length=200)
     description: str = ""
-    source_type: Literal["http"] = "http"
     source_config: dict[str, Any] = Field(default_factory=dict)
     field_mapping: dict[str, Any] = Field(default_factory=dict)
-
-
-class DatasetFromAsset(BaseModel):
-    project_id: str
-    asset_id: str
-    name: str = Field(min_length=1, max_length=200)
-    description: str = ""
     reference_policy: Literal["required", "optional"] = "required"
     metadata_fields: list[str] | None = None
 

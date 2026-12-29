@@ -26,7 +26,7 @@ from .eval.annotation import (
     validate_annotation_params,
     validate_generation_params,
 )
-from .eval.assets import materialize_asset, normalize_dataset_rows, parse_field_mapping
+from .eval.datasets import finalize_dataset_rows, materialize_dataset, normalize_dataset_rows, parse_field_mapping
 from .eval.combination import import_human_scores, normalize_combination, refresh_human_summaries
 from .eval.compare import build_comparison
 from .eval.metrics import MetricError, normalize_metric_specs, default_metric_specs
@@ -45,7 +45,6 @@ from .events import bus, emit
 from .models import (
     AgentProfile,
     AnnotationJob,
-    DataAsset,
     Dataset,
     EvalRun,
     PermissionRequest,
@@ -59,8 +58,7 @@ from .schemas import (
     AgentProfileCreate,
     AgentProfileUpdate,
     AnnotationJobCreate,
-    AssetCreateHttp,
-    DatasetFromAsset,
+    DatasetCreateHttp,
     MessageCreate,
     ModeSet,
     PermissionDecision,
@@ -78,7 +76,6 @@ from .schemas import (
 from .serializers import (
     agent_dict,
     annotation_job_dict,
-    asset_dict,
     dataset_dict,
     project_dict,
     report_dict,
@@ -579,10 +576,18 @@ async def upload_dataset(
     label_field: str = Form("label"),
     reference_policy: Literal["required", "optional"] = Form("required"),
     metadata_fields: str = Form(""),
+    field_mapping: str = Form(""),
     file: UploadFile = File(...),
     db: DbSession = Depends(get_db),
 ):
     project = _get_or_404(db, Project, project_id, "项目")
+    try:
+        mapping = parse_field_mapping(field_mapping)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    sample_id_field = str(mapping.get("sample_id_field", sample_id_field)).strip() or "sample_id"
+    label_field = str(mapping.get("label_field", label_field)).strip() or "label"
+    requested_meta = mapping.get("metadata_fields") or _parse_field_list(metadata_fields)
     raw_bytes = await file.read()
     filename = file.filename or "dataset.jsonl"
     try:
@@ -595,44 +600,94 @@ async def upload_dataset(
             raw_rows,
             sample_id_field=sample_id_field,
             label_field=label_field,
-            metadata_fields=_parse_field_list(metadata_fields),
+            metadata_fields=requested_meta,
             task_type=project.task_type,
             reference_policy=reference_policy,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    sample_id_field = sample_id_field.strip() or "sample_id"
-    label_field = label_field.strip() or "label"
 
     dataset_id = new_id("ds")
     work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.DATASETS_DIR / dataset_id)
     suffix = Path(filename).suffix.lower() or (".csv" if fmt == "csv" else ".jsonl")
-    raw_path = work_dir / f"source{suffix}"
-    raw_path.write_bytes(raw_bytes)
-    artifact = work_dir / "rows.jsonl"
-    write_jsonl(artifact, normalized)
+    (work_dir / f"source{suffix}").write_bytes(raw_bytes)
     checksum = hashlib.sha256(raw_bytes).hexdigest()
+    effective_mapping: dict[str, Any] = {"sample_id_field": sample_id_field, "label_field": label_field}
+    if requested_meta:
+        effective_mapping["metadata_fields"] = requested_meta
     dataset = Dataset(
         id=dataset_id,
         project_id=project.id,
         name=name.strip(),
         description=description,
         filename=filename,
-        format=fmt,
-        row_count=len(normalized),
+        source_type="upload",
+        source_config={"filename": filename, "suffix": suffix},
+        field_mapping=effective_mapping,
         sample_id_field=sample_id_field,
         label_field=label_field,
         reference_policy=reference_policy,
-        metadata_fields=meta_names,
-        metadata_available=meta_names,
-        fields=fields,
-        checksum=checksum,
-        artifact_path=str(artifact),
         created_at=now_utc(),
     )
+    finalize_dataset_rows(dataset, normalized, fields, meta_names, fmt=fmt, checksum=checksum, work_dir=work_dir)
     db.add(dataset)
     db.commit()
     return dataset_dict(dataset)
+
+
+@router.post("/datasets/http", status_code=201)
+async def create_dataset_http(payload: DatasetCreateHttp, db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, payload.project_id, "项目")
+    cfg = payload.source_config or {}
+    if not str(cfg.get("url") or "").strip():
+        raise HTTPException(status_code=400, detail="http 数据集必须配置 source_config.url")
+    try:
+        mapping = parse_field_mapping(payload.field_mapping)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if payload.metadata_fields:
+        mapping["metadata_fields"] = payload.metadata_fields
+    dataset = Dataset(
+        id=new_id("ds"), project_id=project.id, name=payload.name.strip(), description=payload.description,
+        source_type="http", source_config=cfg, field_mapping=mapping,
+        reference_policy=payload.reference_policy, status="pending",
+        created_at=now_utc(), updated_at=now_utc(),
+    )
+    db.add(dataset)
+    db.commit()
+    db.refresh(dataset)
+    snapshot = dataset_dict(dataset)
+    asyncio.create_task(materialize_dataset(dataset.id))
+    return snapshot
+
+
+@router.post("/datasets/preview")
+async def preview_dataset_source(request: Request):
+    content_type = request.headers.get("content-type", "")
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="预览需要上传文件或 http JSON 配置")
+        raw = await upload.read()
+        filename = getattr(upload, "filename", "") or "dataset.jsonl"
+        try:
+            rows, fmt = parse_tabular(raw, filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"数据集解析失败: {exc}")
+    else:
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="预览需要 multipart 文件或 JSON http 配置")
+        cfg = (payload or {}).get("source_config") or payload or {}
+        try:
+            rows = await fetch_http_rows(cfg)
+        except (ProviderError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        fmt = "jsonl"
+    fields = list(dict.fromkeys(key for row in rows for key in row))
+    return {"fields": fields, "sample_rows": rows[:20], "row_count": len(rows), "format": fmt}
 
 
 @router.get("/datasets")
@@ -649,191 +704,24 @@ def get_dataset(dataset_id: str, db: DbSession = Depends(get_db)):
 
 
 @router.get("/datasets/{dataset_id}/preview")
-def preview_dataset(dataset_id: str, limit: int = Query(default=20, ge=1, le=100), db: DbSession = Depends(get_db)):
-    dataset = _get_or_404(db, Dataset, dataset_id, "数据集")
-    try:
-        rows = read_jsonl(Path(dataset.artifact_path))[:limit]
-    except OSError:
-        rows = []
-    return {"dataset": dataset_dict(dataset), "rows": rows}
-
-
-# ---------------------------------------------------------------------------
-# Data assets (workspace-level raw imports) + project references
-# ---------------------------------------------------------------------------
-
-async def _read_asset_input(request: Request) -> tuple[str, dict[str, Any], dict[str, Any], bytes | None, str, str]:
-    """Returns (source_type, source_config, field_mapping, raw_bytes, filename, name/description handled by caller)."""
-    content_type = request.headers.get("content-type", "")
-    if content_type.startswith("multipart/form-data"):
-        form = await request.form()
-        upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
-            raise HTTPException(status_code=400, detail="上传资产需要文件字段 file")
-        raw = await upload.read()
-        filename = getattr(upload, "filename", "") or "asset.jsonl"
-        try:
-            mapping = parse_field_mapping(form.get("field_mapping") or "")
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        suffix = Path(filename).suffix.lower() or ".jsonl"
-        return "upload", {"filename": filename, "suffix": suffix}, mapping, raw, filename, str(form.get("name") or "").strip()
-    try:
-        payload = await request.json()
-    except ValueError:
-        raise HTTPException(status_code=400, detail="资产请求需要 multipart 文件或 JSON http 配置")
-    if not isinstance(payload, dict):
-        raise HTTPException(status_code=400, detail="资产 JSON 必须是对象")
-    cfg = payload.get("source_config") or {}
-    if not isinstance(cfg, dict) or not str(cfg.get("url") or "").strip():
-        raise HTTPException(status_code=400, detail="http 资产必须配置 source_config.url")
-    try:
-        mapping = parse_field_mapping(payload.get("field_mapping"))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    return "http", cfg, mapping, None, "", str(payload.get("name") or "").strip()
-
-
-@router.post("/assets/preview")
-async def preview_asset(request: Request):
-    content_type = request.headers.get("content-type", "")
-    if content_type.startswith("multipart/form-data"):
-        form = await request.form()
-        upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
-            raise HTTPException(status_code=400, detail="预览需要上传文件或 http JSON 配置")
-        raw = await upload.read()
-        filename = getattr(upload, "filename", "") or "asset.jsonl"
-        try:
-            rows, fmt = parse_tabular(raw, filename)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"资产解析失败: {exc}")
-    else:
-        try:
-            payload = await request.json()
-        except ValueError:
-            raise HTTPException(status_code=400, detail="预览需要 multipart 文件或 JSON http 配置")
-        cfg = (payload or {}).get("source_config") or payload or {}
-        try:
-            rows = await fetch_http_rows(cfg)
-        except (ProviderError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        fmt = "jsonl"
-    fields = list(dict.fromkeys(key for row in rows for key in row))
-    return {"fields": fields, "sample_rows": rows[:20], "row_count": len(rows), "format": fmt}
-
-
-@router.post("/assets", status_code=201)
-async def create_asset(request: Request, db: DbSession = Depends(get_db)):
-    source_type, cfg, mapping, raw, filename, name = await _read_asset_input(request)
-    if not name:
-        raise HTTPException(status_code=400, detail="资产名称不能为空")
-    description = ""
-    fmt = "jsonl"
-    checksum = ""
-    if source_type == "upload":
-        try:
-            _, fmt = parse_tabular(raw, filename)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"资产解析失败: {exc}")
-        checksum = hashlib.sha256(raw).hexdigest()
-        content_type = request.headers.get("content-type", "")
-        if content_type.startswith("multipart/form-data"):
-            form = await request.form()
-            description = str(form.get("description") or "")
-    else:
-        try:
-            payload = await request.json()
-            description = str(payload.get("description") or "")
-        except ValueError:
-            description = ""
-    asset = DataAsset(
-        id=new_id("ast"), name=name, description=description, source_type=source_type,
-        source_config=cfg, field_mapping=mapping, format=fmt, checksum=checksum,
-        status="pending", created_at=now_utc(), updated_at=now_utc(),
-    )
-    db.add(asset)
-    db.commit()
-    db.refresh(asset)
-    if source_type == "upload":
-        work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.ASSETS_DIR / asset.id)
-        (work_dir / f"source{cfg.get('suffix') or '.jsonl'}").write_bytes(raw)
-    snapshot = asset_dict(asset)
-    asyncio.create_task(materialize_asset(asset.id))
-    return snapshot
-
-
-@router.get("/assets")
-def list_assets(limit: int = Query(default=100, ge=1, le=300), db: DbSession = Depends(get_db)):
-    assets = db.scalars(select(DataAsset).order_by(DataAsset.created_at.desc()).limit(limit)).all()
-    return [asset_dict(a) for a in assets]
-
-
-@router.get("/assets/{asset_id}")
-def get_asset(asset_id: str, db: DbSession = Depends(get_db)):
-    return asset_dict(_get_or_404(db, DataAsset, asset_id, "数据资产"))
-
-
-@router.get("/assets/{asset_id}/preview")
-def preview_asset_rows(
-    asset_id: str,
+def preview_dataset(
+    dataset_id: str,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: DbSession = Depends(get_db),
 ):
-    asset = _get_or_404(db, DataAsset, asset_id, "数据资产")
-    if asset.status != "ready":
-        raise HTTPException(status_code=409, detail="数据资产尚未就绪，无法预览")
-    root = config.WORKSPACE_DIR.resolve() / config.ASSETS_DIR
-    directory = config.WORKSPACE_DIR / config.ASSETS_DIR / asset.id
-    if directory.resolve() != root / asset.id or directory.parent.resolve() != root:
-        raise HTTPException(status_code=409, detail="数据资产文件不在所属工作区内，拒绝读取")
+    dataset = _get_or_404(db, Dataset, dataset_id, "数据集")
+    if dataset.status != "ready":
+        raise HTTPException(status_code=409, detail="数据集尚未就绪，无法预览")
+    root = config.WORKSPACE_DIR.resolve() / config.DATASETS_DIR
+    directory = config.WORKSPACE_DIR / config.DATASETS_DIR / dataset.id
+    if directory.resolve() != root / dataset.id or directory.parent.resolve() != root:
+        raise HTTPException(status_code=409, detail="数据集文件不在所属工作区内，拒绝读取")
     try:
-        rows = read_jsonl(Path(asset.artifact_path))
+        rows = read_jsonl(Path(dataset.artifact_path))
     except OSError:
-        raise HTTPException(status_code=404, detail="数据资产文件不存在")
-    return {"asset": asset_dict(asset), "rows": rows[offset:offset + limit], "total": len(rows), "offset": offset, "limit": limit}
-
-
-@router.post("/datasets/from-asset", status_code=201)
-def create_dataset_from_asset(payload: DatasetFromAsset, db: DbSession = Depends(get_db)):
-    project = _get_or_404(db, Project, payload.project_id, "项目")
-    asset = _get_or_404(db, DataAsset, payload.asset_id, "数据资产")
-    if asset.status != "ready":
-        raise HTTPException(status_code=409, detail=f"数据资产尚未就绪（状态: {asset.status}）")
-    try:
-        records = [row["record"] for row in read_jsonl(Path(asset.artifact_path))]
-    except OSError:
-        raise HTTPException(status_code=409, detail="数据资产文件不存在")
-    mapping = asset.field_mapping or {}
-    sample_id_field = mapping.get("sample_id_field", "sample_id")
-    label_field = mapping.get("label_field", "label")
-    try:
-        normalized, fields, meta_names = normalize_dataset_rows(
-            records,
-            sample_id_field=sample_id_field,
-            label_field=label_field,
-            metadata_fields=payload.metadata_fields,
-            task_type=project.task_type,
-            reference_policy=payload.reference_policy,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    dataset_id = new_id("ds")
-    work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.DATASETS_DIR / dataset_id)
-    write_jsonl(work_dir / "source.jsonl", records)
-    artifact = work_dir / "rows.jsonl"
-    write_jsonl(artifact, normalized)
-    dataset = Dataset(
-        id=dataset_id, project_id=project.id, asset_id=asset.id, name=payload.name.strip(),
-        description=payload.description, filename=(asset.source_config or {}).get("filename") or asset.name,
-        format=asset.format, row_count=len(normalized), sample_id_field=sample_id_field, label_field=label_field,
-        reference_policy=payload.reference_policy, metadata_fields=meta_names, metadata_available=meta_names,
-        fields=fields, checksum=asset.checksum, artifact_path=str(artifact), created_at=now_utc(),
-    )
-    db.add(dataset)
-    db.commit()
-    return dataset_dict(dataset)
+        raise HTTPException(status_code=404, detail="数据集文件不存在")
+    return {"dataset": dataset_dict(dataset), "rows": rows[offset:offset + limit], "total": len(rows), "offset": offset, "limit": limit}
 
 
 # ---------------------------------------------------------------------------

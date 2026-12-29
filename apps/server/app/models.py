@@ -94,26 +94,6 @@ class PermissionRequest(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class DataAsset(Base):
-    __tablename__ = "data_assets"
-
-    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ast"))
-    name: Mapped[str] = mapped_column(String(200))
-    description: Mapped[str] = mapped_column(Text, default="")
-    source_type: Mapped[str] = mapped_column(String(16), default="upload")
-    source_config: Mapped[dict] = mapped_column(JSON, default=dict)
-    field_mapping: Mapped[dict] = mapped_column(JSON, default=dict)
-    fields: Mapped[list] = mapped_column(JSON, default=list)
-    row_count: Mapped[int] = mapped_column(Integer, default=0)
-    format: Mapped[str] = mapped_column(String(16), default="jsonl")
-    checksum: Mapped[str] = mapped_column(String(64), default="")
-    status: Mapped[str] = mapped_column(String(24), default="pending")
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    artifact_path: Mapped[str] = mapped_column(String(500), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
-
-
 class AnnotationJob(Base):
     __tablename__ = "annotation_jobs"
 
@@ -145,10 +125,14 @@ class Dataset(Base):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ds"))
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    # legacy migrated: orphan column from the removed workspace asset layer; unused.
     asset_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     filename: Mapped[str] = mapped_column(String(260), default="")
+    source_type: Mapped[str] = mapped_column(String(16), default="upload", server_default="upload")
+    source_config: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    field_mapping: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     format: Mapped[str] = mapped_column(String(16), default="jsonl")
     row_count: Mapped[int] = mapped_column(Integer, default=0)
     sample_id_field: Mapped[str] = mapped_column(String(80), default="sample_id")
@@ -158,8 +142,11 @@ class Dataset(Base):
     fields: Mapped[list] = mapped_column(JSON, default=list)
     metadata_available: Mapped[list] = mapped_column(JSON, default=list)
     checksum: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(24), default="ready", server_default="ready")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     artifact_path: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
 
 
 class ResultSet(Base):

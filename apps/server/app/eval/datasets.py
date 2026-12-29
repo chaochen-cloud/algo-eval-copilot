@@ -8,7 +8,7 @@ from typing import Any
 from .. import config
 from ..db import SessionLocal
 from ..events import emit
-from ..models import DataAsset
+from ..models import Dataset, Project
 from ..utils import now_utc, write_jsonl
 from .combination import finite_json, missing_reference, reference_error
 from .metrics import validate_evaluation_label
@@ -26,7 +26,7 @@ def normalize_dataset_rows(
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """Normalize raw tabular rows to {sample_id,label,metadata,record}.
 
-    task_type=None skips task-level label validation (asset stage); labels are
+    task_type=None skips task-level label validation (preview stage); labels are
     then optional. Raises ValueError with the same messages as dataset upload.
     Returns (normalized, fields, meta_names).
     """
@@ -116,23 +116,64 @@ def parse_field_mapping(raw: Any) -> dict[str, Any]:
     return mapping
 
 
-async def materialize_asset(asset_id: str) -> None:
+def finalize_dataset_rows(
+    dataset: Dataset,
+    normalized: list[dict[str, Any]],
+    fields: list[str],
+    meta_names: list[str],
+    *,
+    fmt: str,
+    checksum: str,
+    work_dir: Path,
+) -> None:
+    """Shared write path for sync upload and async materialization."""
+    artifact = work_dir / "rows.jsonl"
+    write_jsonl(artifact, normalized)
+    dataset.artifact_path = str(artifact)
+    dataset.row_count = len(normalized)
+    dataset.fields = fields
+    dataset.metadata_fields = meta_names
+    dataset.metadata_available = meta_names
+    dataset.format = fmt
+    dataset.checksum = checksum
+    dataset.status = "ready"
+    dataset.error = None
+    dataset.updated_at = now_utc()
+
+
+async def materialize_dataset(dataset_id: str) -> None:
     with SessionLocal() as db:
-        asset = db.get(DataAsset, asset_id)
-        if asset is None:
+        dataset = db.get(Dataset, dataset_id)
+        if dataset is None:
             return
-        asset.status = "running"
-        asset.error = None
-        asset.updated_at = now_utc()
+        project = db.get(Project, dataset.project_id)
+        if project is None:
+            dataset.status = "failed"
+            dataset.error = "关联的项目不存在"
+            dataset.updated_at = now_utc()
+            db.commit()
+            await emit(None, "dataset.status", {
+                "dataset_id": dataset.id, "project_id": dataset.project_id, "name": dataset.name,
+                "status": dataset.status, "row_count": dataset.row_count, "error": dataset.error,
+            })
+            return
+        dataset.status = "running"
+        dataset.error = None
+        dataset.updated_at = now_utc()
         db.commit()
-        source_type = asset.source_type
-        cfg = dict(asset.source_config or {})
-        mapping = dict(asset.field_mapping or {})
-    work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.ASSETS_DIR / asset_id)
+        task_type = project.task_type
+        reference_policy = dataset.reference_policy
+        source_type = dataset.source_type
+        cfg = dict(dataset.source_config or {})
+        mapping = dict(dataset.field_mapping or {})
+    work_dir = config.ensure_dir(config.WORKSPACE_DIR / config.DATASETS_DIR / dataset_id)
+    sample_id_field = str(mapping.get("sample_id_field") or "sample_id")
+    label_field = str(mapping.get("label_field") or "label")
 
     error: str | None = None
     normalized: list[dict[str, Any]] = []
     fields: list[str] = []
+    meta_names: list[str] = []
     fmt = "jsonl"
     checksum = ""
     try:
@@ -145,38 +186,34 @@ async def materialize_asset(asset_id: str) -> None:
             raw_rows = await fetch_http_rows(cfg)
             fmt = "jsonl"
             checksum = hashlib.sha256(json.dumps(raw_rows, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+            write_jsonl(work_dir / "source.jsonl", raw_rows)
         else:
-            raise ProviderError(f"不支持的资产来源类型: {source_type}")
-        normalized, fields, _ = normalize_dataset_rows(
+            raise ProviderError(f"不支持的数据集来源类型: {source_type}")
+        normalized, fields, meta_names = normalize_dataset_rows(
             raw_rows,
-            sample_id_field=mapping.get("sample_id_field", "sample_id"),
-            label_field=mapping.get("label_field", "label"),
+            sample_id_field=sample_id_field,
+            label_field=label_field,
             metadata_fields=mapping.get("metadata_fields"),
-            task_type=None,
+            task_type=task_type,
+            reference_policy=reference_policy,
         )
     except Exception as exc:
         error = str(exc) or exc.__class__.__name__
 
     with SessionLocal() as db:
-        asset = db.get(DataAsset, asset_id)
-        if asset is None:
+        dataset = db.get(Dataset, dataset_id)
+        if dataset is None:
             return
         if error:
-            asset.status = "failed"
-            asset.error = error
+            dataset.status = "failed"
+            dataset.error = error
+            dataset.updated_at = now_utc()
         else:
-            artifact = work_dir / "rows.jsonl"
-            write_jsonl(artifact, normalized)
-            asset.artifact_path = str(artifact)
-            asset.row_count = len(normalized)
-            asset.fields = fields
-            asset.format = fmt
-            asset.checksum = checksum
-            asset.status = "ready"
-            asset.error = None
-        asset.updated_at = now_utc()
+            dataset.sample_id_field = sample_id_field.strip() or "sample_id"
+            dataset.label_field = label_field.strip() or "label"
+            finalize_dataset_rows(dataset, normalized, fields, meta_names, fmt=fmt, checksum=checksum, work_dir=work_dir)
         db.commit()
-        await emit(None, "data_asset.status", {
-            "asset_id": asset.id, "name": asset.name, "status": asset.status,
-            "row_count": asset.row_count, "error": asset.error,
+        await emit(None, "dataset.status", {
+            "dataset_id": dataset.id, "project_id": dataset.project_id, "name": dataset.name,
+            "status": dataset.status, "row_count": dataset.row_count, "error": dataset.error,
         })

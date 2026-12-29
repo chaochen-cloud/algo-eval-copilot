@@ -344,63 +344,14 @@ def cmd_projects(args: argparse.Namespace) -> int:
     return 0
 
 
-def _wait_asset(asset_id: str, timeout: float = 300.0) -> dict[str, Any]:
-    import time
-
+def _wait_dataset(dataset_id: str, timeout: float = 300.0) -> dict[str, Any]:
     deadline = time.time() + timeout
     while time.time() < deadline:
-        asset = _request("GET", f"/api/assets/{asset_id}")
-        if asset["status"] in ("ready", "failed"):
-            return asset
+        dataset = _request("GET", f"/api/datasets/{dataset_id}")
+        if dataset["status"] in ("ready", "failed"):
+            return dataset
         time.sleep(0.5)
-    raise CliError(f"数据资产准备超时: {asset_id}")
-
-
-def cmd_assets(args: argparse.Namespace) -> int:
-    if args.assets_cmd == "list":
-        assets = _request("GET", "/api/assets")
-        if args.json:
-            _print_json(assets)
-        else:
-            for a in assets:
-                print(f"{a['id']}  {a['name']}  status={a['status']}  source={a['source_type']}  rows={a['row_count']}  format={a['format']}")
-        return 0
-    if args.assets_cmd == "show":
-        _print_json(_request("GET", f"/api/assets/{args.asset_id}"))
-        return 0
-    if args.assets_cmd == "preview":
-        if args.file:
-            file_path = Path(args.file).expanduser()
-            if not file_path.is_file():
-                raise CliError(f"文件不存在: {file_path}")
-            preview = _multipart_post("/api/assets/preview", {}, file_path)
-        else:
-            config = _load_json_arg(args.config, "assets preview --config")
-            preview = _request("POST", "/api/assets/preview", payload={"source_config": config})
-        _print_json(preview)
-        return 0
-    if args.assets_cmd == "import-upload":
-        file_path = Path(args.file).expanduser()
-        if not file_path.is_file():
-            raise CliError(f"文件不存在: {file_path}")
-        fields = {"name": args.name, "description": args.description or ""}
-        if args.field_mapping:
-            fields["field_mapping"] = json.dumps(_load_json_arg(args.field_mapping, "assets --field-mapping"), ensure_ascii=False)
-        asset = _multipart_post("/api/assets", fields, file_path)
-    else:  # import-http
-        config = _load_json_arg(args.config, "assets import-http --config")
-        payload = {"name": args.name, "description": args.description or "", "source_type": "http", "source_config": config}
-        if args.field_mapping:
-            payload["field_mapping"] = _load_json_arg(args.field_mapping, "assets --field-mapping")
-        asset = _request("POST", "/api/assets", payload=payload)
-    print(f"已创建数据资产: {asset['id']}  {asset['name']}  status={asset['status']}")
-    if args.no_wait:
-        return 0
-    asset = _wait_asset(asset["id"])
-    if asset["status"] != "ready":
-        raise CliError(f"数据资产准备失败: {asset.get('error')}")
-    print(f"数据资产就绪: {asset['id']}  rows={asset['row_count']}  fields={', '.join(asset['fields'])}")
-    return 0
+    raise CliError(f"数据集准备超时: {dataset_id}")
 
 
 def cmd_annotations(args: argparse.Namespace) -> int:
@@ -491,18 +442,38 @@ def cmd_datasets(args: argparse.Namespace) -> int:
             for row in dataset.get("preview_rows", []):
                 print(json.dumps(row.get("record", row), ensure_ascii=False))
         return 0
-    if args.datasets_cmd == "create-from-asset":
+    if args.datasets_cmd == "preview":
+        if args.file:
+            file_path = Path(args.file).expanduser()
+            if not file_path.is_file():
+                raise CliError(f"文件不存在: {file_path}")
+            preview = _multipart_post("/api/datasets/preview", {}, file_path)
+        else:
+            config = _load_json_arg(args.config, "datasets preview --config")
+            preview = _request("POST", "/api/datasets/preview", payload={"source_config": config})
+        _print_json(preview)
+        return 0
+    if args.datasets_cmd == "import-http":
         project = args.project or _env_project()
         if not project:
-            raise CliError("从资产创建数据集需要 --project 或环境变量 EVAL_PROJECT_ID")
+            raise CliError("HTTP 导入数据集需要 --project 或环境变量 EVAL_PROJECT_ID")
+        config = _load_json_arg(args.config, "datasets import-http --config")
         payload = {
-            "project_id": project, "asset_id": args.asset, "name": args.name,
-            "description": args.description or "", "reference_policy": args.reference_policy,
+            "project_id": project, "name": args.name, "description": args.description or "",
+            "source_config": config, "reference_policy": args.reference_policy,
         }
+        if args.field_mapping:
+            payload["field_mapping"] = _load_json_arg(args.field_mapping, "datasets --field-mapping")
         if args.metadata_fields:
             payload["metadata_fields"] = [f.strip() for f in args.metadata_fields.split(",") if f.strip()]
-        dataset = _request("POST", "/api/datasets/from-asset", payload=payload)
-        print(f"已从资产创建数据集: {dataset['id']}  {dataset['name']}  rows={dataset['row_count']}  asset={dataset['asset_id']}")
+        dataset = _request("POST", "/api/datasets/http", payload=payload)
+        print(f"已创建数据集: {dataset['id']}  {dataset['name']}  status={dataset['status']}")
+        if args.no_wait:
+            return 0
+        dataset = _wait_dataset(dataset["id"])
+        if dataset["status"] != "ready":
+            raise CliError(f"数据集准备失败: {dataset.get('error')}")
+        print(f"数据集就绪: {dataset['id']}  rows={dataset['row_count']}  fields={', '.join(dataset['fields'])}")
         if args.json:
             _print_json(dataset)
         return 0
@@ -513,19 +484,18 @@ def cmd_datasets(args: argparse.Namespace) -> int:
     project = args.project or _env_project()
     if not project:
         raise CliError("上传数据集需要 --project 或环境变量 EVAL_PROJECT_ID")
-    dataset = _multipart_post(
-        "/api/datasets",
-        {
-            "project_id": project,
-            "name": args.name,
-            "description": args.description or "",
-            "sample_id_field": args.sample_id_field,
-            "label_field": args.label_field,
-            "reference_policy": args.reference_policy,
-            "metadata_fields": args.metadata_fields or "",
-        },
-        file_path,
-    )
+    fields = {
+        "project_id": project,
+        "name": args.name,
+        "description": args.description or "",
+        "sample_id_field": args.sample_id_field,
+        "label_field": args.label_field,
+        "reference_policy": args.reference_policy,
+        "metadata_fields": args.metadata_fields or "",
+    }
+    if args.field_mapping:
+        fields["field_mapping"] = json.dumps(_load_json_arg(args.field_mapping, "datasets --field-mapping"), ensure_ascii=False)
+    dataset = _multipart_post("/api/datasets", fields, file_path)
     print(f"已创建数据集: {dataset['id']}  {dataset['name']}  rows={dataset['row_count']}")
     return 0
 
@@ -759,7 +729,7 @@ def build_parser() -> argparse.ArgumentParser:
     x.set_defaults(func=cmd_projects)
 
     # datasets
-    p = sub.add_parser("datasets", help="查看或上传数据集")
+    p = sub.add_parser("datasets", help="查看、预览或导入项目数据集")
     dsub = p.add_subparsers(dest="datasets_cmd", required=True)
     x = dsub.add_parser("list", help="列出数据集")
     x.add_argument("--project")
@@ -770,7 +740,11 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--preview", type=int, default=0, help="附带展示前 N 条样本")
     x.add_argument("--json", action="store_true")
     x.set_defaults(func=cmd_datasets)
-    x = dsub.add_parser("upload", help="上传 JSONL/CSV 数据集")
+    x = dsub.add_parser("preview", help="预览文件字段（不落库）")
+    x.add_argument("--file", help="本地表格文件（csv/xlsx/json/jsonl）")
+    x.add_argument("--config", help="http 拉取配置 JSON 或 @文件（与 --file 二选一）")
+    x.set_defaults(func=cmd_datasets)
+    x = dsub.add_parser("upload", help="上传 JSONL/CSV/XLSX 数据集（同步导入，按项目任务类型校验标注）")
     x.add_argument("file")
     x.add_argument("--name", required=True)
     x.add_argument("--description", default="")
@@ -784,44 +758,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="参考值策略：required（默认）或 optional（允许缺少参考值，需使用组合评估）",
     )
     x.add_argument("--metadata-fields", default="", help="逗号分隔，留空则使用除 ID/标注外的全部字段")
+    x.add_argument("--field-mapping", help='字段映射 JSON 或 @文件，如 {"sample_id_field":"id","label_field":"label","metadata_fields":["channel"]}；映射键覆盖同名扁平参数')
     x.set_defaults(func=cmd_datasets)
-    x = dsub.add_parser("create-from-asset", help="从已就绪的数据资产创建项目数据集（做任务级标注校验）")
-    x.add_argument("--asset", required=True)
+    x = dsub.add_parser("import-http", help="从 HTTP 接口拉取创建项目数据集（异步，默认等待就绪）")
     x.add_argument("--name", required=True)
     x.add_argument("--description", default="")
     x.add_argument("--project")
-    x.add_argument("--reference-policy", choices=["required", "optional"], default="required")
-    x.add_argument("--metadata-fields", default="", help="逗号分隔，留空则使用除 ID/标注外的全部字段")
-    x.add_argument("--json", action="store_true")
-    x.set_defaults(func=cmd_datasets)
-
-    # assets
-    p = sub.add_parser("assets", help="管理工作区级数据资产（原始导入）")
-    asub = p.add_subparsers(dest="assets_cmd", required=True)
-    x = asub.add_parser("list", help="列出数据资产")
-    x.add_argument("--json", action="store_true")
-    x.set_defaults(func=cmd_assets)
-    x = asub.add_parser("show", help="查看数据资产详情")
-    x.add_argument("asset_id")
-    x.set_defaults(func=cmd_assets)
-    x = asub.add_parser("preview", help="预览文件字段（不落库）")
-    x.add_argument("--file", help="本地表格文件（csv/xlsx/json/jsonl）")
-    x.add_argument("--config", help="http 拉取配置 JSON 或 @文件（与 --file 二选一）")
-    x.set_defaults(func=cmd_assets)
-    x = asub.add_parser("import-upload", help="上传本地表格创建数据资产")
-    x.add_argument("file")
-    x.add_argument("--name", required=True)
-    x.add_argument("--description", default="")
-    x.add_argument("--field-mapping", help='字段映射 JSON 或 @文件，如 {"sample_id_field":"id","label_field":"label","metadata_fields":["channel"]}')
-    x.add_argument("--no-wait", action="store_true")
-    x.set_defaults(func=cmd_assets)
-    x = asub.add_parser("import-http", help="从 HTTP 接口拉取创建数据资产")
-    x.add_argument("--name", required=True)
-    x.add_argument("--description", default="")
     x.add_argument("--config", required=True, help='http 配置 JSON 或 @文件，如 {"url":"http://…","method":"GET","response_field":"results"}')
     x.add_argument("--field-mapping", help="字段映射 JSON 或 @文件")
+    x.add_argument("--reference-policy", choices=["required", "optional"], default="required")
+    x.add_argument("--metadata-fields", default="", help="逗号分隔，留空则使用除 ID/标注外的全部字段")
     x.add_argument("--no-wait", action="store_true")
-    x.set_defaults(func=cmd_assets)
+    x.add_argument("--json", action="store_true")
+    x.set_defaults(func=cmd_datasets)
 
     # annotations
     p = sub.add_parser("annotations", help="管理标注作业（agent / human 派生结果集）")

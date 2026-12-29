@@ -358,7 +358,7 @@ async def _http_request_with_retry(
 
 
 async def fetch_http_rows(cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """Pull tabular rows from an HTTP endpoint (asset import); GET by default."""
+    """Pull tabular rows from an HTTP endpoint (dataset import); GET by default."""
     url = str(cfg.get("url") or "").strip()
     if not url:
         raise ProviderError("http 数据来源缺少 url 配置")

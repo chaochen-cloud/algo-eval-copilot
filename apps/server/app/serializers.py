@@ -2,27 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from .models import AgentProfile, AnnotationJob, DataAsset, Dataset, EvalRun, Project, Report, ResultSet, Session
+from .models import AgentProfile, AnnotationJob, Dataset, EvalRun, Project, Report, ResultSet, Session
 from .utils import iso
-
-
-def asset_dict(a: DataAsset) -> dict[str, Any]:
-    return {
-        "id": a.id,
-        "name": a.name,
-        "description": a.description,
-        "source_type": a.source_type,
-        "source_config": a.source_config or {},
-        "field_mapping": a.field_mapping or {},
-        "fields": a.fields or [],
-        "row_count": a.row_count,
-        "format": a.format,
-        "checksum": a.checksum,
-        "status": a.status,
-        "error": a.error,
-        "created_at": iso(a.created_at),
-        "updated_at": iso(a.updated_at),
-    }
 
 
 def annotation_job_dict(j: AnnotationJob) -> dict[str, Any]:
@@ -115,10 +96,12 @@ def dataset_dict(d: Dataset) -> dict[str, Any]:
     return {
         "id": d.id,
         "project_id": d.project_id,
-        "asset_id": d.asset_id,
         "name": d.name,
         "description": d.description,
         "filename": d.filename,
+        "source_type": d.source_type,
+        "source_config": d.source_config or {},
+        "field_mapping": d.field_mapping or {},
         "format": d.format,
         "row_count": d.row_count,
         "sample_id_field": d.sample_id_field,
@@ -128,7 +111,10 @@ def dataset_dict(d: Dataset) -> dict[str, Any]:
         "fields": d.fields or [],
         "metadata_available": d.metadata_available or [],
         "checksum": d.checksum,
+        "status": d.status,
+        "error": d.error,
         "created_at": iso(d.created_at),
+        "updated_at": iso(d.updated_at),
     }
 
 
