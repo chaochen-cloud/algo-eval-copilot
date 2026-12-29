@@ -21,7 +21,6 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [datasetId, setDatasetId] = useState(currentDatasetId || "");
   const [listPage, setListPage] = useState(1);
   const [focusId, setFocusId] = useState(initialSelectedId || "");
   const [preview, setPreview] = useState<ResultSetPreview | null>(null);
@@ -49,11 +48,11 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
   const filtered = useMemo(() => {
     const text = query.trim().toLowerCase();
     return results.filter((result) =>
-      (!datasetId || result.dataset_id === datasetId) &&
+      (!currentDatasetId || result.dataset_id === currentDatasetId) &&
       (!text || [result.name, result.id, result.provider_config.filename || "", datasetNames.get(result.dataset_id) || ""]
         .some((value) => String(value).toLowerCase().includes(text))),
     );
-  }, [results, datasetId, query, datasetNames]);
+  }, [results, currentDatasetId, query, datasetNames]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / LIST_PAGE_SIZE));
   const page = Math.min(listPage, totalPages);
   const pageResults = useMemo(() => filtered.slice((page - 1) * LIST_PAGE_SIZE, page * LIST_PAGE_SIZE), [filtered, page]);
@@ -101,22 +100,18 @@ export default function ResultBrowser({ project, datasets, currentDatasetId, ini
           <Search size={15} />
           <input className="input" placeholder="搜索名称、ID 或文件名" value={query} onChange={(e) => { setQuery(e.target.value); setListPage(1); }} />
         </label>
-        <select className="select" aria-label="筛选数据集" value={datasetId} onChange={(e) => { setDatasetId(e.target.value); setListPage(1); }}>
-          <option value="">全部数据集</option>
-          {datasets.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
         <button className="btn btn-outline btn-sm" onClick={() => setRefreshCount((v) => v + 1)} disabled={loading}>
           {loading ? <Spinner size={14} /> : <RefreshCw size={14} />} 刷新
         </button>
       </div>
-      <div className="detail-note">含 failed / pending 记录；仅 ready 结果集可用作待评数据。点击条目预览，再点「用作待评结果」。</div>
+      <div className="detail-note">当前种子数据集的历史结果集，含 failed / pending 记录；仅 ready 可选用。点击条目预览，再点「用作待评结果」。</div>
       {listError && <ErrorBox>{listError}</ErrorBox>}
       {loading ? (
         <div className="loading-row"><Spinner size={16} /> 正在加载结果集…</div>
       ) : !filtered.length ? (
         <div className="empty-card">
           <Database size={20} />
-          <div><strong>{results.length ? "没有符合筛选条件的结果集" : "这个项目还没有结果集"}</strong><span>可切换其他获取方式产出结果，或清除筛选条件。</span></div>
+          <div><strong>{results.length ? "没有符合筛选条件的结果集" : "这个项目还没有结果集"}</strong><span>可在「获取结果集」tab 产出结果，或清除搜索条件。</span></div>
         </div>
       ) : (
         <div className="result-history-layout">
