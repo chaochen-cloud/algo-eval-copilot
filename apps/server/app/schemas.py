@@ -112,6 +112,10 @@ class ResultCreate(BaseModel):
     session_id: str | None = None
 
 
+class ResultUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
 class RunCreate(BaseModel):
     project_id: str
     dataset_id: str

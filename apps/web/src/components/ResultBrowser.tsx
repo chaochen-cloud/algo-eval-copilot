@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Database, RefreshCw, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Database, Pencil, RefreshCw, Search } from "lucide-react";
 import { api } from "../api";
 import type { Dataset, Project, ResultSet, ResultSetPreview } from "../types";
 import { fmtDate, runStatusLabel, stringifyValue } from "../format";
@@ -29,6 +29,10 @@ export default function ResultBrowser({ project, datasets, initialSelectedId, on
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [refreshCount, setRefreshCount] = useState(0);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,8 +60,27 @@ export default function ResultBrowser({ project, datasets, initialSelectedId, on
   const pageResults = useMemo(() => filtered.slice((page - 1) * LIST_PAGE_SIZE, page * LIST_PAGE_SIZE), [filtered, page]);
   const focused = results.find((r) => r.id === focusId) || null;
 
+  const saveRename = async () => {
+    if (!focused) return;
+    const name = renameValue.trim();
+    if (!name) { setRenameError("名称不能为空"); return; }
+    setRenameBusy(true);
+    setRenameError(null);
+    try {
+      await api.updateResult(focused.id, { name });
+      setRenaming(false);
+      setRefreshCount((v) => v + 1);
+    } catch (err: any) {
+      setRenameError(err?.message || "重命名失败");
+    } finally {
+      setRenameBusy(false);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
+    setRenaming(false);
+    setRenameError(null);
     setPreview(null);
     setPreviewError(null);
     if (!focused || focused.status !== "ready") {
@@ -131,8 +154,35 @@ export default function ResultBrowser({ project, datasets, initialSelectedId, on
               <>
                 <div className="result-history-detail-head">
                   <div><strong>{focused.name}</strong><code>{focused.id}</code></div>
-                  <StatusPill status={focused.status} label={runStatusLabel(focused.status)} />
+                  <div className="report-toolbar-actions">
+                    <StatusPill status={focused.status} label={runStatusLabel(focused.status)} />
+                    {!renaming && (
+                      <button className="btn btn-outline btn-sm" onClick={() => { setRenaming(true); setRenameValue(focused.name); setRenameError(null); }}>
+                        <Pencil size={13} /> 重命名
+                      </button>
+                    )}
+                  </div>
                 </div>
+                {renaming && (
+                  <div className="form-stack">
+                    <div className="result-history-filters">
+                      <input
+                        className="input"
+                        aria-label="结果集名称"
+                        value={renameValue}
+                        maxLength={200}
+                        disabled={renameBusy}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter") void saveRename(); if (e.key === "Escape") setRenaming(false); }}
+                      />
+                      <button className="btn btn-primary btn-sm" disabled={renameBusy} onClick={() => void saveRename()}>
+                        {renameBusy ? <Spinner size={14} /> : null} 保存
+                      </button>
+                      <button className="btn btn-outline btn-sm" disabled={renameBusy} onClick={() => setRenaming(false)}>取消</button>
+                    </div>
+                    {renameError && <ErrorBox>{renameError}</ErrorBox>}
+                  </div>
+                )}
                 <dl className="result-history-metadata">
                   <div><dt>数据集</dt><dd>{preview?.dataset_name || datasetNames.get(focused.dataset_id) || focused.dataset_id}</dd></div>
                   <div><dt>来源</dt><dd>{PROVIDER_LABELS[focused.provider_type] || focused.provider_type}</dd></div>

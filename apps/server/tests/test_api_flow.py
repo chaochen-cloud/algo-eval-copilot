@@ -224,6 +224,22 @@ async def upload_csv_dataset(client, project_id):
     return resp.json()
 
 
+async def test_result_set_rename(client):
+    project = await create_project(client)
+    dataset = await upload_csv_dataset(client, project["id"])
+    rows = [{"sample_id": f"s{i}", "prediction": "a"} for i in range(1, 5)]
+    result = await upload_result(client, project["id"], dataset["id"], rows)
+    resp = await client.patch(f"/api/results/{result['id']}", json={"name": "  改名后的结果集  "})
+    assert resp.status_code == 200, resp.text
+    renamed = resp.json()
+    assert renamed["name"] == "改名后的结果集"
+    assert renamed["row_count"] == result["row_count"]
+    assert renamed["summary"] == result["summary"]
+    assert (await client.get(f"/api/results/{result['id']}")).json()["name"] == "改名后的结果集"
+    assert (await client.patch(f"/api/results/{result['id']}", json={"name": "   "})).status_code == 400
+    assert (await client.patch("/api/results/rs_missing", json={"name": "x"})).status_code == 404
+
+
 async def test_dataset_rename(client):
     project = await create_project(client)
     dataset = await upload_csv_dataset(client, project["id"])

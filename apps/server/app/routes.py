@@ -69,6 +69,7 @@ from .schemas import (
     PromotionDecision,
     ReportCreate,
     ResultCreate,
+    ResultUpdate,
     RunCreate,
     SessionCreate,
     SessionUpdate,
@@ -880,6 +881,18 @@ def list_results(project_id: str | None = None, dataset_id: str | None = None, d
 @router.get("/results/{result_id}")
 def get_result(result_id: str, db: DbSession = Depends(get_db)):
     return result_set_dict(_get_or_404(db, ResultSet, result_id, "结果集"))
+
+
+@router.patch("/results/{result_id}")
+def update_result(result_id: str, payload: ResultUpdate, db: DbSession = Depends(get_db)):
+    result = _get_or_404(db, ResultSet, result_id, "结果集")
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data and data["name"] is not None:
+        if not str(data["name"]).strip():
+            raise HTTPException(status_code=400, detail="结果集名称不能为空")
+        result.name = str(data["name"]).strip()
+    db.commit()
+    return result_set_dict(result)
 
 
 @router.get("/results/{result_id}/preview")

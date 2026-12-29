@@ -111,6 +111,7 @@ export const api = {
   // result sets
   results: (params: { project_id?: string; dataset_id?: string } = {}) => request<ResultSet[]>(`/results${qs(params)}`),
   result: (id: string) => request<ResultSet>(`/results/${id}`),
+  updateResult: (id: string, payload: { name?: string }) => request<ResultSet>(`/results/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   resultPreview: (id: string, offset = 0, limit = 50) =>
     request<ResultSetPreview>(`/results/${id}/preview${qs({ offset, limit })}`),
   createResult: (payload: {
