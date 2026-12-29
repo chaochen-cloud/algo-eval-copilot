@@ -73,7 +73,7 @@
 | 排序 | 标注为相关 ID 列表或 ID 到相关度的映射，预测为有序 ID 列表 | NDCG@K、MRR、Recall@K、HitRate@K。K 默认为 `5, 10`；预测中的重复 ID 保留首次。 |
 | 文本生成 | 标注为参考答案或其数组，预测为文本 | Exact Match、Token F1。默认可归一化大小写和标点；中文可选择 `char` 分词。 |
 | 回归 | 标注和预测均为数值 | MAE、RMSE、R²。样本不足 2 个或标注方差为零时，R² 为空。 |
-| 结构化对象 | 标注为可选约束 / 期望类别，预测为非空 JSON 对象 | 无参考指标插件；强制使用组合评估的 Agent 规则 / 人工评分维度，见[结构化对象评测](#结构化对象评测-中等档)。 |
+| 结构化对象 | 标注为可选约束 / 期望类别，预测为非空 JSON 对象 | 无参考指标插件；强制使用组合评估的 Agent 规则维度（旧配置可含人工维度），见[结构化对象评测](#结构化对象评测-中等档)。 |
 
 ### 可选：用 LLM Judge 评分
 
@@ -164,7 +164,7 @@ LLM Judge 仍属于文本生成任务，不是第七种任务类型。第一次�
 
 新建项目选择 **结构化对象**（`structured`）。它面向 rfq-creator-ai 这类输出结构化对象的算法：prediction 是 `{title, description, quantity, quantityUnit}` 这样的 JSON 对象，参考值多为约束或期望类别，而不是可直接比对的 golden 文本。
 
-- 该类型**没有参考指标插件**，项目默认指标为空；评测强制使用 **组合评估**，维度只能选 Agent 规则评分或人工评分（向导中不会出现「参考值比对」选项）。
+- 该类型**没有参考指标插件**，项目默认指标为空；评测强制使用 **组合评估**，维度只能选 Agent 规则评分（向导中不会出现「参考值比对」；旧配置保留的人工维度仍可读/可执行）。
 - `label` 不强制格式，可保存约束 / 期望类别等 JSON；建议上传数据集时选择 **允许缺少参考值**。`input` 可保存原始请求文本，供 Agent 裁判评分时使用。
 - prediction 校验只要求是非空 JSON 对象且至少有一个非 null 字段值；字段级业务规则请写进评分维度的 Rubric，本档不提供规则 DSL 引擎，也不含 performance（耗时 / 重试）指标维度、在线 OAuth2 或 Confluence / Jira 集成。
 
@@ -182,7 +182,7 @@ LLM Judge 仍属于文本生成任务，不是第七种任务类型。第一次�
 在阶段 2「上传被测系统输出」展开「字段映射」：
 
 - **对象字段映射**填 `{"title":"title","description":"description","quantity":"quantity","quantityUnit":"quantityUnit"}`（`{预测字段: 来源字段}`，两侧字段名可以不同）；也可以填字段名数组 `["title","description","quantity","quantityUnit"]` 按同名取值。设置后覆盖单字段「预测值字段」。
-- **结果附加 metadata 字段**填 `elapsed,http_code,retries`。这些列会并入每条样本的 metadata，在样本页可见，并可作为分桶字段或组合维度的「元数据字段等于」范围（例如只对 `http_code = 200` 的样本人工复核）。
+- **结果附加 metadata 字段**填 `elapsed,http_code,retries`。这些列会并入每条样本的 metadata，在样本页可见，并可作为分桶字段或组合维度的「元数据字段等于」范围（例如只对 `http_code = 200` 的样本评审）。
 
 不配置映射时保持原有单字段行为：结果行里嵌套的 `prediction` 对象（`{"sample_id":"q1","prediction":{"title":"…"}}`）可直接上传。命令行等价写法：
 
@@ -196,7 +196,7 @@ uv run evalctl results upload /path/to/raw-results.json --dataset <dataset_id> -
 
 ### 开始结构化组合评测
 
-上传结果后进入第二步，向导会强制组合模式。典型配置：一个 Agent 规则维度（范围「全部样本」，Rubric 描述字段完整性、数量与单位一致性等，引用一个 agent 标注作业派生集）加一个人工复核维度（范围可按 `http_code` 等元数据筛选）。Agent 维度的评分在标注作业中完成——只有显式运行该 agent 标注作业才调用本机 Qoder 并可能消耗额度；组合运行本身只读取派生集。运行详情、人工回填与修订报告与其他组合评估一致。想直接查看结构化项目的完整流程，可点击左栏 **载入全流程示例**：它预置模拟 generate/judge 派生集与三维组合评估（参考比对按人工规则评分），四阶段完成、无 stale，详见 [载入全流程示例](./getting-started.md#载入全流程示例-四阶段完成)。
+上传结果后进入第二步，向导会强制组合模式。典型配置：多个 Agent 规则维度（范围「全部样本」或按 `http_code` 等元数据筛选，Rubric 描述字段完整性、数量与单位一致性等，各引用一个 agent 标注作业派生集）。Agent 维度的评分在标注作业中完成——只有显式运行该 agent 标注作业才调用本机 Qoder 并可能消耗额度；组合运行本身只读取派生集。旧人工维度与回填见混合评分示例。想直接查看结构化项目的完整流程，可点击左栏 **载入全流程示例**：它预置模拟 generate/双 judge 派生集与双维度组合评估（全机评模拟），四阶段完成、无 stale，详见 [载入全流程示例](./getting-started.md#载入全流程示例-四阶段完成)。
 
 本档能力已通过后端测试（Agent 维度使用模拟裁判）与前端构建验证；尚未用真实 Qoder 验证 structured 任务的评分质量。
 
@@ -223,7 +223,7 @@ xlsx 由后端 openpyxl 解析（首个工作表、首行表头）；HTTP 响应
 标注作业（`AnnotationJob`）把「像人一样再标注」产出的评分物化为**派生结果集**（`provider_type=annotation`），而不是在评测运行内临时打分。
 
 - **agent 作业**：`evalctl annotations create --dataset <ds> --name '清晰性标注' --annotator-type agent --rubric '…' --source-result-set <预测结果集>`（`--source-result-set` 提供待评预测上下文），再 `annotations run <job_id>`。作业用本机 Qoder 裁判逐样本评分，失败逐样本隔离为 `{score:null,status:failed,reason}`；只有显式 run 才调用模型并可能消耗额度。
-- **human 作业**：`annotations create --annotator-type human …`，再 `annotations import <job_id> scores.csv`（csv/xlsx/json/jsonl）。校验规则与运行级人工回填一致：样本须存在、分数在范围内、failed 须填理由且不填分数、重复键拒绝。
+- **human 作业（旧能力）**：`annotations create --annotator-type human …`，再 `annotations import <job_id> scores.csv`（csv/xlsx/json/jsonl）。校验规则与运行级人工回填一致：样本须存在、分数在范围内、failed 须填理由且不填分数、重复键拒绝。
 - **agent generate 模式**：`annotations create --annotator-type agent --mode generate --output-schema '{…}' [--rubric '任务/评分规则文本']`，再 `annotations run`。与 judge 的单 `{score,reason}` 不同，generate 按 `output_schema` 产**多字段**结构化预测（`provider_type=generation`，`value_field=prediction`），可附自定义任务/评分规则文本（拼入提示词，输入仍视为待评数据防注入）；不接受 `--source-result-set`，禁止 import。前端 generate 模式提供「载入示例（多字段评分）」一键预填提示词与 schema（clarity/completeness/accuracy/actionability 子分 + overall_verdict + risk_flags + reason），组合评估示例项目预置了模拟多字段 generate 派生集供无 Qoder 时查看。
 - 每次 run / import 产生**新修订**与新派生结果集，`provider_config.provenance` 记录 `annotator`、job id、`rubric_sha256`、`rule_version`、裁判 `judge_identity` 与 `agent_info`（human 无裁判信息）；旧修订结果集不可变、仍可读。`annotations show <job_id>` 查看 `revisions` 列表。
 
@@ -241,12 +241,12 @@ xlsx 由后端 openpyxl 解析（首个工作表、首行表头）；HTTP 响应
 - **导入数据集**：阶段 1 下方的导入面板。第一步选择「上传表格」（csv/xlsx/json/jsonl）或「HTTP 拉取」（url/method/响应字段/请求头/请求体），点 **预览字段并继续** 查看字段与样例行；第二步填数据集名称、映射样本 ID / 标注 / 元数据字段并选择参考值策略，点 **导入数据集**。上传同步完成即 ready；HTTP 异步准备，面板轮询到 ready / failed。
 - **选用历史数据集**：阶段 1 的数据集历史浏览器支持搜索 / 刷新 / 分页 / 预览，当前种子置顶、其余按创建时间倒序；对就绪数据集点 **用作种子** 直接选用，不重新导入；详情区点 **重命名** 修改数据集名称（仅改名称，数据内容与下游血缘不变）。
 - **标注作业**：在阶段 3 的 **评判作业** tab 或组合维度的 **建标注作业**（跳转到该 tab）打开作业面板。填名称、标注者（Agent / Human）、Rubric、版本与分数范围；agent 可选预测上下文结果集。agent 点 **运行 / 重跑** 调用 Qoder 产生新修订派生集；human 点 **导入评分** 上传 csv/xlsx/json/jsonl。弹窗列出此数据集的作业与各修订派生集 ID。
-- **组合来源选择**：每个维度可选 **标注来源**（agent 必选；选择后自动带入作业 Rubric 与分数范围，改为只读摘要）与 **预测来源**（缺省主结果集）；参考值统一取数据集 label。未引用标注来源的人工维度保持待评，运行后在详情 **人工评分** 页回填。
+- **组合来源选择**：每个维度可选 **标注来源**（agent 必选；选择后自动带入作业 Rubric 与分数范围，改为只读摘要）与 **预测来源**（缺省主结果集）；参考值统一取数据集 label。旧配置中未引用标注来源的人工维度保持待评，运行后在详情 **人工评分** 页回填；新建维度仅支持参考比对与 Agent 规则。
 - **查看来源**：运行详情 **样本** 页逐单元显示标注 provenance（标注者、作业、修订、规则版本、是否模拟）；**对比** 页与晋升门禁、**报告** 页行为不变。
 
 ## 引导工作流与阶段回改
 
-引导工作流是项目级主视图：新建项目后中栏落在工作流上，按「评测种子 → 评测数据 → 评测配置 → 汇总报告」四阶段推进；顶部可切回 **对话** 视图，时间线与事件流保持不中断。阶段进度与血缘存于项目 `workflow`，主视图选择存于浏览器 `aec.mainView`，刷新后恢复。想直接查看四阶段完成态，可点击左栏 **载入全流程示例**：结构化 RFQ 项目预置数据集 → 模拟被测系统输出（演示）与模拟 judge 派生集 → 三维组合评估（含模拟人工回填）→ 报告的完整血缘，配置卡预填、无 stale，载入不调用模型，详见 [载入全流程示例](./getting-started.md#载入全流程示例-四阶段完成)。
+引导工作流是项目级主视图：新建项目后中栏落在工作流上，按「评测种子 → 评测数据 → 评测配置 → 汇总报告」四阶段推进；顶部可切回 **对话** 视图，时间线与事件流保持不中断。阶段进度与血缘存于项目 `workflow`，主视图选择存于浏览器 `aec.mainView`，刷新后恢复。想直接查看四阶段完成态，可点击左栏 **载入全流程示例**：结构化 RFQ 项目预置数据集 → 模拟被测系统输出（演示）与双模拟 judge 派生集 → 双 Agent judge 维度组合评估（全机评模拟）→ 报告的完整血缘，配置卡预填、无 stale，载入不调用模型，详见 [载入全流程示例](./getting-started.md#载入全流程示例-四阶段完成)。
 
 项目建好后可在引导工作流顶部点击对应阶段卡，回改之前阶段的设置：
 
@@ -261,11 +261,11 @@ stale 语义：保存设置时写入 `configFingerprint`，成功执行时写入
 
 ## 组合评估
 
-同一数据集可以按不同维度分别做参考值比对、Agent 规则评分和人工评分。导入数据集默认仍要求标注；如需混合有、无参考值的样本，在阶段 1 导入时启用 **允许缺少参考值**，预览时可核对该策略。启用后，整列缺失、逐行省略、JSON `null` 或 CSV 空单元格都表示没有参考值。`0`、`false` 和合法的空相关集不是缺失，已提供的值仍须符合任务类型。RAG 的 `input.question` 和 Agent（离线）的 `input.goal` 仍然必填，已提供的结构化标注仍会校验。
+同一数据集可以按不同维度分别做参考值比对与 Agent 规则评分（旧配置保留人工维度）。导入数据集默认仍要求标注；如需混合有、无参考值的样本，在阶段 1 导入时启用 **允许缺少参考值**，预览时可核对该策略。启用后，整列缺失、逐行省略、JSON `null` 或 CSV 空单元格都表示没有参考值。`0`、`false` 和合法的空相关集不是缺失，已提供的值仍须符合任务类型。RAG 的 `input.question` 和 Agent（离线）的 `input.goal` 仍然必填，已提供的结构化标注仍会校验。
 
-在阶段 2 准备好结果集后，阶段 3 选择 **组合评估**，添加维度后再发起执行。允许缺少参考值的数据集必须用组合评估；要求参考值的数据集也可以用组合评估；结构化对象项目强制组合评估且仅支持 Agent 规则 / 人工维度。组合方案随运行保存，不修改项目默认指标或旧运行。
+在阶段 2 准备好结果集后，阶段 3 选择 **组合评估**，添加维度后再发起执行。允许缺少参考值的数据集必须用组合评估；要求参考值的数据集也可以用组合评估；结构化对象项目强制组合评估且仅支持 Agent 规则维度（旧配置可含人工维度）。组合方案随运行保存，不修改项目默认指标或旧运行。
 
-想直接看效果，可点击左栏 **载入全流程示例**：结构化 RFQ 项目完成一次三维组合评估（参考比对 + 模拟 judge + 人工复核），回填部分模拟人工评分并生成修订报告，分数与理由为模拟输出，载入不调用真实模型。在运行详情 **概览 → 查看维度配置与评分规则** 可查看各维度方法与规则；工作流各阶段卡预填同一配置；模拟作业重跑仍为模拟输出，自建真实 agent 作业运行才调用 Qoder。详见 [载入全流程示例](./getting-started.md#载入全流程示例-四阶段完成)。
+想直接看效果，可点击左栏 **载入全流程示例**：结构化 RFQ 项目完成一次双维度组合评估（模拟多字段 judge + 模拟完整性 judge），分数与理由为模拟输出，载入不调用真实模型。在运行详情 **概览 → 查看维度配置与评分规则** 可查看各维度方法与规则；工作流各阶段卡预填同一配置；模拟作业重跑仍为模拟输出，自建真实 agent 作业运行才调用 Qoder。详见 [载入全流程示例](./getting-started.md#载入全流程示例-四阶段完成)。
 
 ### 选择方法与适用范围
 
@@ -275,7 +275,7 @@ stale 语义：保存设置时写入 `configFingerprint`，成功执行时写入
 | --- | --- |
 | 参考值比对（`reference`） | `metric` 提供 `type` 和 `params`。按项目任务使用原有确定性插件：`classification`、`ranking`、`generation`、`regression`、RAG 的 `rag_retrieval`，或离线 Agent 的 `agent_success` / `agent_tools`。一个维度可保留该插件的多个原生指标。是否可算还取决于该指标所需证据，例如 RAG 的回答参考不能代替 `label.relevant_ids`；缺少检索标注不算零召回。 |
 | Agent 规则评分（`agent`） | 填评分规则 `rubric`、规则版本 `rule_version`、分数范围 `min_score` / `max_score` 与可选 `pass_threshold`，并**必须**提供 `annotation_source`（一个 agent 标注作业派生的结果集 ID）。评分本身在标注作业中完成：作业用本机 Qoder CLI 的独立 ACP 裁判会话逐样本打分，仅发送显式 `input`、`prediction` 和规则，落地为带 provenance 的派生结果集；组合运行只读取该派生集，不再在运行内调用裁判。待评文本始终是数据，裁判禁用工具、MCP、文件及终端。 |
-| 人工评分（`human`） | 同样记录规则、版本、分数范围与可选通过阈值。两种落地方式：① 不带 `annotation_source` 时保持待评（pending），运行结束后用 **导入人工评分** 回填到对应样本和维度；② 带 `annotation_source` 时引用一个 human 标注作业导入的派生结果集，运行直接读取其评分。两种方式都不会启动模型。 |
+| 人工评分（`human`，仅旧配置） | 同样记录规则、版本、分数范围与可选通过阈值。两种落地方式：① 不带 `annotation_source` 时保持待评（pending），运行结束后用 **导入人工评分** 回填到对应样本和维度；② 带 `annotation_source` 时引用一个 human 标注作业导入的派生结果集，运行直接读取其评分。两种方式都不会启动模型。 |
 
 **逐维来源（per-source）**：每个维度还可可选填 `prediction_source`（结果集 ID），指定该维度待评预测取自哪个结果集（缺省=运行主结果集）；参考值统一取数据集 label。`annotation_source` 指定 agent / human 维度的标注派生集。来源必须存在、已就绪、属于同一项目且使用同一数据集；`annotation_source` 还必须是 `provider_type=annotation` 的派生集。范围（scope）仍按数据集 base label / metadata 判定。
 
@@ -301,7 +301,7 @@ stale 语义：保存设置时写入 `configFingerprint`，成功执行时写入
 {"sample_id":"s3","prediction":"请在开票记录中查看处理方式。"}
 ```
 
-`mixed-plan.json`：在 **组合评估** 中按下列方案配置维度，或将文件交给 `evalctl runs create --combination @mixed-plan.json`。可用 `topic` 分桶。`answer-quality` 是 Agent 规则维度，必须先创建并运行一个 agent 标注作业（`evalctl annotations create --annotator-type agent …` 然后 `annotations run <job_id>`，准备好 Qoder 配置和登录态后才调用模型），把得到的派生结果集 ID 填入下面的 `annotation_source` 占位符；`review` 人工维度不带来源，保持运行后回填。
+`mixed-plan.json`：在 **组合评估** 中按下列方案配置维度，或将文件交给 `evalctl runs create --combination @mixed-plan.json`。可用 `topic` 分桶。`answer-quality` 是 Agent 规则维度，必须先创建并运行一个 agent 标注作业（`evalctl annotations create --annotator-type agent …` 然后 `annotations run <job_id>`，准备好 Qoder 配置和登录态后才调用模型），把得到的派生结果集 ID 填入下面的 `annotation_source` 占位符；`review` 人工维度（旧能力）不带来源，保持运行后回填。
 
 ```json
 {
@@ -357,7 +357,7 @@ s3,review,failed,,缺少开票政策材料无法核实,示例复核人
 | 状态 | 含义 |
 | --- | --- |
 | `scored` | 有有效评分或原生指标结论。参考值维度沿用插件的原生聚合，例如宏 F1、R² 不用逐样本分数的简单平均。 |
-| `pending` | 人工维度适用，且预测有效，等待导入评分。 |
+| `pending` | 旧人工维度适用，且预测有效，等待导入评分。 |
 | `failed` | 适用，但缺预测、预测无效、评分异常或人工报告失败。待评和评分失败不当作零分。 |
 | `not_applicable` | 样本不在范围内，或缺少参考指标所需的证据。 |
 
