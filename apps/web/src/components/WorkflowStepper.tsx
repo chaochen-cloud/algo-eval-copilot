@@ -31,6 +31,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
   const wf = useWorkflow({ project, datasets, resultSets, annotationJobs, runs, onRefresh, onToast });
   const { workflow, stale, busy, error } = wf;
   const [activeStage, setActiveStage] = useState<number>(workflow.stage || 1);
+  const [seedTab, setSeedTab] = useState<"history" | "import">(workflow.datasetId ? "history" : "import");
   const dataset = datasets.find((d) => d.id === workflow.datasetId) || null;
 
   useEffect(() => {
@@ -89,15 +90,26 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
 
       {activeStage === 1 && (
         <div className="form-stack">
-          {dataset && <InfoBox>当前种子数据集：{dataset.name}（{dataset.row_count} 行）。可在下方历史记录中直接选用已有数据集，或重新导入数据集；数据集变化会把下游标记 stale。</InfoBox>}
-          <SeedBrowser
-            datasets={datasets}
-            currentDatasetId={workflow.datasetId}
-            onPickSeed={(ds) => void wf.pickSeed(ds)}
-            picking={busy === "pick-seed"}
-            onRefresh={onRefresh}
-          />
-          {busy === "stage1" ? <div className="loading-row"><Spinner size={16} /> 正在导入数据集…</div> : busy === "pick-seed" ? <div className="loading-row"><Spinner size={16} /> 正在选用种子…</div> : <DatasetImportPanel projectId={project.id} onDatasetImported={(ds) => void onDatasetImported(ds)} />}
+          {dataset && <InfoBox>当前种子数据集：{dataset.name}（{dataset.row_count} 行）。可在「历史数据」中直接选用已有数据集，或在「导入数据」重新导入；数据集变化会把下游标记 stale。</InfoBox>}
+          <div className="segmented" role="tablist" aria-label="评测种子视图">
+            <button type="button" role="tab" aria-selected={seedTab === "history"} className={seedTab === "history" ? "active" : ""} onClick={() => setSeedTab("history")}>历史数据</button>
+            <button type="button" role="tab" aria-selected={seedTab === "import"} className={seedTab === "import" ? "active" : ""} onClick={() => setSeedTab("import")}>导入数据</button>
+          </div>
+          {seedTab === "history" ? (
+            busy === "pick-seed" ? <div className="loading-row"><Spinner size={16} /> 正在选用种子…</div> : (
+              <SeedBrowser
+                datasets={datasets}
+                currentDatasetId={workflow.datasetId}
+                onPickSeed={(ds) => void wf.pickSeed(ds)}
+                picking={busy === "pick-seed"}
+                onRefresh={onRefresh}
+              />
+            )
+          ) : busy === "stage1" ? (
+            <div className="loading-row"><Spinner size={16} /> 正在导入数据集…</div>
+          ) : (
+            <DatasetImportPanel projectId={project.id} onDatasetImported={(ds) => void onDatasetImported(ds)} />
+          )}
         </div>
       )}
 
