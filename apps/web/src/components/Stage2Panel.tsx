@@ -43,6 +43,7 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
   const [metadataFields, setMetadataFields] = useState("");
   const initialHttp = initialKind === "http" ? initial?.config || {} : {};
   const [httpUrl, setHttpUrl] = useState(initialHttp.url || "");
+  const [httpName, setHttpName] = useState("引导 HTTP 结果");
   const [httpMode, setHttpMode] = useState<"batch" | "per_sample">(initialHttp.mode === "per_sample" ? "per_sample" : initialHttp.mode === "batch" ? "batch" : initial?.config ? "batch" : "per_sample");
   const [responseField, setResponseField] = useState(initialHttp.response_field || "");
   const [httpHeadersText, setHttpHeadersText] = useState(initialHttp.headers ? JSON.stringify(initialHttp.headers, null, 2) : "{}");
@@ -136,7 +137,7 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
     setBusy(true); setError(null);
     try {
       const config = httpConfig();
-      const rs = await api.createResult({ project_id: project.id, dataset_id: dataset.id, name: "引导 HTTP 结果", task_type: project.task_type, provider_type: "http", provider_config: config, sample_id_field: "sample_id", value_field: "prediction", session_id: sid });
+      const rs = await api.createResult({ project_id: project.id, dataset_id: dataset.id, name: httpName.trim() || "引导 HTTP 结果", task_type: project.task_type, provider_type: "http", provider_config: config, sample_id_field: "sample_id", value_field: "prediction", session_id: sid });
       const ready = await pollResult(rs.id);
       onPick({ kind: "http", resultSetId: ready.id, name: ready.name, config });
       onRefresh();
@@ -266,6 +267,7 @@ export default function Stage2Panel({ project, dataset, datasets, annotationJobs
                   </select>
                 </Field>
               </div>
+              <Field label="结果集名称"><input className="input" value={httpName} onChange={(e) => setHttpName(e.target.value)} disabled={busy || savingConfig} /></Field>
               {httpMode === "per_sample" && (
                 <Field label="响应字段名（可选）" hint="逐条响应中取值字段，缺省 prediction。"><input className="input mono-input" value={responseField} onChange={(e) => setResponseField(e.target.value)} disabled={busy || savingConfig} /></Field>
               )}
