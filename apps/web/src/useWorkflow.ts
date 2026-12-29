@@ -48,16 +48,15 @@ export function useWorkflow({ project, datasets, resultSets, annotationJobs, run
     }
   };
 
-  const onAssetCreated = async (asset: any): Promise<boolean> => {
+  const onDatasetImported = async (dataset: Dataset): Promise<boolean> => {
     setBusy("stage1");
     setError(null);
     try {
-      const ds = await api.createDatasetFromAsset({ project_id: project.id, asset_id: asset.id, name: "引导数据集", reference_policy: "optional" });
-      await persist({ assetId: asset.id, datasetId: ds.id, datasetChecksum: ds.checksum, stage: 1, updatedAt: new Date().toISOString() });
-      onToast("success", `资产「${asset.name}」已引用为数据集`);
+      await persist({ datasetId: dataset.id, datasetChecksum: dataset.checksum, stage: 1, updatedAt: new Date().toISOString() });
+      onToast("success", `数据集「${dataset.name}」已导入并设为评测种子`);
       return true;
     } catch (err: any) {
-      setError(err?.message || "引用资产失败");
+      setError(err?.message || "保存导入数据集失败");
       return false;
     } finally {
       setBusy(null);
@@ -68,7 +67,7 @@ export function useWorkflow({ project, datasets, resultSets, annotationJobs, run
     setBusy("pick-seed");
     setError(null);
     try {
-      const seed = { assetId: dataset.asset_id ?? null, datasetId: dataset.id, datasetChecksum: dataset.checksum };
+      const seed = { datasetId: dataset.id, datasetChecksum: dataset.checksum };
       await persist({ stage1: seed, ...seed, stage: Math.max(workflow.stage || 0, 1), updatedAt: new Date().toISOString() });
       onToast("success", `已选用历史数据集「${dataset.name}」作为评测种子，未重新导入`);
       return true;
@@ -177,7 +176,7 @@ export function useWorkflow({ project, datasets, resultSets, annotationJobs, run
 
   return {
     workflow, stale, busy, error, setError, persist, ctx,
-    rerun, onAssetCreated, pickSeed, onStage2, onStage3, generateReport,
+    rerun, onDatasetImported, pickSeed, onStage2, onStage3, generateReport,
     saveStage2Config, saveStage3Config, saveStage4Config,
   };
 }

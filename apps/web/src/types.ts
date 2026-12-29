@@ -90,24 +90,7 @@ export interface AnnotationJob {
   updated_at: string;
 }
 
-export interface DataAsset {
-  id: string;
-  name: string;
-  description: string;
-  source_type: "upload" | "http" | string;
-  source_config: Record<string, any>;
-  field_mapping: Record<string, any>;
-  fields: string[];
-  row_count: number;
-  format: string;
-  checksum: string;
-  status: "pending" | "running" | "ready" | "failed" | string;
-  error: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface AssetPreview {
+export interface DatasetImportPreview {
   fields: string[];
   sample_rows: Record<string, any>[];
   row_count: number;
@@ -173,7 +156,6 @@ export interface Stage3JudgeJob {
 export interface ProjectWorkflow {
   version?: number;
   stage?: number;
-  assetId?: string | null;
   datasetId?: string | null;
   datasetChecksum?: string | null;
   stage2?: ProjectWorkflowStage2 | null;
@@ -309,10 +291,10 @@ export interface SessionEvent {
 export interface Dataset {
   id: string;
   project_id: string;
-  asset_id?: string | null;
   name: string;
   description: string;
   filename: string;
+  source_type?: "upload" | "http" | string;
   format: string;
   row_count: number;
   sample_id_field: string;
@@ -322,12 +304,17 @@ export interface Dataset {
   fields: string[];
   metadata_available: string[];
   checksum: string;
+  status?: "pending" | "running" | "ready" | "failed" | string;
+  error?: string | null;
   created_at: string;
 }
 
 export interface DatasetPreview {
   dataset: Dataset;
   rows: { sample_id: string; label: any; metadata: any; record: Record<string, any> }[];
+  total?: number;
+  offset?: number;
+  limit?: number;
 }
 
 export interface ResultSet {
@@ -570,7 +557,6 @@ export interface ReportInfo {
 export interface WorkflowDemoResult {
   project: Project;
   dataset: Dataset;
-  asset: DataAsset;
   jobs: AnnotationJob[];
   run: EvalRun;
   report_id: string;

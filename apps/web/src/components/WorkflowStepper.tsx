@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, FileText, Play, RefreshCw } from "lucide-react";
 import type { AnnotationJob, Dataset, EvalRun, Project, ResultSet } from "../types";
 import { useWorkflow } from "../useWorkflow";
-import { AssetStagePanel } from "./AssetWizardModal";
+import DatasetImportPanel from "./DatasetImportPanel";
 import SeedBrowser from "./SeedBrowser";
 import Stage2Panel from "./Stage2Panel";
 import Stage3Panel from "./Stage3Panel";
@@ -10,7 +10,7 @@ import Stage4ConfigPanel from "./Stage4ConfigPanel";
 import { ErrorBox, InfoBox, Spinner } from "./ui";
 
 const STAGES = [
-  { n: 1, title: "评测种子", desc: "导入项目级原始种子资产并引用为数据集" },
+  { n: 1, title: "评测种子", desc: "导入项目数据集（上传 / HTTP）或选用历史种子" },
   { n: 2, title: "评测数据", desc: "上传被测系统输出 / 调用被测接口获取待评数据" },
   { n: 3, title: "评测配置", desc: "配置指标、组合维度与评判规则，发起执行" },
   { n: 4, title: "汇总报告", desc: "配置报告结构并生成报告" },
@@ -45,8 +45,8 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
     if (await wf.rerun(stage)) setActiveStage(4);
   };
 
-  const onAssetCreated = async (asset: any) => {
-    if (await wf.onAssetCreated(asset)) setActiveStage(2);
+  const onDatasetImported = async (dataset: Dataset) => {
+    if (await wf.onDatasetImported(dataset)) setActiveStage(2);
   };
 
   const onStage2 = async (stage2: Record<string, any>) => {
@@ -89,7 +89,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
 
       {activeStage === 1 && (
         <div className="form-stack">
-          {dataset && <InfoBox>当前种子数据集：{dataset.name}（{dataset.row_count} 行）。可在下方历史记录中直接选用已有数据集，或重新导入资产；数据集变化会把下游标记 stale。</InfoBox>}
+          {dataset && <InfoBox>当前种子数据集：{dataset.name}（{dataset.row_count} 行）。可在下方历史记录中直接选用已有数据集，或重新导入数据集；数据集变化会把下游标记 stale。</InfoBox>}
           <SeedBrowser
             datasets={datasets}
             currentDatasetId={workflow.datasetId}
@@ -97,7 +97,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
             picking={busy === "pick-seed"}
             onRefresh={onRefresh}
           />
-          {busy === "stage1" ? <div className="loading-row"><Spinner size={16} /> 正在引用资产…</div> : busy === "pick-seed" ? <div className="loading-row"><Spinner size={16} /> 正在选用种子…</div> : <AssetStagePanel onCreated={(asset) => void onAssetCreated(asset)} />}
+          {busy === "stage1" ? <div className="loading-row"><Spinner size={16} /> 正在导入数据集…</div> : busy === "pick-seed" ? <div className="loading-row"><Spinner size={16} /> 正在选用种子…</div> : <DatasetImportPanel projectId={project.id} onDatasetImported={(ds) => void onDatasetImported(ds)} />}
         </div>
       )}
 
@@ -105,7 +105,7 @@ export default function WorkflowStepper({ project, datasets, resultSets, annotat
         dataset ? (
           busy === "stage2" ? <div className="loading-row"><Spinner size={16} /> 正在保存…</div> :
           <Stage2Panel project={project} dataset={dataset} datasets={datasets} resultSets={resultSets} annotationJobs={annotationJobs} sessionId={sessionId} onPick={(s2) => void onStage2(s2)} onRefresh={() => void onRefresh()} />
-        ) : <InfoBox>请先在阶段 1 导入资产并引用为数据集。</InfoBox>
+        ) : <InfoBox>请先在阶段 1 导入或选用数据集。</InfoBox>
       )}
 
       {activeStage === 3 && (

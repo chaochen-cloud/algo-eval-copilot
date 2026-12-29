@@ -226,12 +226,17 @@ export default function App() {
           break;
         }
         case "result_set.status":
-        case "annotation_job.status":
-        case "data_asset.status": {
+        case "annotation_job.status": {
           const pid = projectIdRef.current;
           if (!pid) break;
           api.results({ project_id: pid }).then((list) => !cancelled && setResultSets(list)).catch(() => undefined);
           api.annotations({ project_id: pid }).then((list) => !cancelled && setAnnotationJobs(list)).catch(() => undefined);
+          break;
+        }
+        case "dataset.status": {
+          const pid = projectIdRef.current;
+          if (!pid) break;
+          api.datasets(pid).then((list) => !cancelled && setDatasets(list)).catch(() => undefined);
           break;
         }
         case "turn.completed":

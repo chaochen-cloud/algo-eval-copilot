@@ -1,13 +1,13 @@
 import { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, FileUp, Globe, Upload } from "lucide-react";
 import { api } from "../api";
-import type { AssetPreview, DataAsset } from "../types";
+import type { Dataset, DatasetImportPreview } from "../types";
 import { briefValue } from "../format";
-import { ErrorBox, Field, InfoBox, Modal, Spinner } from "./ui";
+import { ErrorBox, Field, InfoBox, Spinner } from "./ui";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function AssetStagePanel({ onCreated, onCancel }: { onCreated: (asset: DataAsset) => void; onCancel?: () => void }) {
+export default function DatasetImportPanel({ projectId, onDatasetImported, onCancel }: { projectId: string; onDatasetImported: (dataset: Dataset) => void; onCancel?: () => void }) {
   const [step, setStep] = useState<1 | 2>(1);
   const [mode, setMode] = useState<"upload" | "http">("upload");
   const [file, setFile] = useState<File | null>(null);
@@ -17,7 +17,7 @@ export function AssetStagePanel({ onCreated, onCancel }: { onCreated: (asset: Da
   const [responseField, setResponseField] = useState("");
   const [headersText, setHeadersText] = useState("{}");
   const [bodyText, setBodyText] = useState("{}");
-  const [preview, setPreview] = useState<AssetPreview | null>(null);
+  const [preview, setPreview] = useState<DatasetImportPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -25,6 +25,7 @@ export function AssetStagePanel({ onCreated, onCancel }: { onCreated: (asset: Da
   const [sampleIdField, setSampleIdField] = useState("sample_id");
   const [labelField, setLabelField] = useState("label");
   const [metadataText, setMetadataText] = useState("");
+  const [referencePolicy, setReferencePolicy] = useState<"required" | "optional">("required");
   const [creating, setCreating] = useState(false);
 
   const httpConfig = () => {
@@ -47,19 +48,19 @@ export function AssetStagePanel({ onCreated, onCancel }: { onCreated: (asset: Da
     setError(null);
     setPreviewLoading(true);
     try {
-      let result: AssetPreview;
+      let result: DatasetImportPreview;
       if (mode === "upload") {
         if (!file) throw new Error("请选择表格文件（csv / xlsx / json / jsonl）");
         const form = new FormData();
         form.append("file", file);
-        result = await api.previewAsset(form);
+        result = await api.previewDataset(form);
         if (!name.trim()) setName(file.name.replace(/\.(csv|xlsx|json|jsonl)$/i, ""));
       } else {
         if (!httpUrl.trim()) throw new Error("请填写 HTTP 接口地址");
         JSON.parse(headersText || "{}");
         if (httpMethod === "POST") JSON.parse(bodyText || "{}");
-        result = await api.previewAsset({ source_config: httpConfig() });
-        if (!name.trim()) setName("HTTP 数据资产");
+        result = await api.previewDataset({ source_config: httpConfig() });
+        if (!name.trim()) setName("HTTP 导入数据集");
       }
       setPreview(result);
       setSampleIdField(result.fields.includes("sample_id") ? "sample_id" : result.fields[0] || "sample_id");
@@ -75,7 +76,7 @@ export function AssetStagePanel({ onCreated, onCancel }: { onCreated: (asset: Da
   const doCreate = async () => {
     if (!preview) return;
     if (!name.trim()) {
-      setError("请填写资产名称");
+      setError("请填写数据集名称");
       return;
     }
     setError(null);
@@ -85,27 +86,28 @@ export function AssetStagePanel({ onCreated, onCancel }: { onCreated: (asset: Da
     if (labelField.trim()) fieldMapping.label_field = labelField.trim();
     if (metadataFields.length) fieldMapping.metadata_fields = metadataFields;
     try {
-      let asset: DataAsset;
+      let dataset: Dataset;
       if (mode === "upload") {
         if (!file) throw new Error("文件丢失，请返回重新选择");
         const form = new FormData();
+        form.append("project_id", projectId);
         form.append("name", name.trim());
         form.append("description", description);
+        form.append("reference_policy", referencePolicy);
         form.append("field_mapping", JSON.stringify(fieldMapping));
         form.append("file", file);
-        asset = await api.createAsset(form);
+        dataset = await api.uploadDataset(form);
       } else {
-        asset = await api.createAsset({ name: name.trim(), description, source_type: "http", source_config: httpConfig(), field_mapping: fieldMapping });
+        dataset = await api.importDatasetHttp({ project_id: projectId, name: name.trim(), description, source_config: httpConfig(), field_mapping: fieldMapping, reference_policy: referencePolicy });
+        while (dataset.status !== "ready" && dataset.status !== "failed") {
+          await sleep(600);
+          dataset = await api.dataset(dataset.id);
+        }
       }
-      let current = asset;
-      while (current.status !== "ready" && current.status !== "failed") {
-        await sleep(600);
-        current = await api.asset(asset.id);
-      }
-      if (current.status !== "ready") throw new Error(current.error || "资产准备失败");
-      onCreated(current);
+      if (dataset.status !== "ready") throw new Error(dataset.error || "数据集导入失败");
+      onDatasetImported(dataset);
     } catch (err: any) {
-      setError(err?.message || "导入资产失败");
+      setError(err?.message || "导入数据集失败");
       setCreating(false);
     }
   };
@@ -174,38 +176,36 @@ export function AssetStagePanel({ onCreated, onCancel }: { onCreated: (asset: Da
             </table>
           </div>
           <div className="form-grid two">
-            <Field label="资产名称" required><input className="input" value={name} onChange={(e) => setName(e.target.value)} disabled={creating} /></Field>
+            <Field label="数据集名称" required><input className="input" value={name} onChange={(e) => setName(e.target.value)} disabled={creating} /></Field>
             <Field label="说明（可选）"><input className="input" value={description} onChange={(e) => setDescription(e.target.value)} disabled={creating} /></Field>
           </div>
           <div className="form-grid three">
             <Field label="样本 ID 字段" required>
               <select className="select" value={sampleIdField} onChange={(e) => setSampleIdField(e.target.value)} disabled={creating}>{preview.fields.map((f) => <option key={f} value={f}>{f}</option>)}</select>
             </Field>
-            <Field label="标注字段（可选）" hint="资产阶段不校验标注；引用到项目时再按任务校验。">
+            <Field label="标注字段（可选）" hint="导入时按项目任务类型校验标注；无标注列时选择允许缺少参考值。">
               <select className="select" value={labelField} onChange={(e) => setLabelField(e.target.value)} disabled={creating}><option value="">无标注列</option>{preview.fields.map((f) => <option key={f} value={f}>{f}</option>)}</select>
             </Field>
             <Field label="元数据字段（可选）" hint="逗号分隔，留空则使用除 ID/标注外的全部字段。"><input className="input mono-input" value={metadataText} onChange={(e) => setMetadataText(e.target.value)} placeholder="channel, difficulty" disabled={creating} /></Field>
           </div>
+          <Field label="参考值策略" hint={referencePolicy === "optional" ? "允许缺少参考值；此数据集须使用组合评估。" : "每条样本都需要标注（默认）。"}>
+            <select className="select" value={referencePolicy} onChange={(e) => setReferencePolicy(e.target.value === "optional" ? "optional" : "required")} disabled={creating}>
+              <option value="required">每条样本都需要参考值（默认）</option>
+              <option value="optional">允许缺少参考值</option>
+            </select>
+          </Field>
           {error && <ErrorBox>{error}</ErrorBox>}
           <div className="modal-actions spread">
             <button className="btn btn-ghost" onClick={() => setStep(1)} disabled={creating}><ChevronLeft size={16} /> 返回</button>
             <div className="modal-actions-right">
               {onCancel && <button className="btn btn-ghost" onClick={onCancel} disabled={creating}>取消</button>}
               <button className="btn btn-primary" onClick={() => void doCreate()} disabled={creating}>
-                {creating ? <Spinner size={15} /> : <Upload size={15} />} {creating ? "正在导入…" : "导入资产"}
+                {creating ? <Spinner size={15} /> : <Upload size={15} />} {creating ? "正在导入…" : "导入数据集"}
               </button>
             </div>
           </div>
         </div>
       )}
     </div>
-  );
-}
-
-export default function AssetWizardModal({ onClose, onCreated }: { onClose: () => void; onCreated: (asset: DataAsset) => void }) {
-  return (
-    <Modal title="导入数据资产" subtitle="工作区级种子数据快照：先预览字段，再做字段映射导入；资产可被多个项目引用。" onClose={onClose} size="lg" ariaLabel="导入数据资产">
-      <AssetStagePanel onCreated={onCreated} onCancel={onClose} />
-    </Modal>
   );
 }

@@ -6,7 +6,7 @@ import { InfoBox, Modal } from "./ui";
 
 const HELP_SITE = "https://chaochen-cloud.github.io/algo-eval-copilot/";
 const STEPS = [
-  { title: "新建项目与评测种子", text: "在引导工作流内联新建项目；阶段 1 导入工作区级种子资产并引用为数据集。" },
+  { title: "新建项目与评测种子", text: "通过弹窗新建项目；阶段 1 导入项目数据集（上传表格或 HTTP 拉取），或选用历史数据集。" },
   { title: "获取评测数据", text: "阶段 2 上传被测系统输出（可自定义字段映射）、调用被测接口、本机命令或选用已有结果集。" },
   { title: "评测配置并发起执行", text: "阶段 3 配置指标、组合维度与 judge 评判作业，命名运行后发起执行；也可让本地 Agent 编排。" },
   { title: "汇总报告", text: "阶段 4 配置报告结构并生成报告；打开运行详情检查分数和证据，对比基线。" },

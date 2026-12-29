@@ -1,4 +1,4 @@
-import type { AgentHealth, AgentDiscovery, AgentProfile, AnnotationJob, AssetPreview, CombinationComparison, Comparison, DataAsset, Dataset, DatasetPreview, EvalRun, Dimension, MetricSpec, Project, ProjectDeletionPreview, ProjectDeletionResult, ReportInfo, ResultSet, ResultSetPreview, RunBrief, SampleRow, SessionEvent, SessionInfo, TaskType, WorkflowDemoResult,  } from "./types";
+import type { AgentHealth, AgentDiscovery, AgentProfile, AnnotationJob, CombinationComparison, Comparison, Dataset, DatasetImportPreview, DatasetPreview, EvalRun, Dimension, MetricSpec, Project, ProjectDeletionPreview, ProjectDeletionResult, ReportInfo, ResultSet, ResultSetPreview, RunBrief, SampleRow, SessionEvent, SessionInfo, TaskType, WorkflowDemoResult,  } from "./types";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -88,19 +88,12 @@ export const api = {
   // datasets
   datasets: (projectId?: string) => request<Dataset[]>(`/datasets${qs({ project_id: projectId })}`),
   dataset: (id: string) => request<Dataset>(`/datasets/${id}`),
-  datasetPreview: (id: string, limit = 20) => request<DatasetPreview>(`/datasets/${id}/preview${qs({ limit })}`),
-  createDatasetFromAsset: (payload: { project_id: string; asset_id: string; name: string; description?: string; reference_policy?: "required" | "optional"; metadata_fields?: string[] }) =>
-    request<Dataset>("/datasets/from-asset", { method: "POST", body: JSON.stringify(payload) }),
-
-  // data assets
-  assets: () => request<DataAsset[]>("/assets"),
-  asset: (id: string) => request<DataAsset>(`/assets/${id}`),
-  assetPreviewRows: (id: string, offset = 0, limit = 20) =>
-    request<{ asset: DataAsset; rows: any[]; total: number; offset: number; limit: number }>(`/assets/${id}/preview${qs({ offset, limit })}`),
-  previewAsset: (body: FormData | { source_config: Record<string, any> }) =>
-    request<AssetPreview>("/assets/preview", { method: "POST", body: body instanceof FormData ? body : JSON.stringify(body) }),
-  createAsset: (body: FormData | { name: string; description?: string; source_type: "http"; source_config: Record<string, any>; field_mapping?: Record<string, any> }) =>
-    request<DataAsset>("/assets", { method: "POST", body: body instanceof FormData ? body : JSON.stringify(body) }),
+  datasetPreview: (id: string, limit = 20, offset = 0) => request<DatasetPreview>(`/datasets/${id}/preview${qs({ limit, offset })}`),
+  uploadDataset: (form: FormData) => request<Dataset>("/datasets", { method: "POST", body: form }),
+  importDatasetHttp: (payload: { project_id: string; name: string; description?: string; source_config: Record<string, any>; field_mapping?: Record<string, any>; reference_policy?: "required" | "optional"; metadata_fields?: string[] }) =>
+    request<Dataset>("/datasets/http", { method: "POST", body: JSON.stringify(payload) }),
+  previewDataset: (body: FormData | { source_config: Record<string, any> }) =>
+    request<DatasetImportPreview>("/datasets/preview", { method: "POST", body: body instanceof FormData ? body : JSON.stringify(body) }),
 
   // annotation jobs
   annotations: (params: { project_id?: string; dataset_id?: string } = {}) => request<AnnotationJob[]>(`/annotations${qs(params)}`),

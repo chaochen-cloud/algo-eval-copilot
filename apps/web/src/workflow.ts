@@ -147,18 +147,9 @@ export async function rerunFrom(stage: number, ctx: WorkflowContext): Promise<vo
 
   if (stage <= 1) {
     const existing = workflow.datasetId ? ctx.datasets.find((d) => d.id === workflow.datasetId) : null;
-    if (existing) {
-      datasetId = existing.id;
-      datasetChecksum = existing.checksum;
-    } else {
-      if (!workflow.assetId) throw new Error("缺少资产 ID，无法重建数据集");
-      const dataset = await api.createDatasetFromAsset({
-        project_id: project.id, asset_id: workflow.assetId,
-        name: "引导数据集", reference_policy: "optional",
-      });
-      datasetId = dataset.id;
-      datasetChecksum = dataset.checksum;
-    }
+    if (!existing) throw new Error("数据集已删除，请重新导入");
+    datasetId = existing.id;
+    datasetChecksum = existing.checksum;
     await ctx.persist({ datasetId, datasetChecksum, stage: Math.max(workflow.stage || 1, 1), updatedAt: new Date().toISOString() });
     await ctx.refresh();
   }
