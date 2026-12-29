@@ -22,7 +22,6 @@ export interface Dimension {
   min_score?: number;
   max_score?: number;
   pass_threshold?: number | null;
-  prediction_source?: string | null;
   annotation_source?: string | null;
 }
 

@@ -206,25 +206,6 @@ async def test_annotation_human_import_validation_and_guards(client):
     assert bad.status_code == 400
 
 
-async def test_combination_per_source_prediction(client):
-    project = await create_project(client, "generation", "逐维来源")
-    dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1", "label": "old"}, {"sample_id": "s2", "label": "old"}])).json()
-    main = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "new"}, {"sample_id": "s2", "prediction": "new"}])
-    alternate = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "old"}, {"sample_id": "s2", "prediction": "old"}])
-    dim = {"id": "ref", "name": "参考", "method": "reference", "scope": {"kind": "has_reference"}, "metric": {"type": "generation"}}
-    base_payload = {"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": main["id"]}
-
-    async def run_with(extra):
-        response = await client.post("/api/runs", json={**base_payload, "combination": {"dimensions": [{**dim, **extra}]}})
-        assert response.status_code == 201, response.text
-        run = await wait_run(client, response.json()["id"])
-        assert run["status"] == "completed", run
-        return run["metric_results"][0]["metrics"]["exact_match"]
-
-    assert await run_with({}) == 0.0
-    assert await run_with({"prediction_source": alternate["id"]}) == 1.0
-
-
 async def test_combination_missing_annotation_and_source_validation(client):
     project = await create_project(client, "generation", "缺失标注")
     dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1"}, {"sample_id": "s2"}])).json()

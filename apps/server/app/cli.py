@@ -172,7 +172,7 @@ def _print_run(run: dict[str, Any], as_json: bool = False) -> None:
         for dimension in combination.get("dimensions") or []:
             dimension_id = dimension["id"]
             print(f"  - {dimension['name']} ({dimension_id}, {dimension['method']})")
-            sources = [f"{key}={dimension[key]}" for key in ("prediction_source", "annotation_source") if dimension.get(key)]
+            sources = [f"{key}={dimension[key]}" for key in ("annotation_source",) if dimension.get(key)]
             if sources:
                 print("    来源: " + ", ".join(sources))
             result = results.get(dimension_id) or {}

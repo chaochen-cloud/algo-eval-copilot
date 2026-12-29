@@ -109,7 +109,7 @@ async def execute_run(run_id: str) -> None:
             source_artifacts: dict[str, str] = {}
             source_provenance: dict[str, dict] = {}
             if combination:
-                source_ids = {dim[key] for dim in combination.get("dimensions", []) for key in ("prediction_source", "annotation_source") if dim.get(key)}
+                source_ids = {dim[key] for dim in combination.get("dimensions", []) for key in ("annotation_source",) if dim.get(key)}
                 for rs_id in source_ids:
                     src = db.get(ResultSet, rs_id)
                     if src is None or src.status != "ready":

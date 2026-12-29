@@ -121,7 +121,7 @@ async def test_generate_failure_isolates_and_invalid_schema_prediction(client, m
     assert by_id["s3"]["value"] == {"title": None, "quantity": None}
 
 
-async def test_generation_set_as_prediction_source(client, monkeypatch):
+async def test_generation_set_as_main_result(client, monkeypatch):
     from unittest.mock import AsyncMock
     from app.acp.judge import QoderJudge
 
@@ -132,26 +132,20 @@ async def test_generation_set_as_prediction_source(client, monkeypatch):
     monkeypatch.setattr(QoderJudge, "from_database", lambda: type("Judge", (), {"generate": generate})())
     project = await create_project(client, "structured", "生成作预测源")
     dataset = (await upload_mixed_dataset(client, project, [{"sample_id": "s1", "input": {"text": "a"}}, {"sample_id": "s2", "input": {"text": "b"}}])).json()
-    # 主结果集预测为标量（对 structured 无效）；prediction_source 指向有效的 generation 集
-    main = await upload_structured_result(client, project, dataset, [{"sample_id": "s1", "prediction": "主结果文本"}, {"sample_id": "s2", "prediction": "主结果文本2"}])
     job = (await create_generate_job(client, project, dataset, {"title": "string", "quantity": "integer"})).json()
     await client.post(f"/api/annotations/{job['id']}/run")
     job = await wait_annotation(client, job["id"])
     gen_rs = job["revisions"][-1]["result_set_id"]
-    sourced = {**rule_dimension("sourced", "human", {"kind": "all"}), "prediction_source": gen_rs}
-    base_dim = rule_dimension("base", "human", {"kind": "all"})
-    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": main["id"], "combination": {"dimensions": [sourced, base_dim]}})
+    # generation 派生集作为阶段②主结果集：维度读到有效对象预测 → 待评
+    sourced = rule_dimension("sourced", "human", {"kind": "all"})
+    response = await client.post("/api/runs", json={"project_id": project["id"], "dataset_id": dataset["id"], "result_set_id": gen_rs, "combination": {"dimensions": [sourced]}})
     assert response.status_code == 201, response.text
     run = await wait_run(client, response.json()["id"])
     assert run["status"] == "completed"
     by_dim = {d["id"]: d["counts"] for d in run["metric_results"]}
-    # 引用 generation 集的维度读到有效对象预测 → 待评；使用主结果集（标量无效）的维度 → 失败
     assert by_dim["sourced"]["pending"] == 2 and by_dim["sourced"]["failed"] == 0
-    assert by_dim["base"]["failed"] == 2 and by_dim["base"]["pending"] == 0
     samples = (await client.get(f"/api/runs/{run['id']}/samples")).json()["items"]
-    assert samples[0]["prediction"] == "主结果文本"  # base 预测保留供汇总
     assert samples[0]["dimensions"]["sourced"]["status"] == "pending"
-    assert samples[0]["dimensions"]["base"]["reason_code"] == "invalid_prediction"
 
 
 async def test_workflow_patch_round_trip_merge_and_cap(client):

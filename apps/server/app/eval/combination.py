@@ -14,7 +14,7 @@ from .metrics import (
 
 REFERENCE_METRICS = {"classification", "ranking", "generation", "regression", "rag_retrieval", "agent_success", "agent_tools"}
 STATES = ("scored", "pending", "failed", "not_applicable")
-SOURCE_KEYS = ("prediction_source", "annotation_source")
+SOURCE_KEYS = ("annotation_source",)
 
 
 def missing_reference(value: Any) -> bool:
@@ -285,14 +285,13 @@ async def run_combination(
     effective: dict[str, dict] = {}
     for dim in plan["dimensions"]:
         ident, method = dim["id"], dim["method"]
-        pred_source = source_maps.get(dim["prediction_source"]) if dim.get("prediction_source") else None
         ann_source = dim.get("annotation_source")
         ann_map = source_maps.get(ann_source, {}) if ann_source else {}
         ann_provenance = source_provenance.get(ann_source) if ann_source else None
         eff: dict[str, dict] = {}
         for row in rows:
             sid = row["sample_id"]
-            prediction = pred_source.get(sid) if pred_source is not None else row["prediction"]
+            prediction = row["prediction"]
             label = row["label"]
             prediction = prediction if finite_json(prediction) else None
             label = label if finite_json(label) else None
