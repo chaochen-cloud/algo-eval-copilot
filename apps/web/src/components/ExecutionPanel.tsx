@@ -191,13 +191,22 @@ export default function ExecutionPanel({
     };
   }, [current?.id, current?.session_id, refreshExecution]);
 
-  // 执行结束后加载宽表结果
+  // 加载宽表结果（运行中实时刷新，结束后以过程文件为权威）
   useEffect(() => {
-    if (!current || active) return;
-    void loadWideRows(current.id, 0);
-    refreshExecution(current.id);
+    if (!current) return;
+    void loadWideRows(current.id, wideOffset);
+    if (!active) refreshExecution(current.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current?.id, current?.status]);
+  }, [current?.id, current?.status, wideOffset]);
+
+  // 运行中定时刷新宽表，实时展示已完成的样本行
+  useEffect(() => {
+    if (!current || !active) return;
+    const timer = setInterval(() => {
+      void loadWideRows(current.id, wideOffset);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [current?.id, active, wideOffset, loadWideRows]);
 
   // 样本列表分页加载（以过程文件为权威）；切换执行/页码/筛选时重载
   useEffect(() => {
@@ -512,9 +521,9 @@ export default function ExecutionPanel({
             </div>
           )}
 
-          {!active && wideRows && wideRows.total > 0 && (
+          {wideRows && wideRows.total > 0 && (
             <div className="field">
-              <span className="field-label">执行宽表（原始列 + 标注列）</span>
+              <span className="field-label">执行宽表（原始列 + 标注列）{active ? " · 实时" : ""}</span>
               <DataTable
                 columns={wideColumns}
                 rows={wideRows.items}

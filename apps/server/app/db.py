@@ -33,6 +33,9 @@ def init_db() -> None:
         with engine.begin() as conn:
             if not any(col["name"] == "warnings" for col in inspect(conn).get_columns("executions")):
                 conn.execute(text("ALTER TABLE executions ADD COLUMN warnings INTEGER NOT NULL DEFAULT 0"))
+            if not any(col["name"] == "kind" for col in inspect(conn).get_columns("sessions")):
+                conn.execute(text("ALTER TABLE sessions ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'chat'"))
+                conn.execute(text("UPDATE sessions SET kind='execution' WHERE title LIKE '评测执行%'"))
 
 
 def get_db():

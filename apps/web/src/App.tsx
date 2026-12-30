@@ -216,6 +216,11 @@ export default function App() {
           if (cancelled) return;
           try {
             const event = JSON.parse(ev.data) as SessionEvent;
+            if ((event as any).type === "__replay_done__") {
+              // 历史回放结束：以 DB 权威状态校准，避免回放窗口内的陈旧 running 覆盖真实状态
+              api.session(sid).then((s) => { if (!cancelled) setSessionDetail(s); }).catch(() => undefined);
+              return;
+            }
             setEvents((prev) => (prev.some((x) => x.seq === event.seq) ? prev : [...prev, event]));
             handleLiveEvent(event);
           } catch {
@@ -225,6 +230,13 @@ export default function App() {
         source.onerror = () => {
           if (!cancelled) setStreamState("reconnecting");
         };
+        // 回放的历史状态事件可能滞后于真实状态（如服务重启恢复为 idle 但未补事件），以 DB 权威状态校准
+        api
+          .session(sid)
+          .then((s) => {
+            if (!cancelled) setSessionDetail(s);
+          })
+          .catch(() => undefined);
       })
       .catch((err) => {
         if (cancelled) return;

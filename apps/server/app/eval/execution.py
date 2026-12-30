@@ -87,6 +87,7 @@ async def execute_execution(execution_id: str, *, seed_rows: list[dict] | None =
         else:
             session = Session(
                 id=new_id("ses"), project_id=project_id, agent_profile_id=execution.agent_profile_id,
+                kind="execution",
                 title=f"评测执行 · {execution.name or execution.id}", status="running",
                 workspace_path=str(config.WORKSPACE_DIR / config.EXECUTIONS_DIR / execution_id),
             )

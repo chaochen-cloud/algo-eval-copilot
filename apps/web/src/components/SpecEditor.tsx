@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Layers, Plus, Save, Trash2 } from "lucide-react";
+import { Layers, Plus, Save, Sparkles, Trash2 } from "lucide-react";
 import { api } from "../api";
 import type { EvalSpec, EvalTable, Project, SpecDimension, SpecField, SpecFieldType, SpecWidePreview } from "../types";
 import { fmtShortDate } from "../format";
@@ -58,6 +58,43 @@ export default function SpecEditor({
   const [preview, setPreview] = useState<SpecWidePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [aiDescription, setAiDescription] = useState("");
+  const [aiModel, setAiModel] = useState("");
+  const [aiModels, setAiModels] = useState<string[]>([]);
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.qoderModels().then((d) => setAiModels(d.models || [])).catch(() => undefined);
+  }, []);
+
+  const generateWithAI = async () => {
+    if (!aiDescription.trim()) {
+      setAiError("请先描述你要评估的内容与关心的要点");
+      return;
+    }
+    setAiGenerating(true);
+    setAiError(null);
+    try {
+      const draft = await api.generateSpec({
+        project_id: project.id,
+        description: aiDescription.trim(),
+        eval_table_id: table?.id,
+        model: aiModel || undefined,
+      });
+      setEditingId(null);
+      setName(draft.name || "AI 生成规范");
+      setRules(draft.rules || "");
+      setDimensions(draft.dimensions?.length ? draft.dimensions.map((d) => ({ ...d, fields: d.fields.map((f) => ({ ...f })) })) : [emptyDimension(1)]);
+      setInputColumns(draft.input_columns || []);
+      setError(null);
+      onToast("success", "AI 规范草稿已生成，请审阅修改后保存");
+    } catch (err: any) {
+      setAiError(err?.message || "AI 生成规范失败");
+    } finally {
+      setAiGenerating(false);
+    }
+  };
 
   const loadSpecIntoEditor = (spec: EvalSpec) => {
     setEditingId(spec.id);
@@ -237,6 +274,38 @@ export default function SpecEditor({
             ))}
           </div>
         )}
+      </section>
+
+      <section className="detail-card form-stack">
+        <div className="detail-section-title">AI 生成规范</div>
+        <div className="detail-note">用自然语言描述你要评估的内容与关心的要点，AI 自动生成结构化规范草稿（维度/字段/规则），填入下方编辑器供你审阅修改后保存。</div>
+        <Field label="评估诉求描述" required>
+          <textarea
+            className="textarea"
+            rows={4}
+            value={aiDescription}
+            onChange={(e) => setAiDescription(e.target.value)}
+            placeholder="例如：评估客服回答的质量，关心是否准确回应问题、信息是否完整、是否给出可操作的下一步，按 0–10 打分并判定是否合格。"
+            disabled={aiGenerating}
+          />
+        </Field>
+        <div className="spec-dim-head">
+          <label className="field">
+            <span className="field-label">生成模型</span>
+            <select className="select" value={aiModel} onChange={(e) => setAiModel(e.target.value)} disabled={aiGenerating}>
+              <option value="">默认模型</option>
+              {aiModels.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+            <span className="field-hint">{table ? `将参考评测表「${table.name}」的列生成 input_columns。` : "未选评测表时不约束输入列。"}</span>
+          </label>
+        </div>
+        {aiError && <ErrorBox>{aiError}</ErrorBox>}
+        <div className="form-actions">
+          <button className="btn btn-primary btn-sm" onClick={() => void generateWithAI()} disabled={aiGenerating || !aiDescription.trim()}>
+            {aiGenerating ? <Spinner size={13} /> : <Sparkles size={13} />}
+            {aiGenerating ? "AI 生成中…" : "AI 生成规范"}
+          </button>
+        </div>
       </section>
 
       <section className="detail-card form-stack">

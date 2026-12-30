@@ -37,16 +37,20 @@ interface FilterRow {
 export default function ReportPanel({
   project,
   execution,
+  executions,
   reports,
   reportId,
+  onSelectExecution,
   onSelectReport,
   onGenerated,
   onToast,
 }: {
   project: Project;
   execution: Execution | null;
+  executions: Execution[];
   reports: EvalReport[];
   reportId: string | null;
+  onSelectExecution: (execution: Execution) => void;
   onSelectReport: (report: EvalReport) => void;
   onGenerated: (report: EvalReport) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
@@ -182,6 +186,25 @@ export default function ReportPanel({
 
   return (
     <div className="form-stack">
+      <section className="detail-card form-stack">
+        <div className="detail-section-title">报告数据源</div>
+        <label className="field">
+          <span className="field-label">以哪份执行数据为准</span>
+          <select
+            className="select"
+            value={execution?.id || ""}
+            onChange={(e) => { const exe = executions.find((x) => x.id === e.target.value); if (exe) onSelectExecution(exe); }}
+            disabled={generating || executions.length === 0}
+          >
+            {executions.length === 0 && <option value="">请先在阶段 3 发起执行</option>}
+            {executions.map((exe) => (
+              <option key={exe.id} value={exe.id}>{exe.name}（{exe.processed}/{exe.total} · {exe.status}）</option>
+            ))}
+          </select>
+          <span className="field-hint">报告基于所选执行的标注宽表统计；切换执行会重置度量配置。仅已结束的执行可生成报告。</span>
+        </label>
+      </section>
+
       {!execution && <InfoBox>请先在阶段 3 发起执行；执行结束后即可配置度量并生成报告。</InfoBox>}
       {execution && !finished && <InfoBox>执行尚未结束（{execution.status}），结束后可生成报告。</InfoBox>}
 

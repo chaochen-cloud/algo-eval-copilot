@@ -45,6 +45,7 @@ class Session(Base):
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ses"))
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
     agent_profile_id: Mapped[str] = mapped_column(ForeignKey("agent_profiles.id"))
+    kind: Mapped[str] = mapped_column(String(16), default="chat", server_default="chat")
     title: Mapped[str] = mapped_column(String(240), default="新会话")
     status: Mapped[str] = mapped_column(String(32), default="idle")
     acp_session_id: Mapped[str | None] = mapped_column(String(120), nullable=True)

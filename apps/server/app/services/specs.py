@@ -104,3 +104,42 @@ def wide_preview(dimensions: list[dict[str, Any]], raw_columns: list[dict], rows
             merged[col] = None
         skeleton.append(merged)
     return {"raw_columns": raw_columns, "annotation_columns": ann_cols, "rows": skeleton}
+
+
+async def generate_spec_draft(description: str, columns: list[dict] | None, model: str | None = None) -> dict[str, Any]:
+    from .. import config
+    from ..acp.judge import QoderJudge
+    from ..eval.structured import extract_json
+    from ..utils import new_id
+
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError("请填写评估诉求描述")
+    columns = columns or []
+    column_names = [c["key"] for c in columns]
+    columns_block = f"可用数据列：{', '.join(column_names)}\n" if column_names else ""
+    prompt = (
+        "你是评测规范设计助手。根据用户的评估诉求设计一份结构化评测规范，只返回一个 JSON 对象，不要输出解释。\n"
+        f"用户评估诉求：\n{description.strip()}\n"
+        f"{columns_block}"
+        "规范 JSON 结构示例：\n"
+        '{"name": "规范名称", "rules": "总体评估说明", "input_columns": ["从可用列中选"], '
+        '"dimensions": [{"id": "dim_1", "name": "维度名", "rules": "该维度评分规则", '
+        '"fields": [{"key": "score", "type": "number", "score_range": [0, 10], "description": "字段说明"}]}]}\n'
+        "约束：dimensions 1–20 个；每维度 fields 1–32 个；type 限 number/integer/boolean/string/enum/array；"
+        "number/integer 可设 score_range:[min,max]；enum 类型须给非空 enum 字符串数组；"
+        "id 与 key 仅用字母/数字/下划线/连字符且以字母或数字开头；input_columns 只能从可用数据列中选（无可用列时留空数组）。"
+        "维度与字段应贴合用户诉求，规则描述清晰可评分。\n"
+        "只输出符合上述结构的 JSON 对象。"
+    )
+    judge = QoderJudge.from_database(model)
+    work_dir = config.ensure_dir(config.WORKSPACE_DIR / ".spec-gen" / new_id("gen"))
+    result = await judge.complete(prompt, work_dir, timeout=120)
+    try:
+        obj = extract_json(result["text"])
+    except ValueError as exc:
+        raise ValueError(f"AI 输出不是合法规范 JSON：{exc}") from exc
+    dimensions = validate_dimensions(obj.get("dimensions"))
+    input_columns = validate_input_columns(obj.get("input_columns"), columns if columns else None)
+    name = str(obj.get("name") or "AI 生成规范")[:200]
+    rules = str(obj.get("rules") or "")
+    return {"name": name, "rules": rules, "dimensions": dimensions, "input_columns": input_columns}

@@ -129,6 +129,8 @@ export const api = {
   evalSpec: (id: string) => request<EvalSpec>(`/eval-specs/${id}`),
   createEvalSpec: (projectId: string, payload: EvalSpecPayload) =>
     request<EvalSpec>(`/projects/${projectId}/eval-specs`, { method: "POST", body: JSON.stringify(payload) }),
+  generateSpec: (payload: { project_id: string; description: string; eval_table_id?: string; model?: string }) =>
+    request<EvalSpecPayload>("/eval-specs/generate", { method: "POST", body: JSON.stringify(payload) }),
   updateEvalSpec: (id: string, patch: Partial<EvalSpecPayload>) =>
     request<EvalSpec>(`/eval-specs/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteEvalSpec: (id: string) => request<{ deleted: boolean }>(`/eval-specs/${id}`, { method: "DELETE" }),

@@ -183,6 +183,24 @@ def spec_wide_preview(spec_id: str, eval_table_id: str, db: DbSession = Depends(
     return spec_service.wide_preview(spec.dimensions or [], table.columns or [], rows)
 
 
+@router.post("/eval-specs/generate")
+async def generate_eval_spec(body: dict = Body(...), db: DbSession = Depends(get_db)):
+    project = _get_or_404(db, Project, body.get("project_id"), "项目")
+    columns = None
+    if body.get("eval_table_id"):
+        table = _get_or_404(db, EvalTable, body["eval_table_id"], "评测表")
+        if table.project_id != project.id:
+            raise HTTPException(status_code=400, detail="评测表不属于当前项目")
+        columns = table.columns or []
+    try:
+        draft = await spec_service.generate_spec_draft(body.get("description"), columns, body.get("model"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI 生成规范失败：{str(exc)[:300]}")
+    return draft
+
+
 # ---------------------------------------------------------------------------
 # Stage 3 · 评测执行
 # ---------------------------------------------------------------------------

@@ -110,6 +110,22 @@ class QoderJudge:
     async def annotate(self, inputs: list[dict[str, Any]], params: dict[str, Any], work_dir: Path) -> dict[str, dict[str, Any]]:
         return await self._run(inputs, params, work_dir, "annotate_one")
 
+    async def complete(self, prompt: str, work_dir: Path, timeout: float = 120.0) -> dict[str, Any]:
+        connection = await asyncio.wait_for(judge_pool.acquire(self), timeout=timeout)
+        healthy = False
+        try:
+            self.agent_info = connection.agent_info
+            result = await asyncio.wait_for(connection.complete_one(prompt, work_dir), timeout=timeout)
+            healthy = True
+            return result
+        finally:
+            release = asyncio.create_task(judge_pool.release(connection, healthy=healthy))
+            try:
+                await asyncio.shield(release)
+            except asyncio.CancelledError:
+                await release
+                raise
+
     async def _run(self, inputs: list[dict[str, Any]], params: dict[str, Any], work_dir: Path, method_name: str) -> dict[str, dict[str, Any]]:
         if params.get("isolate_errors"):
             return await self._score_independently(inputs, params, work_dir, method_name)
@@ -405,6 +421,30 @@ class _JudgeConnection:
             raise JudgeError("Qoder 标注回合未正常结束，未产出标注")
         if self.tool_requested:
             raise JudgeError("Qoder 标注尝试使用工具，操作已拒绝，未采纳该标注")
+        return {"text": "".join(self.text), "acp_session_id": self.current_session, "prompt": prompt}
+
+    async def complete_one(self, prompt: str, work_dir: Path) -> dict[str, Any]:
+        self.current_session = None
+        self.text = []
+        self.tool_requested = False
+        sample_workspace = config.ensure_dir(work_dir / "complete" / new_id("case"))
+        (sample_workspace / "AGENTS.md").write_text(GENERATE_INSTRUCTIONS, encoding="utf-8")
+        try:
+            session = await self.client.new_session(str(sample_workspace))
+            self.current_session = session["sessionId"]
+            modes = (session.get("modes") or {}).get("availableModes") or []
+            if any(mode.get("id") == "dontAsk" for mode in modes):
+                await self.client.set_mode(self.current_session, "dontAsk")
+            result = await self.client.prompt(self.current_session, prompt)
+        except RpcError as exc:
+            message = exc.message.lower()
+            if exc.code == 401 or any(text in message for text in ("authentication required", "not authenticated", "login required", "qodercontext not created", "登录已失效", "登录已过期")):
+                raise JudgeError("Qoder 登录态已失效，请在本机完成 qoder login 后重试") from exc
+            raise
+        if result.get("stopReason") != "end_turn":
+            raise JudgeError("Qoder 回合未正常结束，未产出结果")
+        if self.tool_requested:
+            raise JudgeError("Qoder 尝试使用工具，操作已拒绝，未采纳该结果")
         return {"text": "".join(self.text), "acp_session_id": self.current_session, "prompt": prompt}
 
     async def close(self) -> None:

@@ -134,8 +134,10 @@ export default function WorkflowStepper({
             <ReportPanel
               project={project}
               execution={wf.currentExecution}
+              executions={wf.executions}
               reports={wf.reports}
               reportId={wf.workflow.reportId || null}
+              onSelectExecution={(exe) => void wf.selectExecution(exe)}
               onSelectReport={(report) => void wf.selectReport(report)}
               onGenerated={(report) => void wf.generateReport(report)}
               onToast={onToast}

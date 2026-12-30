@@ -239,7 +239,7 @@ def update_project(project_id: str, payload: ProjectUpdate, db: DbSession = Depe
 
 @router.get("/sessions")
 def list_sessions(project_id: str | None = None, limit: int = Query(default=100, ge=1, le=300), db: DbSession = Depends(get_db)):
-    stmt = select(SessionModel).order_by(SessionModel.updated_at.desc()).limit(limit)
+    stmt = select(SessionModel).where(SessionModel.kind != "execution").order_by(SessionModel.updated_at.desc()).limit(limit)
     if project_id:
         stmt = stmt.where(SessionModel.project_id == project_id)
     sessions = db.scalars(stmt).all()
@@ -393,6 +393,7 @@ async def stream_session_events(
                     data = {"seq": e.seq, "type": e.type, "payload": e.payload or {}, "created_at": iso(e.created_at)}
                     yield "data: " + json.dumps(data, ensure_ascii=False) + "\n\n"
                     last_sent = e.seq
+                yield "data: " + json.dumps({"type": "__replay_done__", "seq": last_sent, "payload": {}}, ensure_ascii=False) + "\n\n"
             while True:
                 if await request.is_disconnected():
                     break
