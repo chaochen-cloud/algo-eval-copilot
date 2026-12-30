@@ -22,7 +22,7 @@ from .serializers_eval import eval_report_dict, eval_spec_dict, eval_table_dict,
 from .services import eval_tables as table_service
 from .services import specs as spec_service
 from .eval.execution import execute_execution, request_cancel, prepare_in_place_retry
-from .eval.report_metrics import compute_metrics, render_markdown
+from .eval.report_metrics import compute_metrics, render_markdown, generate_ai_report, REPORT_TEMPLATES
 from .utils import new_id, now_utc, read_jsonl, write_json
 
 router = APIRouter(prefix="/api")
@@ -33,6 +33,20 @@ def _get_or_404(db: DbSession, model, ident: str, label: str):
     if obj is None:
         raise HTTPException(status_code=404, detail=f"{label}不存在: {ident}")
     return obj
+
+
+def _report_meta(exe: Execution, db: DbSession) -> dict:
+    table = db.get(EvalTable, exe.eval_table_id)
+    spec = db.get(EvalSpec, exe.eval_spec_id)
+    agent = db.get(AgentProfile, exe.agent_profile_id)
+    return {
+        "table_name": table.name if table else "",
+        "spec_name": (spec.name if spec else "") or (exe.spec_snapshot or {}).get("name", ""),
+        "agent_name": agent.name if agent else exe.agent_profile_id,
+        "model": exe.model,
+        "model_args": exe.model_args or {},
+        "simulated": bool(exe.simulated),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -375,7 +389,8 @@ def create_report(execution_id: str, body: dict = Body(...), db: DbSession = Dep
     rows = read_jsonl(Path(exe.wide_table_path))
     result = compute_metrics(rows, metric_config)
     title = str(body.get("title") or "").strip() or f"评测报告 · {exe.name}"
-    markdown = render_markdown(title, exe.name, result, metric_config)
+    meta = _report_meta(exe, db)
+    markdown = render_markdown(title, exe.name, result, metric_config, meta=meta)
     report = EvalReport(
         id=new_id("rpt"), project_id=exe.project_id, execution_id=exe.id, title=title,
         metric_config=metric_config, metrics=result, status="ready", created_at=now_utc(),
@@ -384,11 +399,54 @@ def create_report(execution_id: str, body: dict = Body(...), db: DbSession = Dep
     report.markdown_path = str(directory / "report.md")
     report.json_path = str(directory / "report.json")
     Path(report.markdown_path).write_text(markdown, encoding="utf-8")
-    write_json(Path(report.json_path), {"title": title, "execution_id": exe.id, "metric_config": metric_config, "metrics": result})
+    write_json(Path(report.json_path), {"title": title, "execution_id": exe.id, "meta": meta, "metric_config": metric_config, "metrics": result})
     db.add(report)
     db.commit()
     db.refresh(report)
     return eval_report_dict(report, markdown=markdown)
+
+
+@router.get("/report-templates")
+def list_report_templates():
+    return {"templates": REPORT_TEMPLATES}
+
+
+@router.post("/executions/{execution_id}/ai-report", status_code=201)
+async def create_ai_report(execution_id: str, body: dict = Body(...), db: DbSession = Depends(get_db)):
+    exe = _get_or_404(db, Execution, execution_id, "执行")
+    if exe.status not in ("succeeded", "cancelled", "failed"):
+        raise HTTPException(status_code=409, detail="执行尚未结束，无法生成报告")
+    if not exe.wide_table_path or not Path(exe.wide_table_path).exists():
+        raise HTTPException(status_code=409, detail="执行无宽表结果")
+    rows = read_jsonl(Path(exe.wide_table_path))
+    counters = {"total": exe.total, "processed": exe.processed, "succeeded": exe.succeeded, "warnings": exe.warnings, "failed": exe.failed}
+    meta = _report_meta(exe, db)
+    try:
+        draft = await generate_ai_report(
+            rows, exe.spec_snapshot or {}, counters,
+            template=body.get("template") or "comprehensive",
+            custom_prompt=body.get("custom_prompt"), model=body.get("model"), execution_name=exe.name,
+            meta=meta,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI 生成报告失败：{str(exc)[:300]}")
+    title = str(body.get("title") or "").strip() or f"AI 评测报告 · {exe.name}"
+    metric_config = {**draft["metric_config"], "_ai_template": draft["template"]}
+    report = EvalReport(
+        id=new_id("rpt"), project_id=exe.project_id, execution_id=exe.id, title=title,
+        metric_config=metric_config, metrics=draft["metrics"], status="ready", created_at=now_utc(),
+    )
+    directory = config.ensure_dir(config.WORKSPACE_DIR / config.EVAL_REPORTS_DIR / report.id)
+    report.markdown_path = str(directory / "report.md")
+    report.json_path = str(directory / "report.json")
+    Path(report.markdown_path).write_text(draft["markdown"], encoding="utf-8")
+    write_json(Path(report.json_path), {"title": title, "execution_id": exe.id, "meta": meta, "metric_config": metric_config, "metrics": draft["metrics"], "ai_generated": True})
+    db.add(report)
+    db.commit()
+    db.refresh(report)
+    return eval_report_dict(report, markdown=draft["markdown"])
 
 
 @router.get("/projects/{project_id}/eval-reports")
@@ -428,6 +486,17 @@ def download_report(report_id: str, format: str = Query("md"), db: DbSession = D
         return Response("\ufeff" + buffer.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{report.id}.csv"'})
     markdown = Path(report.markdown_path).read_text(encoding="utf-8") if report.markdown_path else ""
     return Response(markdown, media_type="text/markdown", headers={"Content-Disposition": f'attachment; filename="{report.id}.md"'})
+
+
+@router.delete("/eval-reports/{report_id}")
+def delete_report(report_id: str, db: DbSession = Depends(get_db)):
+    report = _get_or_404(db, EvalReport, report_id, "报告")
+    db.delete(report)
+    db.commit()
+    directory = config.WORKSPACE_DIR / config.EVAL_REPORTS_DIR / report_id
+    if directory.exists():
+        shutil.rmtree(directory, ignore_errors=True)
+    return {"deleted": True}
 
 
 # ---------------------------------------------------------------------------

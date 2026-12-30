@@ -140,6 +140,7 @@ export default function WorkflowStepper({
               onSelectExecution={(exe) => void wf.selectExecution(exe)}
               onSelectReport={(report) => void wf.selectReport(report)}
               onGenerated={(report) => void wf.generateReport(report)}
+              onDeleted={(id) => void wf.removeReport(id)}
               onToast={onToast}
             />
           )}

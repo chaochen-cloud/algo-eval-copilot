@@ -164,8 +164,12 @@ export const api = {
   // stage 4 · 评测报告（eval reports）
   createEvalReport: (executionId: string, payload: { title?: string; metric_config: MetricConfig }) =>
     request<EvalReport>(`/executions/${executionId}/reports`, { method: "POST", body: JSON.stringify(payload) }),
+  createAiReport: (executionId: string, payload: { template?: string; custom_prompt?: string; model?: string; title?: string }) =>
+    request<EvalReport>(`/executions/${executionId}/ai-report`, { method: "POST", body: JSON.stringify(payload) }),
+  reportTemplates: () => request<{ templates: Record<string, string> }>("/report-templates"),
   evalReports: (projectId: string) => request<EvalReport[]>(`/projects/${projectId}/eval-reports`),
   evalReport: (id: string) => request<EvalReport>(`/eval-reports/${id}`),
+  deleteEvalReport: (id: string) => request<{ deleted: boolean }>(`/eval-reports/${id}`, { method: "DELETE" }),
   evalReportDownloadUrl: (id: string, format: "md" | "json" | "csv") =>
     `/api/eval-reports/${id}/download${qs({ format })}`,
 

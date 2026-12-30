@@ -25,6 +25,7 @@ export interface EvalWorkflowState {
   saveExecutionConfig: (config: Record<string, any>) => Promise<void>;
   selectReport: (report: EvalReport) => Promise<void>;
   generateReport: (report: EvalReport) => Promise<void>;
+  removeReport: (id: string) => Promise<void>;
   upsertTable: (table: EvalTable) => void;
   removeTable: (id: string) => void;
   upsertSpec: (spec: EvalSpec) => void;
@@ -185,6 +186,16 @@ export function useEvalWorkflow({
     [patchWorkflow],
   );
 
+  const removeReport = useCallback(
+    async (id: string) => {
+      setReports((prev) => prev.filter((r) => r.id !== id));
+      if (workflow.reportId === id) {
+        await patchWorkflow({ reportId: null });
+      }
+    },
+    [patchWorkflow, workflow.reportId],
+  );
+
   const upsertTable = useCallback((table: EvalTable) => setTables((prev) => upsert(prev, table)), []);
   const removeTable = useCallback((id: string) => setTables((prev) => prev.filter((t) => t.id !== id)), []);
   const upsertSpec = useCallback((spec: EvalSpec) => setSpecs((prev) => upsert(prev, spec)), []);
@@ -216,6 +227,7 @@ export function useEvalWorkflow({
     saveExecutionConfig,
     selectReport,
     generateReport,
+    removeReport,
     upsertTable,
     removeTable,
     upsertSpec,
