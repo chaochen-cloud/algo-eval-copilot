@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import type { EvalReport, EvalSpec, EvalTable, Execution, Project, ProjectWorkflow } from "./types";
+import type { EvalReport, EvalSpec, EvalTable, Execution, InspectionState, Project, ProjectWorkflow } from "./types";
 
 export interface EvalWorkflowState {
   workflow: ProjectWorkflow;
@@ -15,8 +15,10 @@ export interface EvalWorkflowState {
   currentSpec: EvalSpec | null;
   currentExecution: Execution | null;
   currentReport: EvalReport | null;
-  done: Record<1 | 2 | 3 | 4, boolean>;
+  inspection: InspectionState | null;
+  done: Record<1 | 2 | 3 | 4 | 5, boolean>;
   refresh: () => Promise<void>;
+  reloadInspection: () => Promise<void>;
   gotoStage: (stage: number) => Promise<void>;
   selectTable: (table: EvalTable) => Promise<void>;
   selectSpec: (spec: EvalSpec) => Promise<void>;
@@ -53,6 +55,7 @@ export function useEvalWorkflow({
   const [specs, setSpecs] = useState<EvalSpec[]>([]);
   const [executions, setExecutions] = useState<Execution[]>([]);
   const [reports, setReports] = useState<EvalReport[]>([]);
+  const [inspection, setInspection] = useState<InspectionState | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,11 +109,30 @@ export function useEvalWorkflow({
   const currentExecution = useMemo(() => executions.find((e) => e.id === workflow.executionId) || null, [executions, workflow.executionId]);
   const currentReport = useMemo(() => reports.find((r) => r.id === workflow.reportId) || null, [reports, workflow.reportId]);
 
-  const done: Record<1 | 2 | 3 | 4, boolean> = {
+  const reloadInspection = useCallback(async () => {
+    const eid = workflow.executionId;
+    if (!eid) {
+      setInspection(null);
+      return;
+    }
+    try {
+      const state = await api.inspection(eid);
+      setInspection(state.exists ? state : null);
+    } catch {
+      setInspection(null);
+    }
+  }, [workflow.executionId]);
+
+  useEffect(() => {
+    void reloadInspection();
+  }, [reloadInspection]);
+
+  const done: Record<1 | 2 | 3 | 4 | 5, boolean> = {
     1: !!currentTable && currentTable.status === "ready",
     2: !!currentSpec,
     3: !!currentExecution && currentExecution.status === "succeeded",
-    4: !!currentReport,
+    4: !!inspection && inspection.meta?.status === "completed",
+    5: !!currentReport,
   };
 
   const gotoStage = useCallback(
@@ -173,7 +195,7 @@ export function useEvalWorkflow({
 
   const selectReport = useCallback(
     async (report: EvalReport) => {
-      await patchWorkflow({ reportId: report.id, executionId: report.execution_id, stage: 4 });
+      await patchWorkflow({ reportId: report.id, executionId: report.execution_id, stage: 5 });
     },
     [patchWorkflow],
   );
@@ -181,7 +203,7 @@ export function useEvalWorkflow({
   const generateReport = useCallback(
     async (report: EvalReport) => {
       setReports((prev) => upsert(prev, report));
-      await patchWorkflow({ reportId: report.id, stage: 4 });
+      await patchWorkflow({ reportId: report.id, stage: 5 });
     },
     [patchWorkflow],
   );
@@ -217,8 +239,10 @@ export function useEvalWorkflow({
     currentSpec,
     currentExecution,
     currentReport,
+    inspection,
     done,
     refresh,
+    reloadInspection,
     gotoStage,
     selectTable,
     selectSpec,

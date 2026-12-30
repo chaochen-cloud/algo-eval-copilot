@@ -5,6 +5,7 @@ import { useEvalWorkflow } from "../useEvalWorkflow";
 import EvalTablePanel from "./EvalTablePanel";
 import SpecEditor from "./SpecEditor";
 import ExecutionPanel from "./ExecutionPanel";
+import InspectionPanel from "./InspectionPanel";
 import ReportPanel from "./ReportPanel";
 import { ErrorBox, Spinner } from "./ui";
 
@@ -12,7 +13,8 @@ const STAGES = [
   { n: 1, title: "评测数据", desc: "上传或拉取已含待评内容的二维表" },
   { n: 2, title: "评测配置", desc: "编写标注维度与规则，形成宽表骨架" },
   { n: 3, title: "评测执行", desc: "选择 Qoder 模型发起评判，实时查看进度" },
-  { n: 4, title: "评测报告", desc: "配置度量与分桶，生成并下载报告" },
+  { n: 4, title: "评测抽检", desc: "随机抽样人工逐条判定，统计正确率" },
+  { n: 5, title: "评测报告", desc: "配置度量与分桶，生成并下载报告" },
 ];
 
 export default function WorkflowStepper({
@@ -51,10 +53,10 @@ export default function WorkflowStepper({
             key={s.n}
             id={`workflow-step-${s.n}`}
             type="button"
-            className={`workflow-step ${activeStage === s.n ? "active" : ""} ${wf.done[s.n as 1 | 2 | 3 | 4] ? "done" : ""}`}
+            className={`workflow-step ${activeStage === s.n ? "active" : ""} ${wf.done[s.n as 1 | 2 | 3 | 4 | 5] ? "done" : ""}`}
             onClick={() => pickStage(s.n)}
           >
-            <span className="workflow-step-num">{wf.done[s.n as 1 | 2 | 3 | 4] ? <Check size={13} /> : s.n}</span>
+            <span className="workflow-step-num">{wf.done[s.n as 1 | 2 | 3 | 4 | 5] ? <Check size={13} /> : s.n}</span>
             <span className="workflow-step-text"><strong>{s.title}</strong><em>{s.desc}</em></span>
           </button>
         ))}
@@ -131,10 +133,23 @@ export default function WorkflowStepper({
           )}
 
           {activeStage === 4 && (
+            <InspectionPanel
+              project={project}
+              execution={wf.currentExecution}
+              executions={wf.executions}
+              inspection={wf.inspection}
+              onSelectExecution={(exe) => void wf.selectExecution(exe)}
+              onInspectionChanged={() => void wf.reloadInspection()}
+              onToast={onToast}
+            />
+          )}
+
+          {activeStage === 5 && (
             <ReportPanel
               project={project}
               execution={wf.currentExecution}
               executions={wf.executions}
+              inspection={wf.inspection}
               reports={wf.reports}
               reportId={wf.workflow.reportId || null}
               onSelectExecution={(exe) => void wf.selectExecution(exe)}

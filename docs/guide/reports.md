@@ -1,6 +1,6 @@
 # 评测报告与导出
 
-阶段 4 在执行的**标注宽表**（原始列 + 标注列）上配置度量并生成报告。执行结束（succeeded / cancelled / failed）且已有宽表结果即可生成；取消或失败的执行也能就已完成的样本出报告。
+阶段 5 在执行的**标注宽表**（原始列 + 标注列）上配置度量并生成报告。执行结束（succeeded / cancelled / failed）且已有宽表结果即可生成；取消或失败的执行也能就已完成的样本出报告。界面以 **AI 生成报告** 为主（详见[评测指南](./evaluation.md#ai-生成报告)）；本文说明手工度量配置（API / CLI）。若该执行已完成[人工抽检](./evaluation.md#评测抽检)，报告会附带「人工抽检」段（严格 / 加权正确率），JSON 导出含 `inspection` 字段。
 
 ## 配置度量
 
@@ -48,7 +48,7 @@
 
 ## 生成与下载报告
 
-1. 在阶段 4 配置度量、分桶与过滤，点 **生成报告**（API `POST /api/executions/{id}/reports`，body 为 `{title?, metric_config}`；`metric_config` 缺省时报告只含样本计数）。
+1. 在阶段 5 配置度量、分桶与过滤，点 **生成报告**（API `POST /api/executions/{id}/reports`，body 为 `{title?, metric_config}`；`metric_config` 缺省时报告只含样本计数）。
 2. 报告即时渲染 Markdown：总体度量表 + 各分桶度量表，每行附分母。同一执行可多次生成，历史报告在列表中保留，配置随报告保存。
 3. 下载三种格式（API `GET /api/eval-reports/{id}/download?format=…`）：
    - **Markdown**（`format=md`）：完整报告文本。

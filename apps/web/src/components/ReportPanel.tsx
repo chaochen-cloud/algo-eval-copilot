@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Download, FileText, Sparkles, Trash2 } from "lucide-react";
 import { api } from "../api";
-import type { EvalReport, Execution, Project } from "../types";
-import { fmtShortDate } from "../format";
+import type { EvalReport, Execution, InspectionState, Project } from "../types";
+import { fmtPercentPlain, fmtShortDate } from "../format";
 import Markdown from "./Markdown";
 import { ErrorBox, Field, InfoBox, Spinner } from "./ui";
 
@@ -10,6 +10,7 @@ export default function ReportPanel({
   project,
   execution,
   executions,
+  inspection,
   reports,
   reportId,
   onSelectExecution,
@@ -21,6 +22,7 @@ export default function ReportPanel({
   project: Project;
   execution: Execution | null;
   executions: Execution[];
+  inspection: InspectionState | null;
   reports: EvalReport[];
   reportId: string | null;
   onSelectExecution: (execution: Execution) => void;
@@ -126,6 +128,18 @@ export default function ReportPanel({
           <span className="field-hint">报告基于所选执行的标注宽表统计；仅已结束的执行可生成报告。</span>
         </label>
       </section>
+
+      {inspection?.summary && inspection.summary.reviewed > 0 && (
+        <section className="detail-card form-stack">
+          <div className="detail-section-title">人工抽检参考 · {inspection.meta?.name}</div>
+          <div className="detail-note">
+            已评 {inspection.summary.reviewed}/{inspection.summary.sample_size} 条 · 正确 {inspection.summary.correct} / 部份 {inspection.summary.partial} / 错误 {inspection.summary.wrong}
+          </div>
+          <div className="detail-note">
+            严格正确率 {fmtPercentPlain(inspection.summary.correct_rate)} · 加权正确率 {fmtPercentPlain(inspection.summary.weighted_rate)}（部份正确按 0.5 计）。生成的报告将附带此抽检统计。
+          </div>
+        </section>
+      )}
 
       {!execution && <InfoBox>请先在阶段 3 发起执行；执行结束后即可生成报告。</InfoBox>}
       {execution && !finished && <InfoBox>执行尚未结束（{execution.status}），结束后可生成报告。</InfoBox>}

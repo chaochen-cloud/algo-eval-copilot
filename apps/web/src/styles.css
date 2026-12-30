@@ -5371,7 +5371,7 @@ button.dropzone:focus-visible {
 /* Guided workflow stepper */
 .workflow-header {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
 .workflow-step {
@@ -5379,12 +5379,13 @@ button.dropzone:focus-visible {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
   cursor: pointer;
   text-align: left;
+  min-width: 0;
   transition: border-color 0.15s, background 0.15s;
 }
 .workflow-step:hover {
@@ -5427,6 +5428,9 @@ button.dropzone:focus-visible {
 .workflow-step-text strong {
   font-size: 13px;
   color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .workflow-step-text em {
   font-style: normal;
@@ -5449,7 +5453,37 @@ button.dropzone:focus-visible {
 }
 @media (max-width: 1100px) {
   .workflow-header {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .workflow-step {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .workflow-step-num {
+    width: 20px;
+    height: 20px;
+    flex: 0 0 20px;
+  }
+  .workflow-step-text em {
+    display: none;
+  }
+  .workflow-step-text strong {
+    font-size: 12px;
+  }
+}
+@media (max-width: 640px) {
+  .workflow-header {
+    gap: 4px;
+  }
+  .workflow-step {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 6px;
+    gap: 4px;
+  }
+  .workflow-step-text strong {
+    font-size: 11px;
   }
 }
 
@@ -5723,4 +5757,60 @@ button.dropzone:focus-visible {
 }
 .data-table tbody tr.clickable-row {
   cursor: pointer;
+}
+
+/* 评测抽检 */
+.inspection-item {
+  border: 1px solid var(--line, #e4e1d8);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--panel, #fbfaf7);
+}
+.inspection-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+@media (max-width: 720px) {
+  .inspection-fields {
+    grid-template-columns: 1fr;
+  }
+}
+.inspection-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.inspection-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.02);
+}
+.inspection-field-key {
+  font-size: 11px;
+  color: var(--muted, #6c7a73);
+  font-weight: 600;
+}
+.inspection-field-val {
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.inspection-verdicts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.inspection-verdict {
+  border: 1px solid transparent;
+  font-weight: 600;
+}
+.inspection-verdict.selected {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
 }

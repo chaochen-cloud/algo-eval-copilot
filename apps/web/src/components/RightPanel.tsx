@@ -3,6 +3,7 @@ import {
   Bot,
   CheckCircle2,
   ChevronRight,
+  ClipboardCheck,
   Database,
   FileText,
   FlaskConical,
@@ -426,6 +427,15 @@ function BusinessTab({
     },
     {
       stage: 4,
+      title: "评测抽检",
+      count: executions.filter((e) => ["succeeded", "cancelled", "failed"].includes(e.status)).length,
+      icon: <ClipboardCheck size={16} />,
+      items: executions
+        .filter((e) => ["succeeded", "cancelled", "failed"].includes(e.status))
+        .map((e) => ({ id: e.id, title: e.name, sub: `人工抽检 · ${EXEC_STATUS_LABELS[e.status] || e.status}` })),
+    },
+    {
+      stage: 5,
       title: "评测报告",
       count: reports.length,
       icon: <FileText size={16} />,
@@ -439,7 +449,7 @@ function BusinessTab({
         <div className="section-head">
           <div>
             <div className="section-title">项目信息</div>
-            <div className="section-desc">项目代表一类算法评测任务，承载四阶段工作流：评测数据 → 评测配置 → 评测执行 → 评测报告。</div>
+            <div className="section-desc">项目代表一类算法评测任务，承载五阶段工作流：评测数据 → 评测配置 → 评测执行 → 评测抽检 → 评测报告。</div>
           </div>
         </div>
         <div className="form-stack">

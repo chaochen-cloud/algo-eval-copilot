@@ -4,16 +4,17 @@
 
 ## 流程总览
 
-引导工作流按四个阶段推进：
+引导工作流按五个阶段推进：
 
 | 阶段 | 名称 | 做什么 | 产物 |
 | --- | --- | --- | --- |
 | 1 | **评测数据** | 上传或 HTTP 拉取已含待评内容的二维表 | 评测表（原始列 + 样本行） |
 | 2 | **评测配置** | 编写「标准规范」：标注维度 + 自然语言规则 | 规范（标注列定义） |
 | 3 | **评测执行** | 选 Qoder 模型逐行标注，实时查看进度与过程 | 标注宽表（原始列 + 标注列） |
-| 4 | **评测报告** | 在标注列上配置聚合度量、分桶与过滤 | Markdown / JSON 报告 + 宽表 CSV |
+| 4 | **评测抽检** | 按比例随机抽样，人工逐条判定机器标注 | 宽表追加 `inspection.*` 打标列 + 正确率 |
+| 5 | **评测报告** | AI 提议指标并确定性计算、撰写分析 | Markdown / JSON 报告 + 宽表 CSV |
 
-阶段进度与引用保存在项目 `workflow` 中：`{stage, evalTableId, specId, executionId, reportId}`。想直接查看四阶段完成态，点击左栏 **载入全流程示例**，详见[载入全流程示例](./getting-started.md#载入全流程示例)。
+阶段进度与引用保存在项目 `workflow` 中：`{stage, evalTableId, specId, executionId, reportId}`。抽检是可选增强，不做也能出报告。想直接查看完成态，点击左栏 **载入全流程示例**，详见[载入全流程示例](./getting-started.md#载入全流程示例)。
 
 ## 评测数据
 
@@ -131,11 +132,37 @@
 
 **删除执行**：执行历史卡片悬停显示删除按钮（API `DELETE /api/executions/{id}`），删除已结束的执行并**级联删除**其宽表、过程记录与关联报告；进行中的执行拒绝删除。小字统计中「成功/告警/失败」仅在告警或失败大于 0 时着色，否则灰色。
 
-执行产出的**标注宽表**逐行写入（原始列 + 标注列），可分页查看（`GET /api/executions/{id}/wide-rows`），也是阶段 4 报告的唯一数据来源。
+执行产出的**标注宽表**逐行写入（原始列 + 标注列），可分页查看（`GET /api/executions/{id}/wide-rows`），也是阶段 5 报告的唯一数据来源。
+
+## 评测抽检
+
+阶段 4 是**可选**的人工抽检：系统从选中执行的宽表里按比例随机抽样，由人工逐条判定机器标注是否正确，作为评测数据质量的参考。不做抽检也能直接出报告。
+
+**不建新表**：抽中的行直接在宽表后追加 `inspection.*` 列；抽检任务的元信息（名称、比例、随机种子、抽样 ID、状态）放在执行目录的 `inspection.json` sidecar 文件里。每个执行一份抽检，重建需先删除现有抽检；执行重跑会重置宽表，抽检随之失效。
+
+宽表追加的列：
+
+| 列 | 取值 | 说明 |
+| --- | --- | --- |
+| `inspection.verdict` | 空 / `pending` / `correct` / `partial` / `wrong` | 空=未抽中；pending=抽中未评；其余=已评 |
+| `inspection.score` | 1 / 0.5 / 0 / null | 由判定映射，供度量引擎计算 |
+| `inspection.note` | 文本 | 可选人工备注 |
+| `inspection.reviewed_at` | 时间 | 打分时间 |
+
+**抽样**：比例 1%–100%（保底 1 条），无放回随机抽样，记录随机种子可复现；仅对有效标注样本抽样。界面（`InspectionPanel`）逐条展示原始内容与机器标注，三按钮 **正确 / 部份正确 / 错误** + 备注，上一条 / 下一条导航，筛选 chips（全部 / 未评 / 正确 / 部份 / 错误）与进度条；全部评完自动置「已完成」。删除抽检需弹窗确认，会清除宽表打标列与 sidecar。
+
+**正确率口径**（分母仅含已评样本）：
+- 严格正确率 = `correct / reviewed`
+- 加权正确率 = `(correct + 0.5×partial) / reviewed`（部份正确按 0.5 计）
+- 分布 = 正确 / 部份 / 错误 各自计数
+
+两者并列展示。报告阶段会附带「人工抽检」段（样本量、已评、三档计数、严格 / 加权正确率），AI 叙述可引用这些数字（仍由引擎确定性计算）。
+
+抽检 API（挂在执行下）：`POST /api/executions/{id}/inspection`（创建抽样，body `{ratio, name?, seed?}`）、`GET …/inspection`（元信息 + 计数 + 统计）、`GET …/inspection/items?offset&limit&verdict`（分页 + 筛选）、`PATCH …/inspection/items/{sample_id}`（打分，body `{verdict, note?}`）、`DELETE …/inspection`、`GET …/inspection/stats`。
 
 ## 评测报告
 
-阶段 4 先在「报告数据源」下拉选择**以哪份执行数据为准**（列出全部执行：名称 + 进度 + 状态），仅已结束的执行可生成报告。界面通过 **AI 生成报告** 产出适配报告。
+阶段 5 先在「报告数据源」下拉选择**以哪份执行数据为准**（列出全部执行：名称 + 进度 + 状态），仅已结束的执行可生成报告。界面通过 **AI 生成报告** 产出适配报告。
 
 报告头部含「评测配置」区块，列出**数据集名、规范名、Agent、模型（含模型参数）与执行方式**（模拟 / 真实 Qoder 调用）；AI 报告与手工报告均带此区块，JSON 导出同步含 `meta` 字段。
 
@@ -164,7 +191,7 @@
 
 ## 引导工作流与阶段回改
 
-工作流是项目级主视图，顶部可切回**对话**视图（时间线与事件流不中断）。项目 `workflow` 保存阶段指针与四个对象 ID，刷新后恢复；各阶段的完成标记按当前引用判断：评测表 ready、规范已选、执行 succeeded、报告已生成。
+工作流是项目级主视图，顶部可切回**对话**视图（时间线与事件流不中断）。项目 `workflow` 保存阶段指针与对象 ID，刷新后恢复；各阶段的完成标记按当前引用判断：评测表 ready、规范已选、执行 succeeded、抽检已完成（可选）、报告已生成。
 
 - 点击顶部阶段卡可回到任意阶段查看或更换选择：换评测表、编辑规范、重新执行、调整度量后重新生成报告。更换选择即更新 `workflow` 指针；平台不会自动重跑下游，需要手动重新执行与生成。
 - 每次执行冻结规范快照，编辑规范不影响历史执行与已生成的报告。
@@ -187,9 +214,17 @@
 | `GET /executions/{id}` · `POST /executions/{id}/cancel` | 执行详情 / 取消 |
 | `GET /executions/{id}/wide-rows` | 分页查看标注宽表 |
 | `GET /executions/{id}/samples/{sample_id}/process` | 单样本评判过程 |
+| `POST /executions/{id}/inspection` | 创建人工抽检（`ratio` / `name?` / `seed?`），宽表追加 `inspection.*` 列 |
+| `GET /executions/{id}/inspection` · `GET /executions/{id}/inspection/stats` | 抽检元信息 + 计数 / 正确率统计 |
+| `GET /executions/{id}/inspection/items` | 抽检样本分页 + 按 verdict 筛选 |
+| `PATCH /executions/{id}/inspection/items/{sample_id}` | 人工打分（`verdict` / `note?`） |
+| `DELETE /executions/{id}/inspection` | 删除抽检（清宽表打标列 + sidecar） |
 | `GET /agents/qoder/models` | Qoder 模型列表 |
-| `POST /executions/{id}/reports` | 按 `metric_config` 生成报告 |
+| `GET /report-templates` | 预定义报告模板提示词 |
+| `POST /executions/{id}/reports` | 按 `metric_config` 生成手工报告 |
+| `POST /executions/{id}/ai-report` | AI 生成报告（`template` / `custom_prompt?` / `model?`） |
 | `GET /projects/{id}/eval-reports` · `GET /eval-reports/{id}` | 报告列表 / 详情（含 Markdown） |
+| `DELETE /eval-reports/{id}` | 删除历史报告 |
 | `GET /eval-reports/{id}/download?format=md\|json\|csv` | 下载报告或宽表 |
 | `POST /demo/eval` | 载入完整模拟示例（见快速上手） |
 

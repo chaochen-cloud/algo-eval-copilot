@@ -9,6 +9,8 @@ import type {
   EvalTableRows,
   Execution,
   ExecutionWideRows,
+  InspectionItems,
+  InspectionState,
   MetricConfig,
   Project,
   ProjectDeletionPreview,
@@ -161,7 +163,17 @@ export const api = {
   sampleProcess: (executionId: string, sampleId: string) =>
     request<SampleProcess>(`/executions/${executionId}/samples/${encodeURIComponent(sampleId)}/process`),
 
-  // stage 4 · 评测报告（eval reports）
+  // stage 4 · 评测抽检（人工打标，写入宽表 inspection.* 列）
+  inspection: (executionId: string) => request<InspectionState>(`/executions/${executionId}/inspection`),
+  createInspection: (executionId: string, payload: { ratio: number; name?: string; seed?: number }) =>
+    request<InspectionState>(`/executions/${executionId}/inspection`, { method: "POST", body: JSON.stringify(payload) }),
+  inspectionItems: (executionId: string, params: { offset?: number; limit?: number; verdict?: string } = {}) =>
+    request<InspectionItems>(`/executions/${executionId}/inspection/items${qs(params)}`),
+  scoreInspectionItem: (executionId: string, sampleId: string, payload: { verdict: string; note?: string }) =>
+    request<InspectionState>(`/executions/${executionId}/inspection/items/${encodeURIComponent(sampleId)}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  deleteInspection: (executionId: string) => request<{ deleted: boolean }>(`/executions/${executionId}/inspection`, { method: "DELETE" }),
+
+  // stage 5 · 评测报告（eval reports）
   createEvalReport: (executionId: string, payload: { title?: string; metric_config: MetricConfig }) =>
     request<EvalReport>(`/executions/${executionId}/reports`, { method: "POST", body: JSON.stringify(payload) }),
   createAiReport: (executionId: string, payload: { template?: string; custom_prompt?: string; model?: string; title?: string }) =>

@@ -203,11 +203,13 @@ async def generate_ai_report(
     rows: list[dict], spec: dict, counters: dict, *,
     template: str = "comprehensive", custom_prompt: str | None = None,
     model: str | None = None, execution_name: str = "", meta: dict | None = None,
+    inspection: dict | None = None,
 ) -> dict[str, Any]:
     import json
     from .. import config
     from ..acp.judge import QoderJudge
     from .structured import extract_json
+    from .inspection import render_inspection
     from ..utils import new_id
 
     if not rows:
@@ -215,7 +217,7 @@ async def generate_ai_report(
     dimensions = spec.get("dimensions") or []
     ann_cols = [f"{d['id']}.{f['key']}" for d in dimensions for f in d["fields"]]
     all_cols = list(dict.fromkeys(k for r in rows[:50] for k in r))
-    raw_cols = [c for c in all_cols if c not in ann_cols]
+    raw_cols = [c for c in all_cols if c not in ann_cols and not c.startswith("inspection.")]
     spec_summary = "\n".join(
         f"- 维度 {d['id']}（{d.get('name', '')}）：{d.get('rules', '')}；字段 "
         + ", ".join(f"{f['key']}({f['type']})" for f in d["fields"])
@@ -241,12 +243,19 @@ async def generate_ai_report(
 
     examples = _representative_samples(rows, ann_cols)
     instruction = custom_prompt if template == "custom" and custom_prompt else REPORT_TEMPLATES.get(template, REPORT_TEMPLATES["comprehensive"])
+    inspection_ctx = ""
+    if inspection and inspection.get("reviewed"):
+        inspection_ctx = (
+            "人工抽检（对机器标注的人工复核，可作为质量参考引用）：\n"
+            f"{json.dumps(inspection, ensure_ascii=False)}\n"
+        )
     narr_prompt = (
         f"{instruction}\n"
         "你是评测分析专家。基于下方真实计算指标与样本撰写一份结构化 markdown 评测分析报告（含概览、各维度分析、问题与建议）。"
         "所有数字必须引用下方计算指标，不得编造；样本仅作定性例证。\n"
         f"评测规范：\n{spec_summary}\n"
         f"执行概况：{json.dumps(counters, ensure_ascii=False)}\n"
+        f"{inspection_ctx}"
         f"计算指标（JSON）：\n{json.dumps(result, ensure_ascii=False)}\n"
         f"代表性样本（JSON）：\n{json.dumps(examples, ensure_ascii=False)}\n"
         "只输出 markdown 报告正文。"
@@ -254,4 +263,7 @@ async def generate_ai_report(
     narrative = (await judge.complete(narr_prompt, work_dir, timeout=180))["text"].strip()
     metrics_md = render_markdown("指标明细", execution_name, result, metric_config)
     markdown = render_meta(meta) + narrative + "\n\n---\n\n" + metrics_md
+    inspection_md = render_inspection(inspection)
+    if inspection_md:
+        markdown += "\n" + inspection_md
     return {"metric_config": metric_config, "metrics": result, "markdown": markdown, "template": template}

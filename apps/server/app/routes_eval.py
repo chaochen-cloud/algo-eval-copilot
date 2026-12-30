@@ -22,6 +22,7 @@ from .serializers_eval import eval_report_dict, eval_spec_dict, eval_table_dict,
 from .services import eval_tables as table_service
 from .services import specs as spec_service
 from .eval.execution import execute_execution, request_cancel, prepare_in_place_retry
+from .eval import inspection as insp
 from .eval.report_metrics import compute_metrics, render_markdown, generate_ai_report, REPORT_TEMPLATES
 from .utils import new_id, now_utc, read_jsonl, write_json
 
@@ -349,6 +350,100 @@ def list_execution_samples(
     return {"items": entries[offset:offset + limit], "total": total, "offset": offset, "limit": limit, "counts": counts}
 
 
+# ---------------------------------------------------------------------------
+# Stage 4 · 评测抽检（人工打标，结果写入宽表 inspection.* 列，无独立表）
+# ---------------------------------------------------------------------------
+
+def _inspection_exe(db: DbSession, execution_id: str) -> Execution:
+    exe = _get_or_404(db, Execution, execution_id, "执行")
+    if exe.status not in ("succeeded", "cancelled", "failed"):
+        raise HTTPException(status_code=409, detail="执行尚未结束，无法抽检")
+    if not exe.wide_table_path or not Path(exe.wide_table_path).exists():
+        raise HTTPException(status_code=409, detail="执行无宽表结果")
+    return exe
+
+
+@router.post("/executions/{execution_id}/inspection", status_code=201)
+def create_inspection(execution_id: str, body: dict = Body(...), db: DbSession = Depends(get_db)):
+    exe = _inspection_exe(db, execution_id)
+    if insp.load_meta(exe) is not None:
+        raise HTTPException(status_code=409, detail="该执行已有抽检；如需重新抽样请先删除现有抽检")
+    try:
+        ratio = float(body.get("ratio", 0.1))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="抽样比例必须为数字")
+    seed = body.get("seed")
+    try:
+        meta = insp.create_inspection(exe, ratio=ratio, name=str(body.get("name") or "").strip(), seed=int(seed) if seed is not None else None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    rows = read_jsonl(Path(exe.wide_table_path))
+    return {"meta": meta, "counters": insp.counters(rows), "summary": insp.summary_from_rows(rows)}
+
+
+@router.get("/executions/{execution_id}/inspection")
+def get_inspection(execution_id: str, db: DbSession = Depends(get_db)):
+    exe = _get_or_404(db, Execution, execution_id, "执行")
+    meta = insp.load_meta(exe)
+    if meta is None:
+        return {"exists": False}
+    rows = read_jsonl(Path(exe.wide_table_path)) if exe.wide_table_path and Path(exe.wide_table_path).exists() else []
+    return {"exists": True, "meta": meta, "counters": insp.counters(rows), "summary": insp.summary_from_rows(rows)}
+
+
+@router.get("/executions/{execution_id}/inspection/items")
+def list_inspection_items(
+    execution_id: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=200),
+    verdict: str = Query(""),
+    db: DbSession = Depends(get_db),
+):
+    exe = _get_or_404(db, Execution, execution_id, "执行")
+    if insp.load_meta(exe) is None:
+        return {"items": [], "total": 0, "offset": offset, "limit": limit, "counts": {}}
+    rows = read_jsonl(Path(exe.wide_table_path))
+    sampled = [r for r in rows if r.get(insp.COL_VERDICT)]
+    counts = insp.counters(rows)
+    if verdict == "pending":
+        sampled = [r for r in sampled if r.get(insp.COL_VERDICT) == "pending"]
+    elif verdict:
+        sampled = [r for r in sampled if r.get(insp.COL_VERDICT) == verdict]
+    total = len(sampled)
+    return {"items": sampled[offset:offset + limit], "total": total, "offset": offset, "limit": limit, "counts": counts}
+
+
+@router.patch("/executions/{execution_id}/inspection/items/{sample_id}")
+def score_inspection_item(execution_id: str, sample_id: str, body: dict = Body(...), db: DbSession = Depends(get_db)):
+    exe = _inspection_exe(db, execution_id)
+    if insp.load_meta(exe) is None:
+        raise HTTPException(status_code=404, detail="该执行尚无抽检")
+    try:
+        meta = insp.set_verdict(exe, sample_id, str(body.get("verdict") or ""), body.get("note"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    rows = read_jsonl(Path(exe.wide_table_path))
+    return {"meta": meta, "counters": insp.counters(rows), "summary": insp.summary_from_rows(rows)}
+
+
+@router.delete("/executions/{execution_id}/inspection")
+def delete_inspection(execution_id: str, db: DbSession = Depends(get_db)):
+    exe = _get_or_404(db, Execution, execution_id, "执行")
+    if insp.load_meta(exe) is None:
+        raise HTTPException(status_code=404, detail="该执行尚无抽检")
+    insp.delete_inspection(exe)
+    return {"deleted": True}
+
+
+@router.get("/executions/{execution_id}/inspection/stats")
+def inspection_stats(execution_id: str, db: DbSession = Depends(get_db)):
+    exe = _get_or_404(db, Execution, execution_id, "执行")
+    if insp.load_meta(exe) is None:
+        return {"exists": False}
+    rows = read_jsonl(Path(exe.wide_table_path)) if exe.wide_table_path and Path(exe.wide_table_path).exists() else []
+    return {"exists": True, "summary": insp.summary_from_rows(rows)}
+
+
 _models_cache: dict[str, Any] = {"at": 0.0, "models": []}
 
 
@@ -390,7 +485,10 @@ def create_report(execution_id: str, body: dict = Body(...), db: DbSession = Dep
     result = compute_metrics(rows, metric_config)
     title = str(body.get("title") or "").strip() or f"评测报告 · {exe.name}"
     meta = _report_meta(exe, db)
+    inspection = insp.summary_from_rows(rows) if insp.load_meta(exe) else None
     markdown = render_markdown(title, exe.name, result, metric_config, meta=meta)
+    if inspection:
+        markdown += "\n" + insp.render_inspection(inspection)
     report = EvalReport(
         id=new_id("rpt"), project_id=exe.project_id, execution_id=exe.id, title=title,
         metric_config=metric_config, metrics=result, status="ready", created_at=now_utc(),
@@ -399,7 +497,7 @@ def create_report(execution_id: str, body: dict = Body(...), db: DbSession = Dep
     report.markdown_path = str(directory / "report.md")
     report.json_path = str(directory / "report.json")
     Path(report.markdown_path).write_text(markdown, encoding="utf-8")
-    write_json(Path(report.json_path), {"title": title, "execution_id": exe.id, "meta": meta, "metric_config": metric_config, "metrics": result})
+    write_json(Path(report.json_path), {"title": title, "execution_id": exe.id, "meta": meta, "inspection": inspection, "metric_config": metric_config, "metrics": result})
     db.add(report)
     db.commit()
     db.refresh(report)
@@ -421,12 +519,13 @@ async def create_ai_report(execution_id: str, body: dict = Body(...), db: DbSess
     rows = read_jsonl(Path(exe.wide_table_path))
     counters = {"total": exe.total, "processed": exe.processed, "succeeded": exe.succeeded, "warnings": exe.warnings, "failed": exe.failed}
     meta = _report_meta(exe, db)
+    inspection = insp.summary_from_rows(rows) if insp.load_meta(exe) else None
     try:
         draft = await generate_ai_report(
             rows, exe.spec_snapshot or {}, counters,
             template=body.get("template") or "comprehensive",
             custom_prompt=body.get("custom_prompt"), model=body.get("model"), execution_name=exe.name,
-            meta=meta,
+            meta=meta, inspection=inspection,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -442,7 +541,7 @@ async def create_ai_report(execution_id: str, body: dict = Body(...), db: DbSess
     report.markdown_path = str(directory / "report.md")
     report.json_path = str(directory / "report.json")
     Path(report.markdown_path).write_text(draft["markdown"], encoding="utf-8")
-    write_json(Path(report.json_path), {"title": title, "execution_id": exe.id, "meta": meta, "metric_config": metric_config, "metrics": draft["metrics"], "ai_generated": True})
+    write_json(Path(report.json_path), {"title": title, "execution_id": exe.id, "meta": meta, "inspection": inspection, "metric_config": metric_config, "metrics": draft["metrics"], "ai_generated": True})
     db.add(report)
     db.commit()
     db.refresh(report)

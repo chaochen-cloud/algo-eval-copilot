@@ -539,7 +539,7 @@ export default function ExecutionPanel({
             </div>
           )}
           {!active && current.status === "succeeded" && (
-            <InfoBox>执行已完成，可前往阶段 4 配置度量并生成报告。</InfoBox>
+            <InfoBox>执行已完成，可前往阶段 4 人工抽检，或阶段 5 生成报告。</InfoBox>
           )}
         </section>
       )}

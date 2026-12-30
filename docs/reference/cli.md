@@ -1,6 +1,6 @@
 # evalctl 命令参考
 
-`evalctl` 是本地评测服务的 CLI，对应四阶段流程：**评测数据 → 评测配置 → 评测执行 → 评测报告**。它要求后端已启动；在 `apps/server/` 下用 `uv run evalctl` 执行，在 Agent 会话工作区中通常可以直接用 `evalctl`。
+`evalctl` 是本地评测服务的 CLI，对应五阶段流程：**评测数据 → 评测配置 → 评测执行 → 评测抽检 → 评测报告**（抽检目前经界面 / REST API 操作）。它要求后端已启动；在 `apps/server/` 下用 `uv run evalctl` 执行，在 Agent 会话工作区中通常可以直接用 `evalctl`。
 
 | 环境变量 | 用途 |
 | --- | --- |
@@ -115,4 +115,4 @@ uv run evalctl reports show <report_id>
 
 ## REST 速览
 
-完整端点见[REST API 速览](../guide/evaluation.md#rest-api-速览)。演示示例：`POST /api/demo/eval` 载入一个完整的模拟四阶段示例（10 行 RFQ 表、双维度、模拟执行、报告），无需真实模型。
+完整端点见[REST API 速览](../guide/evaluation.md#rest-api-速览)。演示示例：`POST /api/demo/eval` 载入一个完整的模拟核心阶段示例（10 行 RFQ 表、双维度、模拟执行、报告），无需真实模型。

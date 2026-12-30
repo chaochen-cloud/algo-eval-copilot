@@ -404,8 +404,8 @@ export default function App() {
       setRightTab("business");
       setRightOpen(true);
       setMainView("workflow");
-      setStageFocus({ stage: 4, seq: Date.now() });
-      toast("success", `四阶段示例已${demo.created ? "准备" : "复用"}：评测数据 → 评测配置 → 模拟执行 → 评测报告全部完成，全程不调用真实模型`);
+      setStageFocus({ stage: 5, seq: Date.now() });
+      toast("success", `示例已${demo.created ? "准备" : "复用"}：评测数据 → 评测配置 → 模拟执行 → 评测报告全部完成，全程不调用真实模型`);
     } catch (err: any) {
       toast("error", `准备示例失败：${err?.message || err}`);
     } finally {

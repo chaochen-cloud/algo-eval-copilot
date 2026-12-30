@@ -302,3 +302,105 @@ def test_parse_annotations_recovers_missing_dimension_prefix():
     values, errors, ok = parse_annotations(text, dims)
     assert ok and not errors
     assert values["d2.reason"] == "r2" and values["d1.reason"] == "r1" and values["d2.score_title"] == 7
+
+
+async def _simulated_execution(client, pid, table_id, spec_id):
+    exe = (await client.post("/api/executions", json={
+        "project_id": pid, "eval_table_id": table_id, "eval_spec_id": spec_id, "simulated": True,
+    })).json()
+
+    async def done():
+        e = (await client.get(f"/api/executions/{exe['id']}")).json()
+        return e if e["status"] in ("succeeded", "failed", "cancelled") else None
+
+    final = await wait_until(done, timeout=20)
+    assert final["status"] == "succeeded", final
+    return final
+
+
+async def test_inspection_flow_scores_and_report(client):
+    proj = await _project(client)
+    pid = proj["id"]
+    table = await _upload_table(client, pid)  # q1,q2,q3
+    spec = (await client.post(f"/api/projects/{pid}/eval-specs", json=_spec_body())).json()
+    exe = await _simulated_execution(client, pid, table["id"], spec["id"])
+    eid = exe["id"]
+
+    # 抽样全部 3 条
+    r = await client.post(f"/api/executions/{eid}/inspection", json={"ratio": 1.0, "name": "全量抽检", "seed": 42})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["meta"]["sample_size"] == 3 and body["meta"]["status"] == "in_progress"
+    assert body["counters"]["pending"] == 3 and body["counters"]["reviewed"] == 0
+
+    items = (await client.get(f"/api/executions/{eid}/inspection/items")).json()
+    assert items["total"] == 3
+    ids = [it["sample_id"] for it in items["items"]]
+    assert all(it["inspection.verdict"] == "pending" for it in items["items"])
+
+    # 逐条打分：正确 / 部份正确 / 错误
+    for sid, verdict in zip(ids, ["correct", "partial", "wrong"]):
+        r = await client.patch(f"/api/executions/{eid}/inspection/items/{sid}", json={"verdict": verdict, "note": f"备注{sid}"})
+        assert r.status_code == 200, r.text
+    final = r.json()
+    assert final["meta"]["status"] == "completed"
+    assert final["counters"] == {"sample_size": 3, "reviewed": 3, "correct": 1, "partial": 1, "wrong": 1, "pending": 0}
+    summary = final["summary"]
+    assert abs(summary["correct_rate"] - 1 / 3) < 1e-9
+    assert abs(summary["weighted_rate"] - 0.5) < 1e-9
+
+    # 宽表已写入 inspection.* 列
+    rows = (await client.get(f"/api/executions/{eid}/wide-rows")).json()["items"]
+    assert all("inspection.verdict" in row and "inspection.score" in row for row in rows)
+
+    # 报告含人工抽检段与 JSON inspection
+    report = (await client.post(f"/api/executions/{eid}/reports", json={"metric_config": {"metrics": [{"field": "quality.score", "agg": "mean"}]}})).json()
+    assert "## 人工抽检" in report["markdown"]
+    assert "严格正确率" in report["markdown"] and "加权正确率" in report["markdown"]
+    json_resp = await client.get(f"/api/eval-reports/{report['id']}/download", params={"format": "json"})
+    assert json_resp.json()["inspection"]["reviewed"] == 3
+
+
+async def test_inspection_sampling_recreate_and_delete(client):
+    proj = await _project(client)
+    pid = proj["id"]
+    big = "sample_id,question,answer\n" + "\n".join(f"s{i},q{i},a{i}" for i in range(10))
+    table = (await client.post(f"/api/projects/{pid}/eval-tables", data={"name": "大表"},
+                               files={"file": ("big.csv", big.encode(), "text/csv")})).json()
+    spec = (await client.post(f"/api/projects/{pid}/eval-specs", json=_spec_body())).json()
+    exe = await _simulated_execution(client, pid, table["id"], spec["id"])
+    eid = exe["id"]
+
+    r = await client.post(f"/api/executions/{eid}/inspection", json={"ratio": 0.3, "seed": 7})
+    assert r.status_code == 201, r.text
+    assert r.json()["meta"]["sample_size"] == 3  # round(10*0.3)
+    # 已有抽检 → 拒绝重建
+    assert (await client.post(f"/api/executions/{eid}/inspection", json={"ratio": 0.5})).status_code == 409
+    # 复现性：相同种子抽样一致
+    sampled = sorted(r.json()["meta"]["sampled_ids"])
+
+    # 删除 → 宽表清列、sidecar 移除
+    assert (await client.delete(f"/api/executions/{eid}/inspection")).json()["deleted"]
+    assert (await client.get(f"/api/executions/{eid}/inspection")).json()["exists"] is False
+    rows = (await client.get(f"/api/executions/{eid}/wide-rows")).json()["items"]
+    assert all("inspection.verdict" not in row for row in rows)
+
+    # 重建相同种子 → 抽样集合一致
+    again = (await client.post(f"/api/executions/{eid}/inspection", json={"ratio": 0.3, "seed": 7})).json()
+    assert sorted(again["meta"]["sampled_ids"]) == sampled
+
+
+async def test_inspection_score_validation(client):
+    proj = await _project(client)
+    pid = proj["id"]
+    table = await _upload_table(client, pid)
+    spec = (await client.post(f"/api/projects/{pid}/eval-specs", json=_spec_body())).json()
+    exe = await _simulated_execution(client, pid, table["id"], spec["id"])
+    eid = exe["id"]
+    # 未创建抽检时打分 → 404
+    assert (await client.patch(f"/api/executions/{eid}/inspection/items/q1", json={"verdict": "correct"})).status_code == 404
+    await client.post(f"/api/executions/{eid}/inspection", json={"ratio": 1.0, "seed": 1})
+    # 非法判定 → 400
+    assert (await client.patch(f"/api/executions/{eid}/inspection/items/q1", json={"verdict": "bad"})).status_code == 400
+    # 未抽中样本（此处全抽中，改用不存在 id）→ 400
+    assert (await client.patch(f"/api/executions/{eid}/inspection/items/nope", json={"verdict": "correct"})).status_code == 400

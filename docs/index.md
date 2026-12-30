@@ -8,7 +8,7 @@ hero:
   tagline: 导入已含待评内容的二维表，编写标注规范，让本机 Qoder 模型逐行评判，再生成可下载的报告。也可以让本地 Agent 编排评测。
   actions:
     - theme: brand
-      text: 四阶段快速上手
+      text: 五阶段快速上手
       link: /guide/getting-started#快速上手
     - theme: alt
       text: 查阅评测指南
@@ -28,7 +28,7 @@ features:
     link: /guide/agent
     linkText: 查看 ACP 接入
   - title: 载入全流程示例
-    details: 一键载入 10 行 RFQ 模拟示例，四阶段全部完成、不调用真实模型；删除项目前核对 ID 与关联数据。
+    details: 一键载入 10 行 RFQ 模拟示例，核心阶段全部完成、不调用真实模型；删除项目前核对 ID 与关联数据。
     link: /guide/getting-started#载入全流程示例
     linkText: 查看示例与删除
 ---

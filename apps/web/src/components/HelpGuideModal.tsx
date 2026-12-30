@@ -9,10 +9,11 @@ const STEPS = [
   { title: "评测数据", text: "阶段 1 上传已含待评内容的二维表（csv / xlsx / json / jsonl），或通过 HTTP 拉取，分页预览确认。" },
   { title: "评测配置", text: "阶段 2 编写标注维度（字段、类型、分数范围、枚举）与全局规则，选择输入列，预览宽表骨架。" },
   { title: "评测执行", text: "阶段 3 选择 Qoder 模型与并发发起执行，实时查看进度与样本状态，点击样本查看提示词与解析结果。" },
-  { title: "评测报告", text: "阶段 4 在标注列上配置均值 / 通过率 / 分布 / 计数度量，按原始列分桶与过滤，生成并下载 md / json / csv。" },
+  { title: "评测抽检", text: "阶段 4 按比例随机抽样，人工逐条判定机器标注为正确 / 部份正确 / 错误，统计严格与加权正确率。" },
+  { title: "评测报告", text: "阶段 5 由 AI 提议指标并确定性计算、撰写分析，附人工抽检正确率参考，生成并下载 md / json / csv。" },
 ];
 const LINKS = [
-  { title: "快速上手与示例", text: "从全流程示例开始，熟悉四阶段工作流。", path: "guide/getting-started.html" },
+  { title: "快速上手与示例", text: "从全流程示例开始，熟悉五阶段工作流。", path: "guide/getting-started.html" },
   { title: "连接本地 Agent", text: "自动发现、自定义入口、按需登录与工具审批。", path: "guide/agent.html" },
   { title: "对比与导出报告", text: "基线选择、样本胜负与报告下载。", path: "guide/reports.html" },
   { title: "常见问题", text: "排查连接、数据匹配和评分问题。", path: "reference/troubleshooting.html" },

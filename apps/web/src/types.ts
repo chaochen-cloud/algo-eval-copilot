@@ -215,6 +215,50 @@ export interface ExecutionConfig {
   name?: string | null;
 }
 
+export type InspectionVerdict = "pending" | "correct" | "partial" | "wrong";
+
+export interface InspectionMeta {
+  execution_id: string;
+  name: string;
+  ratio: number;
+  seed: number;
+  sample_size: number;
+  sampled_ids: string[];
+  status: "in_progress" | "completed";
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface InspectionCounters {
+  sample_size: number;
+  reviewed: number;
+  correct: number;
+  partial: number;
+  wrong: number;
+  pending: number;
+}
+
+export interface InspectionSummary extends InspectionCounters {
+  correct_rate: number | null;
+  weighted_rate: number | null;
+  distribution: Record<string, number>;
+}
+
+export interface InspectionState {
+  exists: boolean;
+  meta?: InspectionMeta;
+  counters?: InspectionCounters;
+  summary?: InspectionSummary;
+}
+
+export interface InspectionItems {
+  items: Record<string, any>[];
+  total: number;
+  offset: number;
+  limit: number;
+  counts: InspectionCounters | Record<string, never>;
+}
+
 export interface ProjectWorkflow {
   stage?: number;
   evalTableId?: string | null;
