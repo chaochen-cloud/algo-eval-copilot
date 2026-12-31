@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { EvalSpec, EvalTable, Project, SpecDimension, SpecField, SpecFieldType, SpecWidePreview } from "../types";
 import { fmtShortDate } from "../format";
 import DataTable from "./DataTable";
+import AgentModelPicker, { type AgentModelChoice } from "./AgentModelPicker";
 import { ErrorBox, Field, InfoBox, Spinner } from "./ui";
 
 const FIELD_TYPES: { value: SpecFieldType; label: string }[] = [
@@ -59,14 +60,9 @@ export default function SpecEditor({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [aiDescription, setAiDescription] = useState("");
-  const [aiModel, setAiModel] = useState("");
-  const [aiModels, setAiModels] = useState<string[]>([]);
+  const [aiAgentModel, setAiAgentModel] = useState<AgentModelChoice>({ agent_profile_id: "qoder", model: null });
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api.qoderModels().then((d) => setAiModels(d.models || [])).catch(() => undefined);
-  }, []);
 
   const generateWithAI = async () => {
     if (!aiDescription.trim()) {
@@ -80,7 +76,8 @@ export default function SpecEditor({
         project_id: project.id,
         description: aiDescription.trim(),
         eval_table_id: table?.id,
-        model: aiModel || undefined,
+        agent_profile_id: aiAgentModel.agent_profile_id,
+        model: aiAgentModel.model || undefined,
       });
       setEditingId(null);
       setName(draft.name || "AI 生成规范");
@@ -289,16 +286,8 @@ export default function SpecEditor({
             disabled={aiGenerating}
           />
         </Field>
-        <div className="spec-dim-head">
-          <label className="field">
-            <span className="field-label">生成模型</span>
-            <select className="select" value={aiModel} onChange={(e) => setAiModel(e.target.value)} disabled={aiGenerating}>
-              <option value="">默认模型</option>
-              {aiModels.map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
-            <span className="field-hint">{table ? `将参考评测表「${table.name}」的列生成 input_columns。` : "未选评测表时不约束输入列。"}</span>
-          </label>
-        </div>
+        <AgentModelPicker value={aiAgentModel} onChange={setAiAgentModel} disabled={aiGenerating} modelLabel="生成模型" />
+        <span className="field-hint standalone">{table ? `将参考评测表「${table.name}」的列生成 input_columns。` : "未选评测表时不约束输入列。"}</span>
         {aiError && <ErrorBox>{aiError}</ErrorBox>}
         <div className="form-actions">
           <button className="btn btn-primary btn-sm" onClick={() => void generateWithAI()} disabled={aiGenerating || !aiDescription.trim()}>

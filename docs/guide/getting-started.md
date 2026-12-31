@@ -14,6 +14,8 @@ npm run dev
 
 打开 [本地评测工作台](http://127.0.0.1:5173)。前端默认占用 `5173`，后端默认占用 `8000`；用 `Ctrl+C` 停止。如果你只想阅读或编辑帮助站，不需要启动 Python 服务，详见[维护与发布帮助站](../reference/publishing.md)。
 
+评测裁判默认用本机 Qoder（需 `qoder login`）。如改用 **Cursor** 作裁判，先安装 `cursor-agent` 并完成 `cursor-agent login`（或设置 `CURSOR_API_KEY` 环境变量）；之后在阶段 2/3/5 的 **Agent + 模型** 下拉里选 Cursor。详见[使用本地 ACP Agent](./agent.md#支持的裁判-agent-与适配)。
+
 ## 快速上手
 
 1. **新建项目**：点击左栏「当前项目」旁的 `+` 打开新建项目弹窗，填写项目名称与可选描述后创建。创建后中栏落在该项目的引导工作流上。

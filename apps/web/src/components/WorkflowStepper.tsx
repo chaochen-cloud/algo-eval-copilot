@@ -12,7 +12,7 @@ import { ErrorBox, Spinner } from "./ui";
 const STAGES = [
   { n: 1, title: "评测数据", desc: "上传或拉取已含待评内容的二维表" },
   { n: 2, title: "评测配置", desc: "编写标注维度与规则，形成宽表骨架" },
-  { n: 3, title: "评测执行", desc: "选择 Qoder 模型发起评判，实时查看进度" },
+  { n: 3, title: "评测执行", desc: "选择 Agent 与模型发起评判，实时查看进度" },
   { n: 4, title: "评测抽检", desc: "随机抽样人工逐条判定，统计正确率" },
   { n: 5, title: "评测报告", desc: "配置度量与分桶，生成并下载报告" },
 ];

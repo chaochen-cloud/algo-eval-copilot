@@ -47,6 +47,15 @@ def find_executable(command: str, env: dict[str, str]) -> str | None:
     return str(path) if path.is_file() and os.access(path, os.X_OK) else None
 
 
+def canonical_command(command: str, env: dict[str, str]) -> str:
+    """去重用的命令归一化键。cursor-agent 按版本目录安装，绝对路径随更新变化，
+    归一化为可执行名，避免同一 Agent 因版本更新被重复保存。其余命令保持原样。"""
+    resolved = find_executable(command, env) or command
+    if Path(resolved).name == "cursor-agent":
+        return "cursor-agent"
+    return command
+
+
 def check_entry(command: str, args: list[str], env: dict[str, str]) -> dict[str, Any]:
     result: dict[str, Any] = {"ok": False, "level": "error", "version": None, "acp_verified": False, "supports_workspace_trust": False, "command": command, "resolved_command": None}
     if not command.strip():

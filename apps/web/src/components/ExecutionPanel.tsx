@@ -5,6 +5,7 @@ import type { EvalSpec, EvalTable, Execution, ExecutionConfig, ExecutionProgress
 import { fmtShortDate } from "../format";
 import DataTable from "./DataTable";
 import ProcessViewer from "./ProcessViewer";
+import AgentModelPicker, { type AgentModelChoice } from "./AgentModelPicker";
 import { ErrorBox, InfoBox, Spinner, StatusPill } from "./ui";
 
 const EXEC_STATUS_LABELS: Record<string, string> = {
@@ -60,11 +61,7 @@ export default function ExecutionPanel({
   onDeleted: (id: string) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
 }) {
-  const [models, setModels] = useState<string[]>([]);
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const [modelsLoading, setModelsLoading] = useState(false);
-  const [modelChoice, setModelChoice] = useState(executionConfig?.model || "");
-  const [customModel, setCustomModel] = useState("");
+  const [agentModel, setAgentModel] = useState<AgentModelChoice>({ agent_profile_id: executionConfig?.agent_profile_id || "qoder", model: executionConfig?.model || null });
   const [concurrency, setConcurrency] = useState(executionConfig?.concurrency ?? 2);
   const [simulated, setSimulated] = useState(executionConfig?.simulated ?? false);
   const [name, setName] = useState(executionConfig?.name || "");
@@ -84,33 +81,6 @@ export default function ExecutionPanel({
   const [wideLoading, setWideLoading] = useState(false);
 
   const active = current?.status === "queued" || current?.status === "running";
-
-  const loadModels = useCallback(() => {
-    setModelsLoading(true);
-    setModelsError(null);
-    api
-      .qoderModels()
-      .then((data) => {
-        setModels(data.models || []);
-        if (data.error) setModelsError(data.error);
-      })
-      .catch((err: any) => setModelsError(err?.message || "无法获取模型列表"))
-      .finally(() => setModelsLoading(false));
-  }, []);
-
-  useEffect(() => {
-    loadModels();
-  }, [loadModels]);
-
-  // 已保存的模型若不在下拉列表中，回填为自定义模型
-  useEffect(() => {
-    if (models.length === 0) return;
-    if (modelChoice && modelChoice !== "__custom" && !models.includes(modelChoice)) {
-      setCustomModel(modelChoice);
-      setModelChoice("__custom");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [models]);
 
   const loadSamples = useCallback(async (id: string, offset: number, filter: string) => {
     try {
@@ -245,7 +215,8 @@ export default function ExecutionPanel({
   const annotationColumns = useMemo(() => current?.spec_snapshot?.dimensions?.flatMap((d) => d.fields.map((f) => `${d.id}.${f.key}`)) || [], [current]);
 
   const currentConfig = (): ExecutionConfig => ({
-    model: (modelChoice === "__custom" ? customModel.trim() : modelChoice) || null,
+    agent_profile_id: agentModel.agent_profile_id,
+    model: agentModel.model,
     concurrency,
     simulated,
     name: name.trim() || null,
@@ -259,7 +230,6 @@ export default function ExecutionPanel({
   const run = async () => {
     if (!table || !spec) return;
     setRunError(null);
-    const model = modelChoice === "__custom" ? customModel.trim() : modelChoice;
     setStarting(true);
     onSaveExecutionConfig(currentConfig());
     try {
@@ -268,7 +238,8 @@ export default function ExecutionPanel({
         eval_table_id: table.id,
         eval_spec_id: spec.id,
         name: name.trim() || undefined,
-        model: model || undefined,
+        agent_profile_id: agentModel.agent_profile_id,
+        model: agentModel.model || undefined,
         simulated,
         concurrency,
       });
@@ -334,7 +305,7 @@ export default function ExecutionPanel({
         <div className="detail-section-title">发起执行</div>
         <div className="detail-note">
           {table && spec
-            ? `评测表「${table.name}」（${table.row_count} 行）× 规范「${spec.name}」（${spec.annotation_columns.length} 个标注列）。执行会为本机 Qoder 启动独立 ACP 裁判会话，可能消耗额度。`
+            ? `评测表「${table.name}」（${table.row_count} 行）× 规范「${spec.name}」（${spec.annotation_columns.length} 个标注列）。执行会为所选 Agent（默认 Qoder）启动独立 ACP 裁判会话，可能消耗额度。`
             : "选择评测表与规范后可发起执行。"}
         </div>
         <label className="field">
@@ -367,40 +338,20 @@ export default function ExecutionPanel({
           </select>
           <span className="field-hint">选择本次执行使用的规范；切换规范会清空下游执行/报告指针。规范在阶段 2 创建与管理。</span>
         </label>
-        <div className="spec-dim-head">
-          <label className="field">
-            <span className="field-label">Qoder 模型</span>
-            <div className="mode-select-row">
-              <select className="select" value={modelChoice} onChange={(e) => setModelChoice(e.target.value)} disabled={starting || simulated}>
-                <option value="">默认模型</option>
-                {models.map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-                <option value="__custom">自定义…</option>
-              </select>
-              <button className="icon-btn" title="刷新模型列表" onClick={loadModels} disabled={modelsLoading}>
-                {modelsLoading ? <Spinner size={14} /> : <RefreshCw size={14} />}
-              </button>
-            </div>
-            {modelChoice === "__custom" && (
-              <input className="input" value={customModel} onChange={(e) => setCustomModel(e.target.value)} placeholder="输入模型名称" disabled={starting || simulated} />
-            )}
-            {modelsError && <span className="field-hint">模型列表不可用（{modelsError}），可选择「自定义…」手动输入。</span>}
-          </label>
-          <label className="field">
-            <span className="field-label">并发数</span>
-            <input
-              className="input"
-              type="number"
-              min={1}
-              max={16}
-              value={concurrency}
-              onChange={(e) => setConcurrency(Math.max(1, Math.min(16, Number(e.target.value) || 1)))}
-              disabled={starting}
-            />
-            <span className="field-hint">同时评判的样本数（1–16）。</span>
-          </label>
-        </div>
+        <AgentModelPicker value={agentModel} onChange={setAgentModel} disabled={starting || simulated} modelLabel="执行模型" />
+        <label className="field">
+          <span className="field-label">并发数</span>
+          <input
+            className="input"
+            type="number"
+            min={1}
+            max={16}
+            value={concurrency}
+            onChange={(e) => setConcurrency(Math.max(1, Math.min(16, Number(e.target.value) || 1)))}
+            disabled={starting}
+          />
+          <span className="field-hint">同时评判的样本数（1–16）。</span>
+        </label>
         <label className="field">
           <span className="field-label">执行名称（可选）</span>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={`${table?.name || "评测表"} · ${spec?.name || "规范"}`} disabled={starting} />

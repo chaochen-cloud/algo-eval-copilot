@@ -404,3 +404,118 @@ async def test_inspection_score_validation(client):
     assert (await client.patch(f"/api/executions/{eid}/inspection/items/q1", json={"verdict": "bad"})).status_code == 400
     # 未抽中样本（此处全抽中，改用不存在 id）→ 400
     assert (await client.patch(f"/api/executions/{eid}/inspection/items/nope", json={"verdict": "correct"})).status_code == 400
+
+
+async def _create_cursor_agent(client):
+    r = await client.post("/api/agents", json={"name": "Cursor", "kind": "acp", "command": "cursor-agent", "args": ["acp"]})
+    assert r.status_code in (200, 201), r.text
+    return r.json()
+
+
+async def test_agent_dedup_normalizes_cursor_version_paths(client):
+    from app.acp.discovery import canonical_command
+
+    assert canonical_command("/opt/cursor-agent/versions/v1/cursor-agent", {}) == "cursor-agent"
+    assert canonical_command("/opt/cursor-agent/versions/v2/cursor-agent", {}) == "cursor-agent"
+    assert canonical_command("qoder", {}) == "qoder"
+
+    v1 = (await client.post("/api/agents", json={"name": "CursorVer", "kind": "acp", "command": "/opt/cursor-agent/versions/v1/cursor-agent", "args": ["acp"]})).json()
+    v2 = (await client.post("/api/agents", json={"name": "CursorVer", "kind": "acp", "command": "/opt/cursor-agent/versions/v2/cursor-agent", "args": ["acp"]})).json()
+    assert v1["id"] == v2["id"]  # 版本路径不同仍复用同一配置
+    assert v2["command"] == "/opt/cursor-agent/versions/v2/cursor-agent"  # 刷新到当前路径
+    # 非 cursor 命令仍按精确路径去重
+    a1 = (await client.post("/api/agents", json={"name": "Other", "kind": "acp", "command": "/opt/other-v1", "args": ["acp"]})).json()
+    a2 = (await client.post("/api/agents", json={"name": "Other", "kind": "acp", "command": "/opt/other-v2", "args": ["acp"]})).json()
+    assert a1["id"] != a2["id"]
+
+
+async def test_execution_agent_profile_id_selection(client):
+    proj = await _project(client)
+    pid = proj["id"]
+    table = await _upload_table(client, pid)
+    spec = (await client.post(f"/api/projects/{pid}/eval-specs", json=_spec_body())).json()
+    cursor = await _create_cursor_agent(client)
+
+    exe = (await client.post("/api/executions", json={
+        "project_id": pid, "eval_table_id": table["id"], "eval_spec_id": spec["id"],
+        "simulated": True, "agent_profile_id": cursor["id"],
+    })).json()
+    assert exe["agent_profile_id"] == cursor["id"]
+
+    # 缺省 → qoder
+    exe2 = (await client.post("/api/executions", json={
+        "project_id": pid, "eval_table_id": table["id"], "eval_spec_id": spec["id"], "simulated": True,
+    })).json()
+    assert exe2["agent_profile_id"] == "qoder"
+
+    # 未知 agent → 404
+    r = await client.post("/api/executions", json={
+        "project_id": pid, "eval_table_id": table["id"], "eval_spec_id": spec["id"],
+        "simulated": True, "agent_profile_id": "agt_nonexistent",
+    })
+    assert r.status_code == 404
+
+
+async def test_agent_models_endpoint_per_agent(client, monkeypatch):
+    cursor = await _create_cursor_agent(client)
+
+    class FakeProc:
+        def __init__(self, stdout):
+            self._stdout = stdout
+
+        async def communicate(self):
+            return self._stdout, b""
+
+    calls = []
+
+    async def fake_exec(command, *args, **kwargs):
+        calls.append((command, args))
+        if "cursor-agent" in str(command):
+            return FakeProc(b"Available models\n\nauto - Auto (default)\ncomposer-2.5 - Composer 2.5\nTip: use --model\n")
+        return FakeProc(b"MODEL\nAuto\n\xe6\x97\x97\xe8\x88\xb0\xef\xbc\x88Ultra\xef\xbc\x89\n")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
+
+    cur = (await client.get(f"/api/agents/{cursor['id']}/models")).json()
+    assert cur["models"] == ["auto", "composer-2.5"]
+    qod = (await client.get("/api/agents/qoder/models")).json()
+    assert qod["models"] == ["Auto", "旗舰（Ultra）"]
+    # 缓存命中：再次请求不新增 subprocess 调用
+    n = len(calls)
+    await client.get(f"/api/agents/{cursor['id']}/models")
+    assert len(calls) == n
+
+
+async def test_spec_and_report_pass_agent_profile_id(client, monkeypatch):
+    proj = await _project(client)
+    pid = proj["id"]
+    table = await _upload_table(client, pid)
+    spec = (await client.post(f"/api/projects/{pid}/eval-specs", json=_spec_body())).json()
+    cursor = await _create_cursor_agent(client)
+    exe = await _simulated_execution(client, pid, table["id"], spec["id"])
+
+    seen = {}
+
+    async def fake_generate_spec(description, columns, model=None, agent_profile_id=None):
+        seen["spec"] = agent_profile_id
+        return {"name": "草稿", "rules": "", "dimensions": _spec_body()["dimensions"], "input_columns": []}
+
+    async def fake_generate_ai_report(rows, spec, counters, **kwargs):
+        seen["report"] = kwargs.get("agent_profile_id")
+        return {"metric_config": {"metrics": []}, "metrics": {"total_rows": len(rows), "filtered_rows": len(rows), "overall": [], "groups": {}}, "markdown": "# 报告", "template": "comprehensive"}
+
+    monkeypatch.setattr("app.routes_eval.spec_service.generate_spec_draft", fake_generate_spec)
+    monkeypatch.setattr("app.routes_eval.generate_ai_report", fake_generate_ai_report)
+
+    r = await client.post("/api/eval-specs/generate", json={"project_id": pid, "description": "评质量", "agent_profile_id": cursor["id"]})
+    assert r.status_code == 200, r.text
+    assert seen["spec"] == cursor["id"]
+
+    # 报告缺省沿用执行的 agent（此处执行为 qoder）
+    r = await client.post(f"/api/executions/{exe['id']}/ai-report", json={"template": "comprehensive"})
+    assert r.status_code == 201, r.text
+    assert seen["report"] == "qoder"
+    # 显式指定 cursor
+    r = await client.post(f"/api/executions/{exe['id']}/ai-report", json={"template": "comprehensive", "agent_profile_id": cursor["id"]})
+    assert r.status_code == 201, r.text
+    assert seen["report"] == cursor["id"]

@@ -12,7 +12,7 @@ from ..db import SessionLocal
 from ..events import emit
 from ..models import EvalTable, Execution, Session
 from ..utils import new_id, now_utc, read_jsonl, write_json
-from ..acp.judge import JudgeError, QoderJudge, judge_pool
+from ..acp.judge import JudgeError, Judge, judge_pool
 from .structured import parse_annotations
 from ..services.specs import field_schema
 
@@ -74,6 +74,7 @@ async def execute_execution(execution_id: str, *, seed_rows: list[dict] | None =
         dimensions = spec.get("dimensions") or []
         model = execution.model
         model_args = execution.model_args or {}
+        agent_profile_id = execution.agent_profile_id
         concurrency = max(1, execution.concurrency)
         timeout = execution.timeout_seconds
         simulated = bool(execution.simulated)
@@ -124,7 +125,7 @@ async def execute_execution(execution_id: str, *, seed_rows: list[dict] | None =
     wide_file.flush()
     lock = asyncio.Lock()
     counters = {"processed": len(seed_rows), "succeeded": len(seed_rows), "warnings": 0, "failed": 0}
-    judge = None if simulated else QoderJudge.from_database(model, model_args)
+    judge = None if simulated else Judge.from_database(model, model_args, agent_profile_id)
     pending: asyncio.Queue = asyncio.Queue()
     for row in rows:
         if run_sample_ids is None or str(row.get("sample_id")) in run_sample_ids:

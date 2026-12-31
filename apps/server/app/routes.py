@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import config
 from .acp.client import RpcError
-from .acp.discovery import check_entry, discover_agents
+from .acp.discovery import canonical_command, check_entry, discover_agents
 from .acp.manager import SessionBusyError, check_agent_health, manager
 from .acp.judge import judge_pool
 from .db import SessionLocal, get_db
@@ -102,10 +102,19 @@ def agent_discovery(db: DbSession = Depends(get_db)):
 
 
 @router.post("/agents", status_code=201)
-def create_agent(payload: AgentProfileCreate, db: DbSession = Depends(get_db)):
+async def create_agent(payload: AgentProfileCreate, db: DbSession = Depends(get_db)):
     profiles = db.scalars(select(AgentProfile).where(AgentProfile.name == payload.name)).all()
+    payload_key = (canonical_command(payload.command, payload.env), payload.args, payload.env, payload.kind)
     for profile in profiles:
-        if (profile.command, profile.args or [], profile.env or {}, profile.kind) == (payload.command, payload.args, payload.env, payload.kind):
+        profile_key = (canonical_command(profile.command, profile.env or {}), profile.args or [], profile.env or {}, profile.kind)
+        if profile_key == payload_key:
+            # 同一 Agent 的版本路径更新：复用配置并刷新到当前路径，避免重复保存
+            if profile.command != payload.command:
+                profile.command = payload.command
+                profile.updated_at = now_utc()
+                db.commit()
+                db.refresh(profile)
+                await judge_pool.invalidate()
             return agent_dict(profile)
     profile = AgentProfile(
         id=new_id("agt"), name=payload.name, description=payload.description,
@@ -138,7 +147,7 @@ async def update_agent(agent_id: str, payload: AgentProfileUpdate, db: DbSession
         agent.permission_policy = data["permission_policy"]
     agent.updated_at = now_utc()
     db.commit()
-    if agent.id == "qoder" and connection_config != (agent.command, agent.args or [], agent.env or {}):
+    if connection_config != (agent.command, agent.args or [], agent.env or {}):
         await judge_pool.invalidate()
     return agent_dict(agent)
 

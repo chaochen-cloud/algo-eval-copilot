@@ -203,11 +203,11 @@ async def generate_ai_report(
     rows: list[dict], spec: dict, counters: dict, *,
     template: str = "comprehensive", custom_prompt: str | None = None,
     model: str | None = None, execution_name: str = "", meta: dict | None = None,
-    inspection: dict | None = None,
+    inspection: dict | None = None, agent_profile_id: str | None = None,
 ) -> dict[str, Any]:
     import json
     from .. import config
-    from ..acp.judge import QoderJudge
+    from ..acp.judge import Judge
     from .structured import extract_json
     from .inspection import render_inspection
     from ..utils import new_id
@@ -223,7 +223,7 @@ async def generate_ai_report(
         + ", ".join(f"{f['key']}({f['type']})" for f in d["fields"])
         for d in dimensions
     )
-    judge = QoderJudge.from_database(model)
+    judge = Judge.from_database(model, None, agent_profile_id or "qoder")
     work_dir = config.ensure_dir(config.WORKSPACE_DIR / ".ai-report" / new_id("rpt"))
 
     cfg_prompt = (

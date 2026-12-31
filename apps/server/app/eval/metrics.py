@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..acp.judge import QoderJudge
+from ..acp.judge import Judge
 
 TASK_TYPES = ("classification", "ranking", "generation", "regression", "rag", "agent", "structured")
 TASK_LABELS = {
@@ -48,7 +48,7 @@ class MetricOutput:
 @dataclass
 class MetricContext:
     work_dir: Path
-    judge: QoderJudge | None = None
+    judge: Judge | None = None
 
 
 def _is_scalar(value: Any) -> bool:
@@ -570,7 +570,7 @@ class LLMJudgeMetric:
         if not usable:
             raise MetricError("没有可用于 LLM Judge 评测的有效样本")
         if ctx.judge is None:
-            ctx.judge = QoderJudge.from_database()
+            ctx.judge = Judge.from_database()
         judge = ctx.judge
         cache_path = ctx.work_dir / "judge_acp_cache.json"
         try:
@@ -770,7 +770,7 @@ class RagJudgeMetric:
         items = {}
         keys = {}
         if ctx.judge is None:
-            ctx.judge = QoderJudge.from_database()
+            ctx.judge = Judge.from_database()
         judge = ctx.judge
         for sample in samples:
             prediction = sample.prediction if isinstance(sample.prediction, dict) else {}

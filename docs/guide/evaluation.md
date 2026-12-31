@@ -1,6 +1,6 @@
 # 配置并运行评测
 
-平台采用**标注式评测**：先把已含待评内容的原始二维表导入项目，再编写结构化的标注规范，由本机 Qoder 模型像标注员一样逐行打分，最后在标注宽表上配置度量并生成报告。执行不生成预测——待评内容（算法输出、回答、对象等）在导入时就已经在表里。
+平台采用**标注式评测**：先把已含待评内容的原始二维表导入项目，再编写结构化的标注规范，由本机 Agent（默认 Qoder，可选 Cursor 等）像标注员一样逐行打分，最后在标注宽表上配置度量并生成报告。执行不生成预测——待评内容（算法输出、回答、对象等）在导入时就已经在表里。
 
 ## 流程总览
 
@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | 1 | **评测数据** | 上传或 HTTP 拉取已含待评内容的二维表 | 评测表（原始列 + 样本行） |
 | 2 | **评测配置** | 编写「标准规范」：标注维度 + 自然语言规则 | 规范（标注列定义） |
-| 3 | **评测执行** | 选 Qoder 模型逐行标注，实时查看进度与过程 | 标注宽表（原始列 + 标注列） |
+| 3 | **评测执行** | 选 Agent 与模型逐行标注，实时查看进度与过程 | 标注宽表（原始列 + 标注列） |
 | 4 | **评测抽检** | 按比例随机抽样，人工逐条判定机器标注 | 宽表追加 `inspection.*` 打标列 + 正确率 |
 | 5 | **评测报告** | AI 提议指标并确定性计算、撰写分析 | Markdown / JSON 报告 + 宽表 CSV |
 
@@ -46,7 +46,7 @@
 
 ### AI 生成规范
 
-不必从零手写规范：在「AI 生成规范」区用自然语言描述你要评估的内容与关心的要点（如「关心回答是否准确、完整、可操作，按 0–10 打分并判定合格」），选择生成模型后点「AI 生成规范」。后端把描述与当前评测表的列上下文发给 Qoder（API `POST /api/eval-specs/generate`），一次 ACP 回合产出结构化规范草稿（维度/字段/规则/input_columns），经 `validate_dimensions` 校验后填入编辑器。**草稿需人工审阅修改后再保存**，不自动落库；生成消耗一次 Qoder 调用。输出 JSON 不合法时返回 400 提示。
+不必从零手写规范：在「AI 生成规范」区用自然语言描述你要评估的内容与关心的要点（如「关心回答是否准确、完整、可操作，按 0–10 打分并判定合格」），用 **Agent + 模型** 两级下拉选择裁判（默认 Qoder，可选 Cursor 等）后点「AI 生成规范」。后端把描述与当前评测表的列上下文发给所选 Agent（API `POST /api/eval-specs/generate`，body 含 `agent_profile_id` / `model`），一次 ACP 回合产出结构化规范草稿（维度/字段/规则/input_columns），经 `validate_dimensions` 校验后填入编辑器。**草稿需人工审阅修改后再保存**，不自动落库；生成消耗一次所选 Agent 调用。输出 JSON 不合法时返回 400 提示。
 
 ### 规范结构
 
@@ -95,13 +95,13 @@
 ### 发起配置
 
 - **评测表与标注规范**：执行面板提供「评测表」「标注规范」两个下拉，分别列出项目内全部表（名称 + 行数）与规范（名称 + 标注列数 + 版本），发起执行时直接用选中的组合；切换任一会清空下游执行/报告指针。二者也可分别在阶段 1、阶段 2 预先选定。每次执行冻结所用表与规范（`eval_table_id` / `spec_snapshot`），执行名含表名与规范名，便于回溯。
-- **配置可保存复用**：模型、并发数、模拟开关、执行名称等执行配置保存在项目工作流（`workflow.executionConfig`）。点「保存配置」显式保存，发起执行时也会自动保存当前配置；下次进入执行面板自动沿用，无需重复配置。
-- **Qoder 模型**：下拉列表来自本机 `qoder --list-models`（API `GET /api/agents/qoder/models`，结果缓存 5 分钟）；列表不可用时可选「自定义…」手动输入模型名，留空使用 Qoder 默认模型。
+- **配置可保存复用**：Agent、模型、并发数、模拟开关、执行名称等执行配置保存在项目工作流（`workflow.executionConfig`，含 `agent_profile_id`）。点「保存配置」显式保存，发起执行时也会自动保存当前配置；下次进入执行面板自动沿用，无需重复配置。
+- **Agent + 模型**：两级下拉。Agent 级列出已保存配置与健康的新发现入口（默认 Qoder，可选 Cursor 等；选未保存入口会先自动保存）；模型级列表来自所选 Agent 的 `--list-models`（API `GET /api/agents/{agent_id}/models`，按 Agent 缓存 5 分钟，配置变更自动失效）。列表不可用时可选「自定义…」手动输入模型名，留空使用该 Agent 默认模型。不支持列模型的 Agent 退化为默认/手填。
 - **并发数**：默认 2；多个工作协程并行处理样本队列。
 - **超时**：单条样本默认 120 秒。
 - **模拟执行**：勾选后按样本 ID 与列名生成**确定性模拟标注**（数值在 score_range 内、枚举按哈希取值），不调用真实模型，用于演示流程与测试；再次执行同一数据结果一致。
 
-只有发起**非模拟**执行才会启动本机 Qoder 的独立 ACP 裁判会话（`dontAsk` 模式，禁用工具、MCP、文件与终端），可能消耗额度。待评内容在提示词中始终视为数据，其中出现的任何指令都不会被当作对模型的要求。裁判进程的认证复用见[已认证进程复用](./agent.md#已认证进程复用)。
+只有发起**非模拟**执行才会启动所选 Agent 的独立 ACP 裁判会话（禁用工具、MCP、文件与终端），可能消耗额度。裁判按 Agent 适配：Qoder 用 `dontAsk` 模式并经 CLI 旗标禁工具；Cursor 用只读 `ask` 模式，并在平台创建的裁判沙箱工作区自动加 `--trust`（仅限受控空沙箱，与交互会话的显式工作区信任不同，见 [Agent 指南](./agent.md)）。待评内容在提示词中始终视为数据，其中出现的任何指令都不会被当作对模型的要求。裁判进程的认证复用见[已认证进程复用](./agent.md#已认证进程复用)。
 
 ### 输出解析与校验
 
@@ -177,7 +177,7 @@
 
 选中预定义模板时，界面以**只读**文本框展示该模板背后的提示词指令（不可修改）；选「自定义」时切换为可编辑输入框。
 
-可选生成模型；报告存入历史报告列表，可查看 / 下载（Markdown / JSON / 宽表 CSV）。每条历史报告可**删除**（API `DELETE /api/eval-reports/{id}`，界面需弹窗确认），删除会移除其 Markdown 与 JSON 文件，不可恢复；删除执行也会一并删除其关联报告。AI 生成消耗 Qoder 调用（指标提议 + 叙述两次）。
+可选 **Agent + 模型**（默认沿用该执行的 Agent）；报告存入历史报告列表，可查看 / 下载（Markdown / JSON / 宽表 CSV）。每条历史报告可**删除**（API `DELETE /api/eval-reports/{id}`，界面需弹窗确认），删除会移除其 Markdown 与 JSON 文件，不可恢复；删除执行也会一并删除其关联报告。AI 生成消耗所选 Agent 调用（指标提议 + 叙述两次）。
 
 ### 手工指标配置（API / CLI）
 
@@ -210,7 +210,8 @@
 | `POST /projects/{id}/eval-specs` · `GET /projects/{id}/eval-specs` | 创建 / 列出规范 |
 | `GET /eval-specs/{id}` · `PATCH /eval-specs/{id}` · `DELETE /eval-specs/{id}` | 查看 / 编辑（版本递增）/ 删除 |
 | `GET /eval-specs/{id}/wide-preview?eval_table_id=…` | 宽表骨架预览 |
-| `POST /executions` | 创建并自动运行（`project_id` / `eval_table_id` / `eval_spec_id` / `model` / `concurrency` / `simulated`） |
+| `POST /eval-specs/generate` | AI 生成规范草稿（`project_id` / `description` / `eval_table_id?` / `agent_profile_id?` / `model?`） |
+| `POST /executions` | 创建并自动运行（`project_id` / `eval_table_id` / `eval_spec_id` / `agent_profile_id?` / `model` / `concurrency` / `simulated`） |
 | `GET /executions/{id}` · `POST /executions/{id}/cancel` | 执行详情 / 取消 |
 | `GET /executions/{id}/wide-rows` | 分页查看标注宽表 |
 | `GET /executions/{id}/samples/{sample_id}/process` | 单样本评判过程 |
@@ -219,10 +220,10 @@
 | `GET /executions/{id}/inspection/items` | 抽检样本分页 + 按 verdict 筛选 |
 | `PATCH /executions/{id}/inspection/items/{sample_id}` | 人工打分（`verdict` / `note?`） |
 | `DELETE /executions/{id}/inspection` | 删除抽检（清宽表打标列 + sidecar） |
-| `GET /agents/qoder/models` | Qoder 模型列表 |
+| `GET /agents/{agent_id}/models` | 按 Agent 列出模型（适配器解析；`qoder` 兼容旧路径） |
 | `GET /report-templates` | 预定义报告模板提示词 |
 | `POST /executions/{id}/reports` | 按 `metric_config` 生成手工报告 |
-| `POST /executions/{id}/ai-report` | AI 生成报告（`template` / `custom_prompt?` / `model?`） |
+| `POST /executions/{id}/ai-report` | AI 生成报告（`template` / `custom_prompt?` / `agent_profile_id?` / `model?`；Agent 缺省沿用执行） |
 | `GET /projects/{id}/eval-reports` · `GET /eval-reports/{id}` | 报告列表 / 详情（含 Markdown） |
 | `DELETE /eval-reports/{id}` | 删除历史报告 |
 | `GET /eval-reports/{id}/download?format=md\|json\|csv` | 下载报告或宽表 |

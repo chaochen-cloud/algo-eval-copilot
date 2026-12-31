@@ -9,7 +9,8 @@ import pytest
 import pytest_asyncio
 
 from app.acp.client import AcpClient, RpcError
-from app.acp.judge import JudgeError, QoderJudge, judge_pool
+from app.acp.judge import JudgeError, Judge, judge_pool
+from app import config
 from app.eval.metrics import LLMJudgeMetric, MetricContext, MetricError, Sample, compute_metric_specs, normalize_metric_specs
 
 
@@ -91,7 +92,7 @@ async def fake_judge(monkeypatch):
     judge_pool.open()
     FakeClient.clients = []
     monkeypatch.setattr("app.acp.judge.AcpClient", FakeClient)
-    judge = QoderJudge({"id": "qoder", "name": "Qoder CLI", "kind": "qoder", "command": "qoder", "args": ["--acp"], "env": {}, "updated_at": "test"})
+    judge = Judge({"id": "qoder", "name": "Qoder CLI", "kind": "qoder", "command": "qoder", "args": ["--acp"], "env": {}, "updated_at": "test"})
     yield judge
     await judge_pool.close_all()
     judge_pool.open()
@@ -116,7 +117,7 @@ async def test_acp_judge_scores_and_reuses_cache_with_independent_sessions(tmp_p
     assert len(client.sessions) == len(client.calls) == 2
     assert len({session["id"] for session in client.sessions}) == 2
     assert len({session["cwd"] for session in client.sessions}) == 2
-    assert all(Path(session["cwd"]).is_relative_to(tmp_path / "judge") for session in client.sessions)
+    assert all(Path(session["cwd"]).is_relative_to(config.WORKSPACE_DIR / ".judge-runtime") for session in client.sessions)
     assert not {"EVAL_SESSION_ID", "EVAL_PROJECT_ID", "EVAL_API_URL", "LLM_JUDGE_API_KEY", "OPENAI_API_KEY"}.intersection(client.options["env"])
     assert all("test rubric" in call["prompt"] and "unrelated history" not in call["prompt"] for call in client.calls)
     assert (tmp_path / "judge_acp_cache.json").is_file()
@@ -129,7 +130,7 @@ async def test_authenticated_process_is_reused_across_evaluations(tmp_path, fake
     specs = normalize_metric_specs("generation", [{"type": "llm_judge", "params": {}}])
     first = MetricContext(work_dir=tmp_path / "first", judge=fake_judge)
     await compute_metric_specs([Sample("a", "ref", "good answer")], specs, first)
-    next_judge = QoderJudge({**fake_judge.profile, "name": "Renamed Qoder", "updated_at": "changed timestamp"})
+    next_judge = Judge({**fake_judge.profile, "name": "Renamed Qoder", "updated_at": "changed timestamp"})
     second = MetricContext(work_dir=tmp_path / "second", judge=next_judge)
     metrics, _, details = await compute_metric_specs([Sample("b", "ref", "bad answer")], specs, second)
     assert metrics["llm_judge"] == 4 and details[0]["error"] is None
@@ -138,8 +139,8 @@ async def test_authenticated_process_is_reused_across_evaluations(tmp_path, fake
     client = FakeClient.clients[0]
     assert client.auth_calls == 1 and not client.closed
     assert len(client.sessions) == 2 and client.sessions[0]["id"] != client.sessions[1]["id"]
-    assert Path(client.sessions[0]["cwd"]).is_relative_to(first.work_dir)
-    assert Path(client.sessions[1]["cwd"]).is_relative_to(second.work_dir)
+    assert Path(client.sessions[0]["cwd"]).is_relative_to(config.WORKSPACE_DIR / ".judge-runtime")
+    assert Path(client.sessions[1]["cwd"]).is_relative_to(config.WORKSPACE_DIR / ".judge-runtime")
     assert all(not entry.leased for entry in judge_pool.connections)
 
 
@@ -194,17 +195,17 @@ async def test_configuration_invalidation_does_not_interrupt_a_leased_connection
 
 async def test_agent_configuration_updates_only_invalidate_connection_changes(client, fake_judge):
     profile = next(agent for agent in (await client.get("/api/agents")).json() if agent["id"] == "qoder")
-    connection = await judge_pool.acquire(QoderJudge.from_database())
+    connection = await judge_pool.acquire(Judge.from_database())
     await judge_pool.release(connection, healthy=True)
     try:
         response = await client.patch("/api/agents/qoder", json={"name": "Renamed Qoder profile", "args": profile["args"]})
         assert response.status_code == 200 and not connection.client.closed
-        reused = await judge_pool.acquire(QoderJudge.from_database())
+        reused = await judge_pool.acquire(Judge.from_database())
         assert reused is connection and reused.client.auth_calls == 0  # 按需认证：未跑样本不触发登录
         await judge_pool.release(reused, healthy=True)
         response = await client.patch("/api/agents/qoder", json={"args": ["--acp", "--model", "auto"]})
         assert response.status_code == 200 and connection.client.closed
-        changed = await judge_pool.acquire(QoderJudge.from_database())
+        changed = await judge_pool.acquire(Judge.from_database())
         assert changed is not connection and len(FakeClient.clients) == 2
         await judge_pool.release(changed, healthy=True)
     finally:
@@ -388,3 +389,89 @@ async def test_rag_invalid_model_output_and_tool_requests_are_rejected(tmp_path,
         sample = Sample(prediction, {"references": ["ref"]}, {"answer": prediction}, input={"question": "question"})
         metrics, _, results = await compute_metric_specs([sample], specs, MetricContext(work_dir=tmp_path / prediction, judge=fake_judge))
         assert metrics == {} and results[0]["error"]
+
+
+class CursorFakeClient:
+    clients: list = []
+
+    def __init__(self, **kwargs):
+        self.options = kwargs
+        self.authenticated = False
+        self.auth_calls = 0
+        self.auth_methods = []
+        self.alive = False
+        self.proc = None
+        self.sessions = []
+        self.modes_set = []
+        type(self).clients.append(self)
+
+    async def start(self):
+        self.alive = True
+
+    async def initialize(self):
+        assert self.options["args"][:2] == ["--trust", "--model"]
+        assert self.options["args"][-1] == "acp"
+        assert self.options["client_capabilities"] == {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}
+        self.auth_methods = [{"id": "cursor_login"}]
+        return {"agentInfo": {}, "authMethods": [{"id": "cursor_login"}]}
+
+    async def authenticate(self, method):
+        assert method == "cursor_login"
+        self.authenticated = True
+        self.auth_calls += 1
+
+    async def new_session(self, cwd):
+        if not self.authenticated:
+            raise RpcError(401, "authentication required")
+        session_id = f"cur-{id(self)}-{len(self.sessions)}"
+        self.sessions.append(session_id)
+        return {"sessionId": session_id, "modes": {"availableModes": [{"id": "agent"}, {"id": "plan"}, {"id": "ask"}]}}
+
+    async def set_mode(self, session_id, mode):
+        assert mode == "ask"
+        self.modes_set.append(mode)
+
+    async def prompt(self, session_id, prompt):
+        await self.options["on_update"]({"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": '{"ok": true}'}}})
+        return {"stopReason": "end_turn"}
+
+    async def cancel(self, session_id):
+        pass
+
+    async def close(self):
+        self.alive = False
+
+
+@pytest_asyncio.fixture
+async def cursor_judge(monkeypatch):
+    from app.acp.adapters import CURSOR_ADAPTER
+
+    await judge_pool.close_all()
+    judge_pool.open()
+    CursorFakeClient.clients = []
+    monkeypatch.setattr("app.acp.judge.AcpClient", CursorFakeClient)
+    profile = {
+        "id": "cursor", "name": "Cursor", "kind": "acp", "command": "cursor-agent",
+        "args": CURSOR_ADAPTER.apply_model(["acp"], "auto", None), "env": {}, "updated_at": "test",
+    }
+    yield Judge(profile)
+    await judge_pool.close_all()
+    judge_pool.open()
+
+
+async def test_cursor_judge_complete_authenticates_and_uses_ask_mode(tmp_path, cursor_judge):
+    result = await cursor_judge.complete("只返回 JSON", tmp_path, timeout=10)
+    assert result["text"] == '{"ok": true}'
+    client = CursorFakeClient.clients[0]
+    assert client.auth_calls == 1  # complete_one 补齐认证重试
+    assert client.modes_set == ["ask"]  # cursor 无 dontAsk，选只读 ask 模式
+
+
+async def test_cursor_judge_rejects_tool_use(tmp_path, cursor_judge, monkeypatch):
+    async def tool_prompt(self, session_id, prompt):
+        await self.options["on_update"]({"sessionId": session_id, "update": {"sessionUpdate": "tool_call", "toolCallId": "x"}})
+        return {"stopReason": "end_turn"}
+
+    monkeypatch.setattr(CursorFakeClient, "prompt", tool_prompt)
+    with pytest.raises(JudgeError, match="尝试使用工具"):
+        await cursor_judge.complete("只返回 JSON", tmp_path, timeout=10)

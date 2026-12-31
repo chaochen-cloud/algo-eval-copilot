@@ -208,6 +208,7 @@ export interface EvalReport {
 }
 
 export interface ExecutionConfig {
+  agent_profile_id?: string | null;
   model?: string | null;
   concurrency?: number;
   simulated?: boolean;

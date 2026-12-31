@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { EvalReport, Execution, InspectionState, Project } from "../types";
 import { fmtPercentPlain, fmtShortDate } from "../format";
 import Markdown from "./Markdown";
+import AgentModelPicker, { type AgentModelChoice } from "./AgentModelPicker";
 import { ErrorBox, Field, InfoBox, Spinner } from "./ui";
 
 export default function ReportPanel({
@@ -36,16 +37,18 @@ export default function ReportPanel({
   const [error, setError] = useState<string | null>(null);
   const [aiTemplate, setAiTemplate] = useState("comprehensive");
   const [aiCustomPrompt, setAiCustomPrompt] = useState("");
-  const [aiModel, setAiModel] = useState("");
-  const [aiModels, setAiModels] = useState<string[]>([]);
+  const [aiAgentModel, setAiAgentModel] = useState<AgentModelChoice>({ agent_profile_id: execution?.agent_profile_id || "qoder", model: null });
   const [aiTemplates, setAiTemplates] = useState<Record<string, string>>({});
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.qoderModels().then((d) => setAiModels(d.models || [])).catch(() => undefined);
     api.reportTemplates().then((d) => setAiTemplates(d.templates || {})).catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    setAiAgentModel({ agent_profile_id: execution?.agent_profile_id || "qoder", model: null });
+  }, [execution?.id, execution?.agent_profile_id]);
 
   const generateAiReport = async () => {
     if (!execution) return;
@@ -55,7 +58,8 @@ export default function ReportPanel({
       const report = await api.createAiReport(execution.id, {
         template: aiTemplate,
         custom_prompt: aiTemplate === "custom" ? aiCustomPrompt.trim() : undefined,
-        model: aiModel || undefined,
+        agent_profile_id: aiAgentModel.agent_profile_id,
+        model: aiAgentModel.model || undefined,
       });
       onGenerated(report);
       setDetail(report);
@@ -148,23 +152,15 @@ export default function ReportPanel({
         <section className="detail-card form-stack">
           <div className="detail-section-title">AI 生成报告 · {execution.name}</div>
           <div className="detail-note">AI 先根据规范与数据提议指标配置，由引擎确定性计算真实指标，再基于指标与样本撰写分析叙述（数字可复现、不编造）。</div>
-          <div className="spec-dim-head">
-            <label className="field">
-              <span className="field-label">报告模板</span>
-              <select className="select" value={aiTemplate} onChange={(e) => setAiTemplate(e.target.value)} disabled={aiGenerating}>
-                <option value="comprehensive">综合质量报告</option>
-                <option value="diagnosis">问题诊断报告</option>
-                <option value="custom">自定义提示词</option>
-              </select>
-            </label>
-            <label className="field">
-              <span className="field-label">生成模型</span>
-              <select className="select" value={aiModel} onChange={(e) => setAiModel(e.target.value)} disabled={aiGenerating}>
-                <option value="">默认模型</option>
-                {aiModels.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
-            </label>
-          </div>
+          <label className="field">
+            <span className="field-label">报告模板</span>
+            <select className="select" value={aiTemplate} onChange={(e) => setAiTemplate(e.target.value)} disabled={aiGenerating}>
+              <option value="comprehensive">综合质量报告</option>
+              <option value="diagnosis">问题诊断报告</option>
+              <option value="custom">自定义提示词</option>
+            </select>
+          </label>
+          <AgentModelPicker value={aiAgentModel} onChange={setAiAgentModel} disabled={aiGenerating} modelLabel="生成模型" />
           {aiTemplate === "custom" ? (
             <Field label="自定义提示词" required>
               <textarea className="textarea" rows={3} value={aiCustomPrompt} onChange={(e) => setAiCustomPrompt(e.target.value)} placeholder="例如：重点分析标题准确性维度的低分原因，并给出改进建议。" disabled={aiGenerating} />

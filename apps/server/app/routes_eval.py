@@ -23,6 +23,8 @@ from .services import eval_tables as table_service
 from .services import specs as spec_service
 from .eval.execution import execute_execution, request_cancel, prepare_in_place_retry
 from .eval import inspection as insp
+from .acp.adapters import adapter_for
+from .acp.discovery import find_executable, expand_entry_path
 from .eval.report_metrics import compute_metrics, render_markdown, generate_ai_report, REPORT_TEMPLATES
 from .utils import new_id, now_utc, read_jsonl, write_json
 
@@ -207,8 +209,10 @@ async def generate_eval_spec(body: dict = Body(...), db: DbSession = Depends(get
         if table.project_id != project.id:
             raise HTTPException(status_code=400, detail="评测表不属于当前项目")
         columns = table.columns or []
+    if body.get("agent_profile_id"):
+        _get_or_404(db, AgentProfile, str(body["agent_profile_id"]), "Agent 配置")
     try:
-        draft = await spec_service.generate_spec_draft(body.get("description"), columns, body.get("model"))
+        draft = await spec_service.generate_spec_draft(body.get("description"), columns, body.get("model"), agent_profile_id=body.get("agent_profile_id"))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
@@ -232,11 +236,13 @@ async def create_execution(body: dict = Body(...), db: DbSession = Depends(get_d
     if not spec.dimensions:
         raise HTTPException(status_code=400, detail="规范缺少标注维度")
     snapshot = {"rules": spec.rules, "dimensions": spec.dimensions, "input_columns": spec.input_columns or []}
+    agent_id = str(body.get("agent_profile_id") or "qoder")
+    _get_or_404(db, AgentProfile, agent_id, "Agent 配置")
     custom_name = str(body.get("name") or "").strip()
     default_name = f"{table.name} · {spec.name} · {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
     exe = Execution(
         id=new_id("exe"), project_id=project.id, eval_table_id=table.id, eval_spec_id=spec.id,
-        name=custom_name or default_name,
+        name=custom_name or default_name, agent_profile_id=agent_id,
         spec_snapshot=snapshot, model=body.get("model") or None, model_args=body.get("model_args") or {},
         simulated=bool(body.get("simulated")), concurrency=int(body.get("concurrency") or 2),
         timeout_seconds=int(body.get("timeout_seconds") or 120), status="queued", created_at=now_utc(),
@@ -444,26 +450,30 @@ def inspection_stats(execution_id: str, db: DbSession = Depends(get_db)):
     return {"exists": True, "summary": insp.summary_from_rows(rows)}
 
 
-_models_cache: dict[str, Any] = {"at": 0.0, "models": []}
+_models_cache: dict[str, dict[str, Any]] = {}
 
 
-@router.get("/agents/qoder/models")
-async def list_qoder_models(db: DbSession = Depends(get_db)):
+@router.get("/agents/{agent_id}/models")
+async def list_agent_models(agent_id: str, db: DbSession = Depends(get_db)):
+    agent = _get_or_404(db, AgentProfile, agent_id, "Agent 配置")
+    adapter = adapter_for({"kind": agent.kind, "command": agent.command, "env": agent.env or {}})
+    if adapter.list_models_args is None:
+        return {"models": [], "error": "该 Agent 不支持列出模型"}
+    config_key = json.dumps([agent.command, agent.args or [], agent.env or {}], sort_keys=True, ensure_ascii=False)
     now = time.monotonic()
-    if now - _models_cache["at"] < 300 and _models_cache["models"]:
-        return {"models": _models_cache["models"]}
-    agent = db.get(AgentProfile, "qoder")
-    if agent is None:
-        raise HTTPException(status_code=404, detail="未配置 Qoder Agent")
+    cached = _models_cache.get(agent_id)
+    if cached and cached["config_key"] == config_key and now - cached["at"] < 300 and cached["models"]:
+        return {"models": cached["models"]}
     try:
+        env = agent.env or {}
+        command = find_executable(expand_entry_path(agent.command, env), env) or agent.command
         proc = await asyncio.create_subprocess_exec(
-            agent.command, "--list-models",
+            command, *adapter.list_models_args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
-        lines = [line.strip() for line in stdout.decode("utf-8", errors="replace").splitlines()]
-        models = [line for line in lines if line and line.upper() != "MODEL" and not line.startswith("-")]
-        _models_cache.update(at=now, models=models)
+        models = adapter.parse_models(stdout.decode("utf-8", errors="replace"))
+        _models_cache[agent_id] = {"at": now, "models": models, "config_key": config_key}
         return {"models": models}
     except Exception as exc:
         return {"models": [], "error": str(exc)[:200]}
@@ -520,12 +530,14 @@ async def create_ai_report(execution_id: str, body: dict = Body(...), db: DbSess
     counters = {"total": exe.total, "processed": exe.processed, "succeeded": exe.succeeded, "warnings": exe.warnings, "failed": exe.failed}
     meta = _report_meta(exe, db)
     inspection = insp.summary_from_rows(rows) if insp.load_meta(exe) else None
+    agent_id = str(body.get("agent_profile_id") or exe.agent_profile_id or "qoder")
+    _get_or_404(db, AgentProfile, agent_id, "Agent 配置")
     try:
         draft = await generate_ai_report(
             rows, exe.spec_snapshot or {}, counters,
             template=body.get("template") or "comprehensive",
             custom_prompt=body.get("custom_prompt"), model=body.get("model"), execution_name=exe.name,
-            meta=meta, inspection=inspection,
+            meta=meta, inspection=inspection, agent_profile_id=agent_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

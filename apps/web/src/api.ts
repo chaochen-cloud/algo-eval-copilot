@@ -79,6 +79,7 @@ export const api = {
     request<AgentProfile>(`/agents/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   agentHealth: (id: string) => request<AgentHealth>(`/agents/${id}/health`),
   qoderModels: () => request<{ models: string[]; error?: string }>("/agents/qoder/models"),
+  agentModels: (agentId: string) => request<{ models: string[]; error?: string }>(`/agents/${agentId}/models`),
 
   // projects
   projects: () => request<Project[]>("/projects"),
@@ -131,7 +132,7 @@ export const api = {
   evalSpec: (id: string) => request<EvalSpec>(`/eval-specs/${id}`),
   createEvalSpec: (projectId: string, payload: EvalSpecPayload) =>
     request<EvalSpec>(`/projects/${projectId}/eval-specs`, { method: "POST", body: JSON.stringify(payload) }),
-  generateSpec: (payload: { project_id: string; description: string; eval_table_id?: string; model?: string }) =>
+  generateSpec: (payload: { project_id: string; description: string; eval_table_id?: string; model?: string; agent_profile_id?: string }) =>
     request<EvalSpecPayload>("/eval-specs/generate", { method: "POST", body: JSON.stringify(payload) }),
   updateEvalSpec: (id: string, patch: Partial<EvalSpecPayload>) =>
     request<EvalSpec>(`/eval-specs/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
@@ -145,6 +146,7 @@ export const api = {
     eval_table_id: string;
     eval_spec_id: string;
     name?: string;
+    agent_profile_id?: string;
     model?: string | null;
     model_args?: Record<string, any>;
     simulated?: boolean;
@@ -176,7 +178,7 @@ export const api = {
   // stage 5 · 评测报告（eval reports）
   createEvalReport: (executionId: string, payload: { title?: string; metric_config: MetricConfig }) =>
     request<EvalReport>(`/executions/${executionId}/reports`, { method: "POST", body: JSON.stringify(payload) }),
-  createAiReport: (executionId: string, payload: { template?: string; custom_prompt?: string; model?: string; title?: string }) =>
+  createAiReport: (executionId: string, payload: { template?: string; custom_prompt?: string; model?: string; title?: string; agent_profile_id?: string }) =>
     request<EvalReport>(`/executions/${executionId}/ai-report`, { method: "POST", body: JSON.stringify(payload) }),
   reportTemplates: () => request<{ templates: Record<string, string> }>("/report-templates"),
   evalReports: (projectId: string) => request<EvalReport[]>(`/projects/${projectId}/eval-reports`),

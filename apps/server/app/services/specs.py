@@ -106,9 +106,9 @@ def wide_preview(dimensions: list[dict[str, Any]], raw_columns: list[dict], rows
     return {"raw_columns": raw_columns, "annotation_columns": ann_cols, "rows": skeleton}
 
 
-async def generate_spec_draft(description: str, columns: list[dict] | None, model: str | None = None) -> dict[str, Any]:
+async def generate_spec_draft(description: str, columns: list[dict] | None, model: str | None = None, agent_profile_id: str | None = None) -> dict[str, Any]:
     from .. import config
-    from ..acp.judge import QoderJudge
+    from ..acp.judge import Judge
     from ..eval.structured import extract_json
     from ..utils import new_id
 
@@ -131,7 +131,7 @@ async def generate_spec_draft(description: str, columns: list[dict] | None, mode
         "维度与字段应贴合用户诉求，规则描述清晰可评分。\n"
         "只输出符合上述结构的 JSON 对象。"
     )
-    judge = QoderJudge.from_database(model)
+    judge = Judge.from_database(model, None, agent_profile_id or "qoder")
     work_dir = config.ensure_dir(config.WORKSPACE_DIR / ".spec-gen" / new_id("gen"))
     result = await judge.complete(prompt, work_dir, timeout=120)
     try:
