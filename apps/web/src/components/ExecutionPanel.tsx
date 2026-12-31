@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Play, RefreshCw, RotateCcw, Save, Square, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Layers, Pencil, Play, RefreshCw, RotateCcw, Save, Square, Table2, Trash2 } from "lucide-react";
 import { api } from "../api";
-import type { EvalSpec, EvalTable, Execution, ExecutionConfig, ExecutionProgressPayload, ExecutionSamplePayload, Project, SampleEntry, SessionEvent } from "../types";
+import type { EvalSpec, EvalTable, Execution, ExecutionConfig, ExecutionProgressPayload, Project, SampleEntry, SessionEvent } from "../types";
 import { fmtShortDate } from "../format";
 import DataTable from "./DataTable";
 import ProcessViewer from "./ProcessViewer";
@@ -32,12 +32,9 @@ export default function ExecutionPanel({
   spec,
   executions,
   executionId,
-  specs,
-  tables,
   executionConfig,
   onSaveExecutionConfig,
-  onSelectSpec,
-  onSelectTable,
+  onOpenStage,
   onSelect,
   onStarted,
   onUpdated,
@@ -49,12 +46,9 @@ export default function ExecutionPanel({
   spec: EvalSpec | null;
   executions: Execution[];
   executionId: string | null;
-  specs: EvalSpec[];
-  tables: EvalTable[];
   executionConfig: ExecutionConfig | null;
   onSaveExecutionConfig: (config: ExecutionConfig) => void;
-  onSelectSpec: (spec: EvalSpec) => void;
-  onSelectTable: (table: EvalTable) => void;
+  onOpenStage: (stage: number) => void;
   onSelect: (execution: Execution) => void;
   onStarted: (execution: Execution) => void;
   onUpdated: (execution: Execution) => void;
@@ -76,7 +70,7 @@ export default function ExecutionPanel({
   const [sampleOffset, setSampleOffset] = useState(0);
   const [sampleFilter, setSampleFilter] = useState("");
   const [viewerSampleId, setViewerSampleId] = useState<string | null>(null);
-  const [wideRows, setWideRows] = useState<{ items: Record<string, any>[]; total: number } | null>(null);
+  const [wideRows, setWideRows] = useState<{ items: Record<string, unknown>[]; total: number } | null>(null);
   const [wideOffset, setWideOffset] = useState(0);
   const [wideLoading, setWideLoading] = useState(false);
 
@@ -169,14 +163,16 @@ export default function ExecutionPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id, current?.status, wideOffset]);
 
-  // 运行中定时刷新宽表，实时展示已完成的样本行
+  // 运行中定时刷新宽表与执行状态：创建响应里 session_id 尚为空，
+  // 轮询回填后订阅 effect 才能接上 SSE 实时进度
   useEffect(() => {
     if (!current || !active) return;
     const timer = setInterval(() => {
       void loadWideRows(current.id, wideOffset);
+      refreshExecution(current.id);
     }, 2000);
     return () => clearInterval(timer);
-  }, [current?.id, active, wideOffset, loadWideRows]);
+  }, [current?.id, active, wideOffset, loadWideRows, refreshExecution]);
 
   // 样本列表分页加载（以过程文件为权威）；切换执行/页码/筛选时重载
   useEffect(() => {
@@ -245,8 +241,8 @@ export default function ExecutionPanel({
       });
       onStarted(execution);
       onToast("success", `执行「${execution.name}」已发起${simulated ? "（模拟）" : ""}`);
-    } catch (err: any) {
-      setRunError(err?.message || "发起执行失败");
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : "发起执行失败");
     } finally {
       setStarting(false);
     }
@@ -259,8 +255,8 @@ export default function ExecutionPanel({
       const exe = await api.cancelExecution(current.id);
       onUpdated(exe);
       onToast("info", "已请求取消执行");
-    } catch (err: any) {
-      onToast("error", `取消失败：${err?.message || err}`);
+    } catch (err) {
+      onToast("error", `取消失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setCancelling(false);
     }
@@ -273,8 +269,8 @@ export default function ExecutionPanel({
       const exe = await api.retryFailedExecution(current.id);
       onUpdated(exe);
       onToast("success", `已在原执行上重跑失败样本（保留已成功 ${current.succeeded} 条）`);
-    } catch (err: any) {
-      onToast("error", `重跑失败：${err?.message || err}`);
+    } catch (err) {
+      onToast("error", `重跑失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setRetrying(false);
     }
@@ -286,8 +282,8 @@ export default function ExecutionPanel({
       await api.deleteExecution(exe.id);
       onDeleted(exe.id);
       onToast("success", "执行已删除");
-    } catch (err: any) {
-      onToast("error", `删除失败：${err?.message || err}`);
+    } catch (err) {
+      onToast("error", `删除失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -297,48 +293,31 @@ export default function ExecutionPanel({
     void loadWideRows(current.id, next);
   };
 
-  return (
-    <div className="form-stack">
-      {(!table || !spec) && <InfoBox>请先完成阶段 1（评测表）与阶段 2（标注规范），再发起执行。</InfoBox>}
-
-      <section className="detail-card form-stack">
-        <div className="detail-section-title">发起执行</div>
-        <div className="detail-note">
-          {table && spec
-            ? `评测表「${table.name}」（${table.row_count} 行）× 规范「${spec.name}」（${spec.annotation_columns.length} 个标注列）。执行会为所选 Agent（默认 Qoder）启动独立 ACP 裁判会话，可能消耗额度。`
-            : "选择评测表与规范后可发起执行。"}
-        </div>
-        <label className="field">
-          <span className="field-label">评测表</span>
-          <select
-            className="select"
-            value={table?.id || ""}
-            onChange={(e) => { const t = tables.find((x) => x.id === e.target.value); if (t) onSelectTable(t); }}
-            disabled={starting || tables.length === 0}
-          >
-            {tables.length === 0 && <option value="">请先在阶段 1 创建评测表</option>}
-            {tables.map((t) => (
-              <option key={t.id} value={t.id}>{t.name}（{t.row_count} 行）</option>
-            ))}
-          </select>
-          <span className="field-hint">选择本次执行要评测的表；切换评测表会清空下游执行/报告指针。评测表在阶段 1 创建与管理。</span>
-        </label>
-        <label className="field">
-          <span className="field-label">标注规范</span>
-          <select
-            className="select"
-            value={spec?.id || ""}
-            onChange={(e) => { const s = specs.find((x) => x.id === e.target.value); if (s) onSelectSpec(s); }}
-            disabled={starting || specs.length === 0}
-          >
-            {specs.length === 0 && <option value="">请先在阶段 2 创建规范</option>}
-            {specs.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}（{s.annotation_columns.length} 列 · v{s.version}）</option>
-            ))}
-          </select>
-          <span className="field-hint">选择本次执行使用的规范；切换规范会清空下游执行/报告指针。规范在阶段 2 创建与管理。</span>
-        </label>
-        <AgentModelPicker value={agentModel} onChange={setAgentModel} disabled={starting || simulated} modelLabel="执行模型" />
+  const launchSection = (
+    <section className="detail-card detail-card-primary form-stack">
+      <div className="detail-section-title">发起执行</div>
+      <div className="workflow-context" aria-label="当前评测组合">
+        <button type="button" className="context-chip" onClick={() => onOpenStage(1)} title="评测表在阶段 1 选定，点击前往修改">
+          <Table2 size={14} />
+          <span className="context-chip-label">评测表</span>
+          <strong>{table ? `${table.name}（${table.row_count} 行）` : "未选择"}</strong>
+          <Pencil size={12} className="context-edit" />
+        </button>
+        <span className="context-x" aria-hidden="true">×</span>
+        <button type="button" className="context-chip" onClick={() => onOpenStage(2)} title="标注规范在阶段 2 选定，点击前往修改">
+          <Layers size={14} />
+          <span className="context-chip-label">规范</span>
+          <strong>{spec ? `${spec.name}（${spec.annotation_columns.length} 列 · v${spec.version}）` : "未选择"}</strong>
+          <Pencil size={12} className="context-edit" />
+        </button>
+      </div>
+      <div className="detail-note">
+        {table && spec
+          ? "执行会为所选 Agent（默认 Qoder）启动独立 ACP 裁判会话，可能消耗额度。组合在阶段 1 / 2 选定，点击上方卡片可跳回修改。"
+          : "请先在阶段 1 选定评测表、阶段 2 保存规范，再发起执行。"}
+      </div>
+      <AgentModelPicker value={agentModel} onChange={setAgentModel} disabled={starting || simulated} modelLabel="执行模型" />
+      <div className="form-grid two">
         <label className="field">
           <span className="field-label">并发数</span>
           <input
@@ -355,145 +334,154 @@ export default function ExecutionPanel({
         <label className="field">
           <span className="field-label">执行名称（可选）</span>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={`${table?.name || "评测表"} · ${spec?.name || "规范"}`} disabled={starting} />
-          <span className="field-hint">留空时默认用「评测表 · 规范」并自动追加日期时间，便于区分多次执行。</span>
+          <span className="field-hint">留空时默认用「评测表 · 规范」并自动追加日期时间。</span>
         </label>
-        <label className="check-row">
-          <input type="checkbox" checked={simulated} onChange={(e) => setSimulated(e.target.checked)} disabled={starting} />
-          <span>模拟执行（不调用真实模型，用于演示流程）</span>
-        </label>
-        {runError && <ErrorBox>{runError}</ErrorBox>}
-        <div className="form-actions">
-          <button className="btn btn-outline btn-sm" onClick={saveConfig} disabled={starting}>
-            <Save size={13} /> 保存配置
-          </button>
-          <button className="btn btn-primary btn-sm" onClick={() => void run()} disabled={starting || !table || !spec || table.status !== "ready"}>
-            {starting ? <Spinner size={13} /> : <Play size={13} />}
-            {starting ? "正在发起…" : "发起执行"}
+      </div>
+      <label className="check-row">
+        <input type="checkbox" checked={simulated} onChange={(e) => setSimulated(e.target.checked)} disabled={starting} />
+        <span>模拟执行（不调用真实模型，用于演示流程）</span>
+      </label>
+      {runError && <ErrorBox>{runError}</ErrorBox>}
+      <div className="form-actions sticky">
+        <button className="btn btn-outline btn-sm" onClick={saveConfig} disabled={starting}>
+          <Save size={13} /> 保存配置
+        </button>
+        <button className="btn btn-primary" onClick={() => void run()} disabled={starting || !table || !spec || table.status !== "ready"}>
+          {starting ? <Spinner size={14} /> : <Play size={14} />}
+          {starting ? "正在发起…" : "发起执行"}
+        </button>
+      </div>
+    </section>
+  );
+
+  const historySection = executions.length > 0 && (
+    <section className="detail-card form-stack">
+      <div className="detail-section-title">执行历史 · {executions.length}</div>
+      <div className="list-cards list-scroll-cap">
+        {executions.map((exe) => (
+          <div key={exe.id} className={`list-card ${exe.id === executionId ? "active" : ""}`}>
+            <button className="list-card-main" onClick={() => onSelect(exe)}>
+              <div className="list-card-body">
+                <div className="list-card-title">{exe.name}</div>
+                <div className="list-card-sub">
+                  {exe.processed}/{exe.total} · <span className="count-good">成功 {exe.succeeded}</span> · <span className={exe.warnings > 0 ? "count-wait" : undefined}>告警 {exe.warnings}</span> · <span className={exe.failed > 0 ? "count-danger" : undefined}>失败 {exe.failed}</span> · {exe.simulated ? "模拟" : exe.model || "默认模型"} · {fmtShortDate(exe.created_at)}
+                </div>
+              </div>
+              <StatusPill status={exe.status === "succeeded" ? "completed" : exe.status} label={EXEC_STATUS_LABELS[exe.status] || exe.status} pulse={exe.status === "running" || exe.status === "queued"} />
+            </button>
+            <button
+              className="icon-btn list-card-delete"
+              title="删除执行"
+              aria-label={`删除执行 ${exe.name}`}
+              onClick={() => void removeExecution(exe)}
+              disabled={exe.status === "queued" || exe.status === "running"}
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+
+  const progressSection = current && (
+    <section className={`detail-card form-stack ${active ? "detail-card-primary" : ""}`}>
+      <div className="combination-toolbar">
+        <div className="detail-section-title">执行进度 · {current.name}</div>
+        <div className="report-toolbar-actions">
+          {active && (
+            <button className="btn btn-outline btn-sm" onClick={() => void cancel()} disabled={cancelling}>
+              {cancelling ? <Spinner size={13} /> : <Square size={13} />} 取消执行
+            </button>
+          )}
+          {!active && (current.failed > 0 || current.warnings > 0 || current.processed < current.total) && (
+            <button className="btn btn-outline btn-sm" onClick={() => void retryFailed()} disabled={retrying}>
+              {retrying ? <Spinner size={13} /> : <RotateCcw size={13} />} 重跑失败/告警
+            </button>
+          )}
+          <button className="btn btn-ghost btn-sm" onClick={() => refreshExecution(current.id)}>
+            <RefreshCw size={13} /> 刷新
           </button>
         </div>
-      </section>
+      </div>
+      <div className="exec-progress">
+        <div className="exec-progress-track">
+          <div className={`exec-progress-fill ${active ? "active" : ""} ${current.status === "failed" ? "failed" : ""}`} style={{ width: `${percent}%` }} />
+        </div>
+        <span className="exec-progress-text">
+          {processed}/{total}（{percent}%）· <span className="count-good">成功 {succeeded}</span> · <span className={warnings > 0 ? "count-wait" : undefined}>告警 {warnings}</span> · <span className={failed > 0 ? "count-danger" : undefined}>失败 {failed}</span>
+        </span>
+      </div>
+      {current.error && <ErrorBox>{current.error}</ErrorBox>}
 
-      {executions.length > 0 && (
-        <section className="detail-card form-stack">
-          <div className="detail-section-title">执行历史 · {executions.length}</div>
-          <div className="list-cards list-scroll-cap">
-            {executions.map((exe) => {
-              const issue = exe.warnings > 0 || exe.failed > 0;
-              return (
-              <div key={exe.id} className={`list-card ${exe.id === executionId ? "active" : ""}`}>
-                <button className="list-card-main" onClick={() => onSelect(exe)}>
-                  <div className="list-card-body">
-                    <div className="list-card-title">{exe.name}</div>
-                    <div className="list-card-sub">
-                      {exe.processed}/{exe.total} · <span className={issue ? "count-good" : undefined}>成功 {exe.succeeded}</span> · <span className={issue ? "count-wait" : undefined}>告警 {exe.warnings}</span> · <span className={issue ? "count-danger" : undefined}>失败 {exe.failed}</span> · {exe.simulated ? "模拟" : exe.model || "默认模型"} · {fmtShortDate(exe.created_at)}
-                    </div>
-                  </div>
-                  <StatusPill status={exe.status === "succeeded" ? "completed" : exe.status} label={EXEC_STATUS_LABELS[exe.status] || exe.status} pulse={exe.status === "running" || exe.status === "queued"} />
-                </button>
-                <button
-                  className="icon-btn list-card-delete"
-                  title="删除执行"
-                  aria-label={`删除执行 ${exe.name}`}
-                  onClick={() => void removeExecution(exe)}
-                  disabled={exe.status === "queued" || exe.status === "running"}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-              );
-            })}
-          </div>
-        </section>
+      {wideRows && wideRows.total > 0 && (
+        <div className="field">
+          <span className="field-label">执行宽表（原始列 + 标注列）{active ? " · 实时" : ""}</span>
+          <DataTable
+            columns={wideColumns}
+            rows={wideRows.items}
+            total={wideRows.total}
+            offset={wideOffset}
+            limit={WIDE_PAGE_SIZE}
+            onOffsetChange={changeWideOffset}
+            loading={wideLoading}
+            highlightColumns={annotationColumns}
+            onRowClick={(row) => row.sample_id !== undefined && setViewerSampleId(String(row.sample_id))}
+            tall
+          />
+        </div>
       )}
 
-      {current && (
-        <section className="detail-card form-stack">
-          <div className="combination-toolbar">
-            <div className="detail-section-title">执行进度 · {current.name}</div>
-            <div className="report-toolbar-actions">
-              {active && (
-                <button className="btn btn-outline btn-sm" onClick={() => void cancel()} disabled={cancelling}>
-                  {cancelling ? <Spinner size={13} /> : <Square size={13} />} 取消执行
-                </button>
-              )}
-              {!active && (current.failed > 0 || current.warnings > 0 || current.processed < current.total) && (
-                <button className="btn btn-outline btn-sm" onClick={() => void retryFailed()} disabled={retrying}>
-                  {retrying ? <Spinner size={13} /> : <RotateCcw size={13} />} 重跑失败/告警
-                </button>
-              )}
-              <button className="btn btn-ghost btn-sm" onClick={() => refreshExecution(current.id)}>
-                <RefreshCw size={13} /> 刷新
+      {sampleTotalAll > 0 && (
+        <div className="field">
+          <span className="field-label">样本状态（点击查看评判过程）</span>
+          <div className="chip-select">
+            {[
+              { key: "", label: "全部", n: sampleTotalAll },
+              { key: "succeeded", label: "成功", n: sampleCounts.succeeded || 0 },
+              { key: "succeeded_with_errors", label: "告警", n: sampleCounts.succeeded_with_errors || 0 },
+              { key: "failed", label: "失败", n: sampleCounts.failed || 0 },
+            ].map((f) => (
+              <button key={f.key || "all"} type="button" className={`select-chip ${sampleFilter === f.key ? "active" : ""}`} onClick={() => { setSampleFilter(f.key); setSampleOffset(0); }}>
+                {f.label} {f.n}
               </button>
-            </div>
+            ))}
           </div>
-          <div className="exec-progress">
-            <div className="exec-progress-track">
-              <div className={`exec-progress-fill ${active ? "active" : ""} ${current.status === "failed" ? "failed" : ""}`} style={{ width: `${percent}%` }} />
-            </div>
-            <span className="exec-progress-text">
-              {processed}/{total}（{percent}%）· <span className="count-good">成功 {succeeded}</span> · <span className="count-wait">告警 {warnings}</span> · <span className="count-danger">失败 {failed}</span>
-            </span>
+          <div className="sample-list">
+            {samplePage.items.map((sample) => (
+              <button key={sample.sample_id} className="sample-item" onClick={() => setViewerSampleId(sample.sample_id)} title={sample.error || undefined}>
+                <span className="sample-id">{sample.sample_id}</span>
+                <StatusPill
+                  status={sample.status === "succeeded" ? "completed" : sample.status === "succeeded_with_errors" ? "waiting_permission" : sample.status}
+                  label={SAMPLE_STATUS_LABELS[sample.status] || sample.status}
+                />
+              </button>
+            ))}
           </div>
-          {current.error && <ErrorBox>{current.error}</ErrorBox>}
-
-          {sampleTotalAll > 0 && (
-            <div className="field">
-              <span className="field-label">样本状态（点击查看评判过程）</span>
-              <div className="chip-select">
-                {[
-                  { key: "", label: "全部", n: sampleTotalAll },
-                  { key: "succeeded", label: "成功", n: sampleCounts.succeeded || 0 },
-                  { key: "succeeded_with_errors", label: "告警", n: sampleCounts.succeeded_with_errors || 0 },
-                  { key: "failed", label: "失败", n: sampleCounts.failed || 0 },
-                ].map((f) => (
-                  <button key={f.key || "all"} type="button" className={`select-chip ${sampleFilter === f.key ? "active" : ""}`} onClick={() => { setSampleFilter(f.key); setSampleOffset(0); }}>
-                    {f.label} {f.n}
-                  </button>
-                ))}
-              </div>
-              <div className="sample-list">
-                {samplePage.items.map((sample) => (
-                  <button key={sample.sample_id} className="sample-item" onClick={() => setViewerSampleId(sample.sample_id)} title={sample.error || undefined}>
-                    <span className="sample-id">{sample.sample_id}</span>
-                    <StatusPill
-                      status={sample.status === "succeeded" ? "completed" : sample.status === "succeeded_with_errors" ? "waiting_permission" : sample.status}
-                      label={SAMPLE_STATUS_LABELS[sample.status] || sample.status}
-                    />
-                  </button>
-                ))}
-              </div>
-              {samplePage.total > SAMPLE_PAGE_SIZE && (
-                <div className="combination-pagination">
-                  <span className="detail-note" role="status">{sampleOffset + 1}–{Math.min(sampleOffset + SAMPLE_PAGE_SIZE, samplePage.total)} / {samplePage.total}</span>
-                  <button className="btn btn-outline btn-sm" disabled={sampleOffset === 0} onClick={() => setSampleOffset(Math.max(0, sampleOffset - SAMPLE_PAGE_SIZE))}>上一页</button>
-                  <button className="btn btn-outline btn-sm" disabled={sampleOffset + SAMPLE_PAGE_SIZE >= samplePage.total} onClick={() => setSampleOffset(sampleOffset + SAMPLE_PAGE_SIZE)}>下一页</button>
-                </div>
-              )}
+          {samplePage.total > SAMPLE_PAGE_SIZE && (
+            <div className="combination-pagination">
+              <span className="detail-note" role="status">{sampleOffset + 1}–{Math.min(sampleOffset + SAMPLE_PAGE_SIZE, samplePage.total)} / {samplePage.total}</span>
+              <button className="btn btn-outline btn-sm" disabled={sampleOffset === 0} onClick={() => setSampleOffset(Math.max(0, sampleOffset - SAMPLE_PAGE_SIZE))}>上一页</button>
+              <button className="btn btn-outline btn-sm" disabled={sampleOffset + SAMPLE_PAGE_SIZE >= samplePage.total} onClick={() => setSampleOffset(sampleOffset + SAMPLE_PAGE_SIZE)}>下一页</button>
             </div>
           )}
-
-          {wideRows && wideRows.total > 0 && (
-            <div className="field">
-              <span className="field-label">执行宽表（原始列 + 标注列）{active ? " · 实时" : ""}</span>
-              <DataTable
-                columns={wideColumns}
-                rows={wideRows.items}
-                total={wideRows.total}
-                offset={wideOffset}
-                limit={WIDE_PAGE_SIZE}
-                onOffsetChange={changeWideOffset}
-                loading={wideLoading}
-                highlightColumns={annotationColumns}
-                onRowClick={(row) => row.sample_id !== undefined && setViewerSampleId(String(row.sample_id))}
-                tall
-              />
-            </div>
-          )}
-          {!active && current.status === "succeeded" && (
-            <InfoBox>执行已完成，可前往阶段 4 人工抽检，或阶段 5 生成报告。</InfoBox>
-          )}
-        </section>
+        </div>
       )}
+      {!active && current.status === "succeeded" && (
+        <InfoBox>执行已完成，可前往阶段 4 人工抽检，或阶段 5 生成报告。</InfoBox>
+      )}
+    </section>
+  );
+
+  return (
+    <div className="form-stack">
+      {(!table || !spec) && <InfoBox>请先完成阶段 1（评测表）与阶段 2（标注规范），再发起执行。</InfoBox>}
+
+      {/* 执行中把实时进度与宽表置顶，无需滚到面板底部 */}
+      {active && progressSection}
+      {launchSection}
+      {historySection}
+      {!active && progressSection}
 
       {viewerSampleId && current && (
         <ProcessViewer executionId={current.id} sampleId={viewerSampleId} onClose={() => setViewerSampleId(null)} />

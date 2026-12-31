@@ -48,7 +48,7 @@
 
 ## 生成与下载报告
 
-1. 在阶段 5 配置度量、分桶与过滤，点 **生成报告**（API `POST /api/executions/{id}/reports`，body 为 `{title?, metric_config}`；`metric_config` 缺省时报告只含样本计数）。
+1. 通过 API `POST /api/executions/{id}/reports`（body 为 `{title?, metric_config}`）或 CLI `evalctl reports create --config` 提交手工度量配置生成报告；`metric_config` 缺省时报告只含样本计数。界面用户直接用阶段 5 的 **AI 生成报告**。
 2. 报告即时渲染 Markdown：总体度量表 + 各分桶度量表，每行附分母。同一执行可多次生成，历史报告在列表中保留，配置随报告保存。
 3. 下载三种格式（API `GET /api/eval-reports/{id}/download?format=…`）：
    - **Markdown**（`format=md`）：完整报告文本。

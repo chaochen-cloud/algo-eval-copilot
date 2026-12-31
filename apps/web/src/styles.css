@@ -5369,37 +5369,40 @@ button.dropzone:focus-visible {
 }
 
 /* Guided workflow stepper */
-.workflow-header {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
-}
-.workflow-step {
-  position: relative;
+.workflow-stepper {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  gap: 4px;
+  padding: 9px 12px;
   background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  overflow-x: auto;
+}
+.stepper-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px 5px 6px;
+  border: 1px solid transparent;
+  border-radius: 99px;
   cursor: pointer;
-  text-align: left;
   min-width: 0;
-  transition: border-color 0.15s, background 0.15s;
+  transition: background 0.15s, border-color 0.15s;
 }
-.workflow-step:hover {
-  border-color: var(--line-strong);
+.stepper-item:hover {
+  background: var(--surface-3);
 }
-.workflow-step.active {
-  border-color: var(--brand);
+.stepper-item.active {
   background: var(--brand-tint);
+  border-color: var(--brand);
 }
-.workflow-step.stale {
-  border-color: var(--amber-line);
-  background: var(--amber-soft);
+.stepper-item.done.active {
+  background: var(--good-soft);
+  border-color: var(--good);
 }
-.workflow-step-num {
+.stepper-num {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5410,81 +5413,87 @@ button.dropzone:focus-visible {
   background: var(--surface-3);
   color: var(--muted);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
 }
-.workflow-step.active .workflow-step-num {
+.stepper-item.active .stepper-num {
   background: var(--brand);
   color: #fff;
 }
-.workflow-step.stale .workflow-step-num {
-  background: var(--amber);
+.stepper-item.done .stepper-num {
+  background: var(--good);
   color: #fff;
 }
-.workflow-step-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.workflow-step-text strong {
+.stepper-title {
   font-size: 13px;
+  font-weight: 600;
   color: var(--text);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
-.workflow-step-text em {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.stepper-item.active .stepper-title {
+  color: var(--brand-strong);
 }
-.workflow-stale-badge {
-  position: absolute;
-  top: -7px;
-  right: -6px;
-  padding: 1px 6px;
-  border-radius: 8px;
-  background: var(--amber);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 600;
+.stepper-item.done.active .stepper-title {
+  color: var(--good);
 }
-@media (max-width: 1100px) {
-  .workflow-header {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 6px;
-  }
-  .workflow-step {
-    padding: 6px 8px;
-    gap: 6px;
-  }
-  .workflow-step-num {
-    width: 20px;
-    height: 20px;
-    flex: 0 0 20px;
-  }
-  .workflow-step-text em {
+.stepper-link {
+  flex: 1 1 14px;
+  min-width: 12px;
+  display: flex;
+  align-items: center;
+  color: var(--muted-2);
+}
+.stepper-link::before {
+  content: "";
+  flex: 1;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--line-strong);
+}
+.stepper-link.passed {
+  color: var(--good);
+}
+.stepper-link.passed::before {
+  background: #bfe6d5;
+}
+@media (max-width: 760px) {
+  .stepper-item:not(.active) .stepper-title {
     display: none;
   }
-  .workflow-step-text strong {
-    font-size: 12px;
+  .stepper-item:not(.active) {
+    padding: 5px 6px;
   }
 }
-@media (max-width: 640px) {
-  .workflow-header {
-    gap: 4px;
-  }
-  .workflow-step {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 6px;
-    gap: 4px;
-  }
-  .workflow-step-text strong {
-    font-size: 11px;
-  }
+
+/* Stage goal banner under the stepper */
+.stage-goal {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 2px 2px 0;
+}
+.stage-goal-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.stage-goal-text strong {
+  font-size: 14.5px;
+  font-weight: 750;
+  color: var(--ink);
+  letter-spacing: -0.005em;
+}
+.stage-goal-text span {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.stage-goal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* Project-level workflow main view */
@@ -5529,79 +5538,72 @@ button.dropzone:focus-visible {
   cursor: not-allowed;
 }
 
-/* Stage config cards (business tab) */
-.stage-config-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* ---------------------------------------------------------------------------
+   五阶段评测工作流
+--------------------------------------------------------------------------- */
+.workflow-main-scroll > .form-stack {
+  gap: 16px;
 }
-.stage-config-card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+.workflow-main .detail-card {
+  padding: 16px;
 }
-.stage-config-card.stale {
-  border-color: var(--amber-line);
+.detail-card-primary {
+  border-color: #c4ddd3;
+  box-shadow: inset 3px 0 0 var(--brand), var(--shadow);
 }
-.stage-config-head {
+.form-actions.sticky {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  padding: 10px 0 2px;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), var(--surface) 45%);
+}
+.workflow-context {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px 4px 4px;
+  flex-wrap: wrap;
 }
-.stage-config-toggle {
-  flex: 1;
-  min-width: 0;
-  display: flex;
+.context-chip {
+  display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 8px;
-  text-align: left;
-  border-radius: var(--radius-sm);
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.15s, background 0.15s;
 }
-.stage-config-toggle:hover {
-  background: var(--surface-3);
+.context-chip:hover {
+  border-color: var(--brand);
+  background: var(--brand-tint);
 }
-.stage-config-chevron {
+.context-chip svg {
   flex: 0 0 auto;
   color: var(--muted);
-  transition: transform 0.15s;
 }
-.stage-config-chevron.open {
-  transform: rotate(90deg);
+.context-chip .context-edit {
+  color: var(--brand);
 }
-.stage-config-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
+.context-chip-label {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.context-chip strong {
+  font-weight: 650;
+  max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.stage-config-done {
-  flex: 0 0 auto;
-  color: var(--good);
-}
-.stage-config-stale-badge {
-  flex: 0 0 auto;
-  padding: 1px 6px;
-  border-radius: 8px;
-  background: var(--amber);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 600;
-}
-.stage-config-body {
-  padding: 4px 12px 12px;
-  border-top: 1px solid var(--line);
-}
-
-/* ---------------------------------------------------------------------------
-   新四阶段评测工作流
---------------------------------------------------------------------------- */
-.workflow-step.done .workflow-step-num {
-  background: var(--good);
-  color: #fff;
+.context-x {
+  color: var(--muted-2);
+  font-weight: 650;
 }
 .list-card.active {
   border-color: var(--brand);
@@ -5813,4 +5815,133 @@ button.dropzone:focus-visible {
 .inspection-verdict.selected {
   outline: 2px solid currentColor;
   outline-offset: 1px;
+}
+
+/* Sidebar stage navigation (workflow mode) */
+.stage-nav-label {
+  margin: 4px 4px 8px;
+}
+.stage-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.stage-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  text-align: left;
+  color: var(--sidebar-text);
+  transition: background 0.15s, border-color 0.15s;
+}
+.stage-nav-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.stage-nav-item.active {
+  background: rgba(204, 242, 124, 0.09);
+  border-color: rgba(204, 242, 124, 0.35);
+}
+.stage-nav-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--sidebar-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+.stage-nav-num.done {
+  background: var(--good);
+  color: #fff;
+}
+.stage-nav-item.active .stage-nav-num:not(.done) {
+  background: var(--lime);
+  color: #11251e;
+}
+.stage-nav-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.stage-nav-text strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+.stage-nav-text em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--sidebar-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Right panel workflow summary (business tab) */
+.stage-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.stage-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  transition: border-color 0.15s, background 0.15s;
+}
+.stage-summary-row:hover {
+  border-color: var(--brand);
+  background: var(--brand-tint);
+}
+.stage-summary-icon {
+  display: flex;
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.stage-summary-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.stage-summary-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+.stage-summary-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stage-summary-check {
+  flex: 0 0 auto;
+  color: var(--good);
+}
+.stage-summary-go {
+  flex: 0 0 auto;
+  color: var(--muted-2);
 }

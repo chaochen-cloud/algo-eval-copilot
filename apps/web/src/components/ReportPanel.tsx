@@ -149,7 +149,7 @@ export default function ReportPanel({
       {execution && !finished && <InfoBox>执行尚未结束（{execution.status}），结束后可生成报告。</InfoBox>}
 
       {execution && finished && (
-        <section className="detail-card form-stack">
+        <section className="detail-card detail-card-primary form-stack">
           <div className="detail-section-title">AI 生成报告 · {execution.name}</div>
           <div className="detail-note">AI 先根据规范与数据提议指标配置，由引擎确定性计算真实指标，再基于指标与样本撰写分析叙述（数字可复现、不编造）。</div>
           <label className="field">
@@ -171,9 +171,9 @@ export default function ReportPanel({
             </Field>
           )}
           {aiError && <ErrorBox>{aiError}</ErrorBox>}
-          <div className="form-actions">
-            <button className="btn btn-primary btn-sm" onClick={() => void generateAiReport()} disabled={aiGenerating || (aiTemplate === "custom" && !aiCustomPrompt.trim())}>
-              {aiGenerating ? <Spinner size={13} /> : <Sparkles size={13} />}
+          <div className="form-actions sticky">
+            <button className="btn btn-primary" onClick={() => void generateAiReport()} disabled={aiGenerating || (aiTemplate === "custom" && !aiCustomPrompt.trim())}>
+              {aiGenerating ? <Spinner size={14} /> : <Sparkles size={14} />}
               {aiGenerating ? "AI 生成中…" : "AI 生成报告"}
             </button>
           </div>

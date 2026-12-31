@@ -289,9 +289,9 @@ export default function SpecEditor({
         <AgentModelPicker value={aiAgentModel} onChange={setAiAgentModel} disabled={aiGenerating} modelLabel="生成模型" />
         <span className="field-hint standalone">{table ? `将参考评测表「${table.name}」的列生成 input_columns。` : "未选评测表时不约束输入列。"}</span>
         {aiError && <ErrorBox>{aiError}</ErrorBox>}
-        <div className="form-actions">
-          <button className="btn btn-primary btn-sm" onClick={() => void generateWithAI()} disabled={aiGenerating || !aiDescription.trim()}>
-            {aiGenerating ? <Spinner size={13} /> : <Sparkles size={13} />}
+        <div className="form-actions sticky">
+          <button className="btn btn-primary" onClick={() => void generateWithAI()} disabled={aiGenerating || !aiDescription.trim()}>
+            {aiGenerating ? <Spinner size={14} /> : <Sparkles size={14} />}
             {aiGenerating ? "AI 生成中…" : "AI 生成规范"}
           </button>
         </div>
@@ -471,9 +471,9 @@ export default function SpecEditor({
         )}
 
         {error && <ErrorBox>{error}</ErrorBox>}
-        <div className="form-actions">
-          <button className="btn btn-primary btn-sm" onClick={() => void save()} disabled={saving}>
-            {saving ? <Spinner size={13} /> : <Save size={14} />}
+        <div className="form-actions sticky">
+          <button className="btn btn-primary" onClick={() => void save()} disabled={saving}>
+            {saving ? <Spinner size={14} /> : <Save size={14} />}
             {saving ? "正在保存…" : editingId ? "保存修改" : "创建规范"}
           </button>
         </div>
