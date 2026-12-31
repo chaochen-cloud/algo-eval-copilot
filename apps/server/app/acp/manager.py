@@ -136,7 +136,7 @@ class SessionManager:
 - Agent: {agent.get('name', '')}
 
 ## 可用工具：evalctl
-`evalctl` 已加入 PATH；它调用本地评测平台 API。评测流程分四阶段：评测数据 → 评测配置 → 评测执行 → 评测报告。
+`evalctl` 已加入 PATH；它调用本地评测平台 API。评测流程分五阶段：评测数据 → 评测配置 → 评测执行 → 评测抽检（可选）→ 评测报告。
 
 常用命令：
 - `evalctl projects list` / `evalctl projects show [项目ID]`
@@ -152,7 +152,7 @@ class SessionManager:
 2. 先查看当前项目配置；发起执行前确认评测表 ID 与规范 ID。
 3. 执行结束后把执行 ID、关键指标和结论用简洁中文告诉用户；需要正式产物时生成报告。
 4. 缺少评测表、规范或必要参数时，先向用户提问，不要猜测。
-5. 仅操作当前工作区与平台允许的文件；执行命令要可解释。
+5. 仅操作当前会话工作区与平台允许的数据文件；**不要修改本平台工程源码**（如 apps/、docs/、pm/ 等），执行命令要可解释。
 """
         (workspace / "AGENTS.md").write_text(agents_md, encoding="utf-8")
         return workspace
