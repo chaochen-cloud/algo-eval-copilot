@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   Check,
-  FlaskConical,
+  FolderKanban,
   MessageSquareText,
   PanelLeftClose,
   Plus,
@@ -98,7 +98,7 @@ export default function Sidebar({
           </div>
         </div>
         <div className="project-select-wrap">
-          <FlaskConical size={15} />
+          <FolderKanban size={15} />
           <select
             value={project?.id || ""}
             onChange={(e) => onSelectProject(e.target.value)}

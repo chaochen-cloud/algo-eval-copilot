@@ -6,7 +6,7 @@ export default function NewProjectModal({ onClose, onCreated }: { onClose: () =>
   return (
     <Modal
       title="新建评测项目"
-      subtitle="项目代表一类算法评测任务。创建后进入四阶段引导工作流：① 评测种子 → ② 评测数据 → ③ 评测配置 → ④ 汇总报告。"
+      subtitle="项目代表一类算法评测任务。创建后进入五阶段评测流程：① 评测数据 → ② 评测配置 → ③ 评测执行 → ④ 评测抽检（可选）→ ⑤ 评测报告。"
       onClose={onClose}
       ariaLabel="新建评测项目"
     >

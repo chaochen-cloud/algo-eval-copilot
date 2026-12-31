@@ -285,7 +285,7 @@ export default function App() {
     setSessionId(null);
     setRightTab("business");
     setMainView("workflow");
-    toast("success", `项目「${created.name}」已创建，已进入引导工作流：从阶段 1 上传评测数据开始`);
+    toast("success", `项目「${created.name}」已创建，已进入评测流程：从阶段 1 上传评测数据开始`);
   };
 
   const handleOpenStage = (stage: number) => {
@@ -505,7 +505,7 @@ export default function App() {
                       <Layers size={12} />
                       阶段 {stageNav?.active ?? 1} · {STAGES[(stageNav?.active ?? 1) - 1]?.title}
                     </span>
-                    <span className="meta-chip">引导工作流</span>
+                    <span className="meta-chip">评测流程</span>
                     <StatusPill
                       status={stageNav?.done[(stageNav?.active ?? 1) as 1 | 2 | 3 | 4 | 5] ? "completed" : "idle"}
                       label={stageNav?.done[(stageNav?.active ?? 1) as 1 | 2 | 3 | 4 | 5] ? "本阶段已完成" : "本阶段进行中"}
@@ -515,8 +515,8 @@ export default function App() {
               </div>
               <div className="topbar-right">
                 <div className="segmented topbar-view-switch" role="tablist" aria-label="主视图切换">
-                  <button type="button" onClick={() => setMainView("chat")}>对话</button>
-                  <button type="button" className="active" onClick={() => setMainView("workflow")}>引导工作流</button>
+                  <button type="button" onClick={() => setMainView("chat")}>Agent 对话</button>
+                  <button type="button" className="active" onClick={() => setMainView("workflow")}>评测流程</button>
                 </div>
                 <button className="help-guide-trigger" onClick={() => setHelpGuideOpen(true)} title="帮助导引" aria-label="帮助导引" aria-haspopup="dialog">
                   <HelpCircle size={17} aria-hidden="true" />
@@ -550,7 +550,7 @@ export default function App() {
                   </button>
                 )}
                 <div className="session-heading">
-                  <span className="session-title-static">引导工作流</span>
+                  <span className="session-title-static">评测流程</span>
                   <div className="session-meta">
                     <span className="meta-chip">尚无项目</span>
                   </div>
@@ -558,8 +558,8 @@ export default function App() {
               </div>
               <div className="topbar-right">
                 <div className="segmented topbar-view-switch" role="tablist" aria-label="主视图切换">
-                  <button type="button" onClick={() => setMainView("chat")}>对话</button>
-                  <button type="button" className="active" onClick={() => setMainView("workflow")}>引导工作流</button>
+                  <button type="button" onClick={() => setMainView("chat")}>Agent 对话</button>
+                  <button type="button" className="active" onClick={() => setMainView("workflow")}>评测流程</button>
                 </div>
                 <button className="help-guide-trigger" onClick={() => setHelpGuideOpen(true)} title="帮助导引" aria-label="帮助导引" aria-haspopup="dialog">
                   <HelpCircle size={17} aria-hidden="true" />
@@ -576,7 +576,7 @@ export default function App() {
                   <FolderPlus size={20} />
                   <div>
                     <strong>还没有评测项目</strong>
-                    <span>项目代表一类算法评测任务。新建后进入五阶段引导工作流：① 评测数据 → ② 评测配置 → ③ 评测执行 → ④ 评测抽检（可选）→ ⑤ 评测报告。</span>
+                    <span>项目代表一类算法评测任务。新建后进入五阶段评测流程：① 评测数据 → ② 评测配置 → ③ 评测执行 → ④ 评测抽检（可选）→ ⑤ 评测报告。</span>
                   </div>
                 </div>
                 <div className="modal-actions">

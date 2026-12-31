@@ -55,7 +55,7 @@ export default function ProjectCreateForm({ onCreated, onCancel }: {
           disabled={submitting}
         />
       </Field>
-      <div className="field-hint">创建后进入四阶段引导工作流：① 评测数据 → ② 评测配置 → ③ 评测执行 → ④ 评测报告。</div>
+      <div className="field-hint">创建后进入五阶段评测流程：① 评测数据 → ② 评测配置 → ③ 评测执行 → ④ 评测抽检（可选）→ ⑤ 评测报告。</div>
       {error && <ErrorBox>{error}</ErrorBox>}
       <div className="modal-actions">
         {onCancel && (

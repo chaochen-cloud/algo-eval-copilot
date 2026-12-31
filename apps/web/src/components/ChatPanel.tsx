@@ -18,6 +18,7 @@ import {
   Square,
   Workflow,
   X,
+  FolderKanban
 } from "lucide-react";
 import type { AgentProfile, Project, SessionEvent, SessionInfo } from "../types";
 import { sessionStatusLabel } from "../format";
@@ -192,8 +193,8 @@ export default function ChatPanel({
   const effectiveView = hasProject ? mainView : "chat";
   const viewSwitch = (
     <div className="segmented topbar-view-switch" role="tablist" aria-label="主视图切换">
-      <button type="button" className={effectiveView === "chat" ? "active" : ""} onClick={() => onMainViewChange("chat")}>对话</button>
-      <button type="button" className={effectiveView === "workflow" ? "active" : ""} disabled={!hasProject} onClick={() => onMainViewChange("workflow")} title={hasProject ? "项目级引导工作流" : "请先创建项目"}>引导工作流</button>
+      <button type="button" className={effectiveView === "chat" ? "active" : ""} onClick={() => onMainViewChange("chat")}>Agent 对话</button>
+      <button type="button" className={effectiveView === "workflow" ? "active" : ""} disabled={!hasProject} onClick={() => onMainViewChange("workflow")} title={hasProject ? "项目级评测流程" : "请先创建项目"}>评测流程</button>
     </div>
   );
 
@@ -231,7 +232,7 @@ export default function ChatPanel({
               都有据可依。
             </h1>
             <p className="empty-lead">
-              与本地 Agent 对话，或在引导工作流中完成评测数据、评测配置、评测执行、评测抽检与评测报告五阶段。
+              与本地 Agent 对话，或在评测流程中完成评测数据、评测配置、评测执行、评测抽检与评测报告五阶段。
               指标始终可复现，结论始终有出处。
             </p>
             <div className="empty-actions">
@@ -241,7 +242,7 @@ export default function ChatPanel({
               </button>
               <button className="btn btn-outline btn-lg" onClick={() => onMainViewChange("workflow")}>
                 <Workflow size={16} />
-                进入引导工作流
+                进入评测流程
               </button>
             </div>
             <div className="empty-steps">
@@ -324,7 +325,7 @@ export default function ChatPanel({
               </button>
             )}
             <div className="session-meta">
-              <span className="meta-chip">{session.project_name || project?.name || "项目"}</span>
+              <span className="meta-chip"><FolderKanban size={12} />{session.project_name || project?.name || "项目"}</span>
               <span className="meta-chip">
                 <Bot size={12} />
                 {session.agent_name || "Agent"}
