@@ -2389,11 +2389,12 @@ code {
   background: transparent;
   box-shadow: none;
   border-radius: 6px;
-  color: var(--muted);
+  color: transparent;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
-.right-collapse:hover {
+.right-collapse:hover,
+.right-collapse:focus-visible {
   background: rgba(0, 0, 0, 0.05);
   color: var(--ink);
 }
@@ -5854,6 +5855,27 @@ button.dropzone:focus-visible {
   font-size: 13px;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.inspection-score-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 -14px -14px;
+  padding: 12px 14px 14px;
+  background: rgba(251, 250, 247, 0.92);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 20px rgba(0, 0, 0, 0.06);
+  border-radius: 0 0 10px 10px;
+}
+.inspection-nav {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
 }
 .inspection-verdicts {
   display: flex;

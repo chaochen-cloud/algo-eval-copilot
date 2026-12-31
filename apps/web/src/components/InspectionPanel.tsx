@@ -273,24 +273,34 @@ export default function InspectionPanel({
                 </div>
               </div>
 
-              <Field label="人工备注（可选）">
-                <textarea className="textarea" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="记录判定依据或问题说明" disabled={scoring} />
-              </Field>
+              <div className="inspection-score-bar">
+                <Field label={`人工备注（可选） · 第 ${cursor + 1} / ${items.length} 条`}>
+                  <textarea className="textarea" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="记录判定依据或问题说明" disabled={scoring} />
+                </Field>
 
-              <div className="inspection-verdicts">
-                {VERDICTS.map((v) => (
-                  <button
-                    key={v.key}
-                    className={`btn btn-sm inspection-verdict tone-${v.tone} ${current["inspection.verdict"] === v.key ? "selected" : ""}`}
-                    onClick={() => void score(v.key)}
-                    disabled={scoring}
-                  >
-                    {v.label}
-                  </button>
-                ))}
-                {current["inspection.verdict"] && current["inspection.verdict"] !== "pending" && (
-                  <span className="field-hint standalone">已判：{VERDICTS.find((v) => v.key === current["inspection.verdict"])?.label || current["inspection.verdict"]}</span>
-                )}
+                <div className="inspection-verdicts">
+                  {VERDICTS.map((v) => (
+                    <button
+                      key={v.key}
+                      className={`btn btn-sm inspection-verdict tone-${v.tone} ${current["inspection.verdict"] === v.key ? "selected" : ""}`}
+                      onClick={() => void score(v.key)}
+                      disabled={scoring}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
+                  {current["inspection.verdict"] && current["inspection.verdict"] !== "pending" && (
+                    <span className="field-hint standalone">已判：{VERDICTS.find((v) => v.key === current["inspection.verdict"])?.label || current["inspection.verdict"]}</span>
+                  )}
+                  <span className="inspection-nav">
+                    <button className="btn btn-outline btn-sm" onClick={() => setCursor((c) => Math.max(0, c - 1))} disabled={cursor === 0 || scoring}>
+                      <ChevronLeft size={13} /> 上一条
+                    </button>
+                    <button className="btn btn-outline btn-sm" onClick={() => setCursor((c) => Math.min(items.length - 1, c + 1))} disabled={cursor >= items.length - 1 || scoring}>
+                      下一条 <ChevronRight size={13} />
+                    </button>
+                  </span>
+                </div>
               </div>
             </div>
           )}
