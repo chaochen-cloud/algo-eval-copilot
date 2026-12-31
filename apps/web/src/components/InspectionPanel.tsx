@@ -195,9 +195,9 @@ export default function InspectionPanel({
             </Field>
           </div>
           {error && <ErrorBox>{error}</ErrorBox>}
-          <div className="form-actions">
-            <button className="btn btn-primary btn-sm" onClick={() => void create()} disabled={creating || !(ratio > 0)}>
-              {creating ? <Spinner size={13} /> : <ClipboardCheck size={13} />}
+          <div className="form-actions sticky">
+            <button className="btn btn-primary" onClick={() => void create()} disabled={creating || !(ratio > 0)}>
+              {creating ? <Spinner size={14} /> : <ClipboardCheck size={14} />}
               {creating ? "创建中…" : "创建抽检"}
             </button>
           </div>

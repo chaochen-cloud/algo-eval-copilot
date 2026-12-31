@@ -403,43 +403,54 @@ function BusinessTab({
     }
   };
 
-  const sections: { stage: number; title: string; count: number; icon: JSX.Element; items: { id: string; title: string; sub: string }[] }[] = [
+  const wf = project.workflow || {};
+  const currentTable = tables.find((t) => t.id === wf.evalTableId) || null;
+  const currentSpec = specs.find((s) => s.id === wf.specId) || null;
+  const currentExecution = executions.find((e) => e.id === wf.executionId) || null;
+  const currentReport = reports.find((r) => r.id === wf.reportId) || null;
+
+  const stageRows: { stage: number; title: string; count: number | null; icon: JSX.Element; sub: string; done: boolean }[] = [
     {
       stage: 1,
-      title: "评测表",
+      title: "评测数据",
       count: tables.length,
-      icon: <Database size={16} />,
-      items: tables.map((t) => ({ id: t.id, title: t.name, sub: `${t.row_count} 行 · ${t.status === "ready" ? "就绪" : t.status === "pending" ? "准备中" : "失败"}` })),
+      icon: <Database size={15} />,
+      sub: currentTable ? `当前：${currentTable.name} · ${currentTable.row_count} 行` : "尚未选定评测表",
+      done: !!currentTable && currentTable.status === "ready",
     },
     {
       stage: 2,
-      title: "标注规范",
+      title: "评测配置",
       count: specs.length,
-      icon: <Layers size={16} />,
-      items: specs.map((s) => ({ id: s.id, title: s.name, sub: `v${s.version} · ${s.dimensions.length} 个维度 · ${s.annotation_columns.length} 个标注列` })),
+      icon: <Layers size={15} />,
+      sub: currentSpec ? `当前：${currentSpec.name} · v${currentSpec.version} · ${currentSpec.annotation_columns.length} 个标注列` : "尚未选定规范",
+      done: !!currentSpec,
     },
     {
       stage: 3,
       title: "评测执行",
       count: executions.length,
-      icon: <FlaskConical size={16} />,
-      items: executions.map((e) => ({ id: e.id, title: e.name, sub: `${e.processed}/${e.total} · ${EXEC_STATUS_LABELS[e.status] || e.status} · ${fmtShortDate(e.created_at)}` })),
+      icon: <FlaskConical size={15} />,
+      sub: currentExecution
+        ? `当前：${currentExecution.name} · ${currentExecution.processed}/${currentExecution.total} · ${EXEC_STATUS_LABELS[currentExecution.status] || currentExecution.status}`
+        : "尚未发起执行",
+      done: !!currentExecution && currentExecution.status === "succeeded",
     },
     {
       stage: 4,
       title: "评测抽检",
-      count: executions.filter((e) => ["succeeded", "cancelled", "failed"].includes(e.status)).length,
-      icon: <ClipboardCheck size={16} />,
-      items: executions
-        .filter((e) => ["succeeded", "cancelled", "failed"].includes(e.status))
-        .map((e) => ({ id: e.id, title: e.name, sub: `人工抽检 · ${EXEC_STATUS_LABELS[e.status] || e.status}` })),
+      count: null,
+      icon: <ClipboardCheck size={15} />,
+      sub: "可选：随机抽样人工判定正确率",
+      done: false,
     },
     {
       stage: 5,
       title: "评测报告",
       count: reports.length,
-      icon: <FileText size={16} />,
-      items: reports.map((r) => ({ id: r.id, title: r.title, sub: fmtShortDate(r.created_at) })),
+      icon: <FileText size={15} />,
+      sub: currentReport ? `当前：${currentReport.title} · ${fmtShortDate(currentReport.created_at)}` : "尚未生成报告",
+      done: !!currentReport,
     },
   ];
 
@@ -471,42 +482,33 @@ function BusinessTab({
         </div>
       </section>
 
-      {sections.map((section) => (
-        <section key={section.stage} className="panel-section">
-          <div className="section-head">
-            <div>
-              <div className="section-title">
-                {section.title} <span className="section-count">{section.count}</span>
-              </div>
-            </div>
-            <div className="section-actions">
-              {section.stage === 1 && (
-                <button className="icon-btn" title="刷新列表" onClick={() => void loadLists()} disabled={loading}>
-                  {loading ? <Spinner size={14} /> : <RefreshCw size={15} />}
-                </button>
-              )}
-              <button className="mini-btn" onClick={() => onOpenStage(section.stage)} title={`前往阶段 ${section.stage}`}>
-                前往 <ChevronRight size={13} />
-              </button>
-            </div>
+      <section className="panel-section">
+        <div className="section-head">
+          <div>
+            <div className="section-title">工作流概览</div>
+            <div className="section-desc">各阶段的记录数与当前选用；创建与修改在中间的工作流面板进行。</div>
           </div>
-          {section.items.length === 0 ? (
-            <div className="field-hint standalone">暂无记录，在引导工作流阶段 {section.stage} 创建。</div>
-          ) : (
-            <div className="list-cards">
-              {section.items.slice(0, 6).map((item) => (
-                <button key={item.id} className="list-card list-card-main" onClick={() => onOpenStage(section.stage)}>
-                  <div className="list-card-icon">{section.icon}</div>
-                  <div className="list-card-body">
-                    <div className="list-card-title">{item.title}</div>
-                    <div className="list-card-sub">{item.sub}</div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-      ))}
+          <button className="icon-btn" title="刷新概览" onClick={() => void loadLists()} disabled={loading}>
+            {loading ? <Spinner size={14} /> : <RefreshCw size={15} />}
+          </button>
+        </div>
+        <div className="stage-summary">
+          {stageRows.map((row) => (
+            <button key={row.stage} type="button" className="stage-summary-row" onClick={() => onOpenStage(row.stage)} title={`前往阶段 ${row.stage} ${row.title}`}>
+              <span className="stage-summary-icon">{row.icon}</span>
+              <span className="stage-summary-body">
+                <span className="stage-summary-title">
+                  {row.stage} · {row.title}
+                  {row.count !== null && <span className="section-count">{row.count}</span>}
+                  {row.stage === 4 && <span className="mini-tag">可选</span>}
+                </span>
+                <span className="stage-summary-sub">{row.sub}</span>
+              </span>
+              {row.done ? <CheckCircle2 size={15} className="stage-summary-check" /> : <ChevronRight size={14} className="stage-summary-go" />}
+            </button>
+          ))}
+        </div>
+      </section>
 
       <div className="panel-foot-note">
         <Info size={13} />

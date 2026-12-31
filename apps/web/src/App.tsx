@@ -9,7 +9,7 @@ import NewSessionModal from "./components/NewSessionModal";
 import NewProjectModal from "./components/NewProjectModal";
 import RightPanel from "./components/RightPanel";
 import Sidebar from "./components/Sidebar";
-import WorkflowStepper from "./components/WorkflowStepper";
+import WorkflowStepper, { type StageStatus } from "./components/WorkflowStepper";
 import { LogoMark, Spinner, ToastStack, type Toast } from "./components/ui";
 
 export default function App() {
@@ -27,6 +27,7 @@ export default function App() {
   const [mainView, setMainView] = useState<"chat" | "workflow">(() =>
     localStorage.getItem("aec.mainView") === "chat" ? "chat" : "workflow");
   const [stageFocus, setStageFocus] = useState<{ stage: number; seq: number } | null>(null);
+  const [stageNav, setStageNav] = useState<StageStatus | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -257,6 +258,7 @@ export default function App() {
     setProjectId(id);
     setSessionId(null);
     setSessions([]);
+    setStageNav(null);
   };
 
   const handleProjectDeleted = (result: ProjectDeletionResult) => {
@@ -290,6 +292,8 @@ export default function App() {
     setMainView("workflow");
     setStageFocus({ stage, seq: Date.now() });
   };
+
+  const handleStageStatus = useCallback((status: StageStatus) => setStageNav(status), []);
 
   const handleNewProject = () => {
     setNewProjectOpen(true);
@@ -448,6 +452,9 @@ export default function App() {
           onSeedWorkflowDemo={() => void handleSeedWorkflowDemo()}
           preparingWorkflow={preparingWorkflow}
           onToggleLeft={() => setLeftOpen(false)}
+          mainView={mainView}
+          stageNav={stageNav}
+          onOpenStage={handleOpenStage}
         />
       )}
 
@@ -470,7 +477,7 @@ export default function App() {
             onResolvePermission={handleResolvePermission}
             resolvingPermissionId={resolvingPermissionId}
             onOpenRun={() => handleOpenStage(3)}
-            onOpenReport={() => handleOpenStage(4)}
+            onOpenReport={() => handleOpenStage(5)}
             onRenameSession={handleRenameSession}
             onOpenHelp={() => setHelpGuideOpen(true)}
             onNewSession={() => setNewSessionOpen(true)}
@@ -509,6 +516,7 @@ export default function App() {
                 onProjectUpdated={handleProjectUpdated}
                 onToast={toast}
                 focusStage={stageFocus}
+                onStageStatus={handleStageStatus}
               />
             </div>
           </div>
@@ -541,7 +549,7 @@ export default function App() {
                   <FolderPlus size={20} />
                   <div>
                     <strong>还没有评测项目</strong>
-                    <span>项目代表一类算法评测任务。新建后进入四阶段引导工作流：① 评测数据 → ② 评测配置 → ③ 评测执行 → ④ 评测报告。</span>
+                    <span>项目代表一类算法评测任务。新建后进入五阶段引导工作流：① 评测数据 → ② 评测配置 → ③ 评测执行 → ④ 评测抽检（可选）→ ⑤ 评测报告。</span>
                   </div>
                 </div>
                 <div className="modal-actions">

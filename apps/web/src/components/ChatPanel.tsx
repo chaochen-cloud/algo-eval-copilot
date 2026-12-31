@@ -231,7 +231,7 @@ export default function ChatPanel({
               都有据可依。
             </h1>
             <p className="empty-lead">
-              与本地 Agent 对话，或在引导工作流中完成评测数据、评测配置、评测执行与评测报告四阶段。
+              与本地 Agent 对话，或在引导工作流中完成评测数据、评测配置、评测执行、评测抽检与评测报告五阶段。
               指标始终可复现，结论始终有出处。
             </p>
             <div className="empty-actions">

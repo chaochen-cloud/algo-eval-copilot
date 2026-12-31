@@ -239,14 +239,16 @@ export default function EvalTablePanel({
             <Globe size={13} /> HTTP 拉取
           </button>
         </div>
-        <Field label="名称" required>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：RFQ 询盘待评数据" disabled={submitting} />
-        </Field>
+        <div className="form-grid two">
+          <Field label="名称" required>
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：RFQ 询盘待评数据" disabled={submitting} />
+          </Field>
+          <Field label="样本 ID 列" hint="表中唯一标识每行的列名；不存在时会按行号生成。">
+            <input className="input" value={sampleIdField} onChange={(e) => setSampleIdField(e.target.value)} disabled={submitting} />
+          </Field>
+        </div>
         <Field label="描述（可选）">
           <textarea className="textarea" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} disabled={submitting} />
-        </Field>
-        <Field label="样本 ID 列" hint="表中唯一标识每行的列名；不存在时会按行号生成。">
-          <input className="input" value={sampleIdField} onChange={(e) => setSampleIdField(e.target.value)} disabled={submitting} />
         </Field>
         {sourceTab === "upload" ? (
           <Field label="数据文件" required hint="支持 .csv / .xlsx / .json / .jsonl，首行为列名（json/jsonl 为对象数组）。">
@@ -277,9 +279,9 @@ export default function EvalTablePanel({
           </>
         )}
         {formError && <ErrorBox>{formError}</ErrorBox>}
-        <div className="form-actions">
-          <button className="btn btn-primary btn-sm" onClick={() => void submit()} disabled={submitting}>
-            {submitting ? <Spinner size={13} /> : sourceTab === "upload" ? <Upload size={14} /> : <RefreshCw size={14} />}
+        <div className="form-actions sticky">
+          <button className="btn btn-primary" onClick={() => void submit()} disabled={submitting}>
+            {submitting ? <Spinner size={14} /> : sourceTab === "upload" ? <Upload size={14} /> : <RefreshCw size={14} />}
             {submitting ? "正在创建…" : "创建评测表"}
           </button>
         </div>
