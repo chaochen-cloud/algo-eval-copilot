@@ -439,7 +439,7 @@ async def _dispose(connection: _JudgeConnection) -> None:
 
 
 class JudgePool:
-    def __init__(self, max_size: int = 4) -> None:
+    def __init__(self, max_size: int = 16) -> None:
         self.max_size = max_size
         self.connections: list[_JudgeConnection] = []
         self.condition = asyncio.Condition()

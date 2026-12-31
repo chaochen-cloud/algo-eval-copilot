@@ -244,7 +244,7 @@ async def create_execution(body: dict = Body(...), db: DbSession = Depends(get_d
         id=new_id("exe"), project_id=project.id, eval_table_id=table.id, eval_spec_id=spec.id,
         name=custom_name or default_name, agent_profile_id=agent_id,
         spec_snapshot=snapshot, model=body.get("model") or None, model_args=body.get("model_args") or {},
-        simulated=bool(body.get("simulated")), concurrency=int(body.get("concurrency") or 2),
+        simulated=bool(body.get("simulated")), concurrency=max(1, min(16, int(body.get("concurrency") or 2))),
         timeout_seconds=int(body.get("timeout_seconds") or 120), status="queued", created_at=now_utc(),
     )
     db.add(exe)

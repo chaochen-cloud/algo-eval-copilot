@@ -350,7 +350,7 @@ export default function ExecutionPanel({
             onChange={(e) => setConcurrency(Math.max(1, Math.min(16, Number(e.target.value) || 1)))}
             disabled={starting}
           />
-          <span className="field-hint">同时评判的样本数（1–16）。</span>
+          <span className="field-hint">并行评判的样本数（1–16），等于同时运行的裁判进程数；越高越快但占用更多内存与 Agent 并发额度。</span>
         </label>
         <label className="field">
           <span className="field-label">执行名称（可选）</span>

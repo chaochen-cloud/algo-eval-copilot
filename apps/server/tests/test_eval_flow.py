@@ -412,6 +412,71 @@ async def _create_cursor_agent(client):
     return r.json()
 
 
+class FakeAnnotateClient:
+    clients: list = []
+
+    def __init__(self, **kwargs):
+        self.options = kwargs
+        self.alive = False
+        self.proc = None
+        self.auth_methods = []
+        self.sessions = []
+        type(self).clients.append(self)
+
+    async def start(self):
+        self.alive = True
+
+    async def initialize(self):
+        return {"agentInfo": {"name": "fake"}, "authMethods": []}
+
+    async def new_session(self, cwd):
+        session_id = f"fake-ann-{id(self)}-{len(self.sessions)}"
+        self.sessions.append(session_id)
+        return {"sessionId": session_id, "modes": {"availableModes": []}}
+
+    async def set_mode(self, *args):
+        pass
+
+    async def prompt(self, session_id, prompt):
+        await self.options["on_update"]({"sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": '{"quality.score": 7, "verdict.label": "PASS"}'}}})
+        return {"stopReason": "end_turn"}
+
+    async def cancel(self, session_id):
+        pass
+
+    async def close(self):
+        self.alive = False
+
+
+async def test_high_concurrency_exceeding_old_pool_limit_completes(client, monkeypatch):
+    from app.acp.judge import judge_pool
+
+    await judge_pool.close_all()
+    judge_pool.open()
+    FakeAnnotateClient.clients = []
+    monkeypatch.setattr("app.acp.judge.AcpClient", FakeAnnotateClient)
+    proj = await _project(client)
+    pid = proj["id"]
+    csv = "sample_id,question,answer\n" + "\n".join(f"s{i},q{i},a{i}" for i in range(8))
+    table = (await client.post(f"/api/projects/{pid}/eval-tables", data={"name": "并发表"},
+                               files={"file": ("c.csv", csv.encode(), "text/csv")})).json()
+    spec = (await client.post(f"/api/projects/{pid}/eval-specs", json=_spec_body())).json()
+    exe = (await client.post("/api/executions", json={
+        "project_id": pid, "eval_table_id": table["id"], "eval_spec_id": spec["id"],
+        "simulated": False, "concurrency": 8,
+    })).json()
+
+    async def done():
+        e = (await client.get(f"/api/executions/{exe['id']}")).json()
+        return e if e["status"] in ("succeeded", "failed", "cancelled") else None
+
+    final = await wait_until(done, timeout=30)
+    await judge_pool.close_all()
+    judge_pool.open()
+    assert final["status"] == "succeeded", final
+    assert final["processed"] == 8 and final["succeeded"] == 8 and final["failed"] == 0
+
+
 async def test_agent_dedup_normalizes_cursor_version_paths(client):
     from app.acp.discovery import canonical_command
 

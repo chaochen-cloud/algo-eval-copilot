@@ -19,6 +19,10 @@ from ..services.specs import field_schema
 _cancel_events: dict[str, asyncio.Event] = {}
 _running: dict[str, list[asyncio.Task]] = {}
 
+# 获取裁判连接（启动进程+握手）的独立超时，与单样本评判超时分离，
+# 避免高并发下「等连接」误用样本超时导致整轮中止。
+CONNECT_TIMEOUT_SECONDS = 90
+
 
 def request_cancel(execution_id: str) -> bool:
     event = _cancel_events.get(execution_id)
@@ -136,38 +140,9 @@ async def execute_execution(execution_id: str, *, seed_rows: list[dict] | None =
             "execution_id": execution_id, "total": len(rows), **counters,
         })
 
-    async def handle_row(connection, row: dict) -> None:
+    async def record_row(row, status, result, values, field_errors, error, duration_ms, retried=False) -> None:
         sample_id = str(row.get("sample_id"))
-        started = time.monotonic()
-
-        async def attempt() -> tuple[str, dict, dict, dict, str | None]:
-            try:
-                if simulated:
-                    await asyncio.sleep(0.05)
-                    res = _simulate(row, dimensions)
-                else:
-                    res = await asyncio.wait_for(
-                        connection.annotate_one({"key": sample_id, "row": row}, params, work_dir),
-                        timeout=timeout,
-                    )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                return "failed", {"text": "", "acp_session_id": None, "prompt": ""}, {}, {}, str(exc)[:300] or "标注失败"
-            vals, ferrs, ok = parse_annotations(res.get("text", ""), dimensions)
-            if not ok:
-                return "failed", res, {}, ferrs, ferrs.get("_json", "输出解析失败")
-            if ferrs:
-                return "succeeded_with_errors", res, vals, ferrs, None
-            return "succeeded", res, vals, ferrs, None
-
-        status, result, values, field_errors, error = await attempt()
-        retried = False
-        if status == "failed" and not simulated:
-            retried = True
-            status, result, values, field_errors, error = await attempt()
         wide_row = {**row, **values}
-        duration_ms = int((time.monotonic() - started) * 1000)
         process = {
             "sample_id": sample_id, "status": status, "prompt": result.get("prompt", ""),
             "raw_output": result.get("text", ""), "acp_session_id": result.get("acp_session_id"),
@@ -198,6 +173,41 @@ async def execute_execution(execution_id: str, *, seed_rows: list[dict] | None =
                 "status": status, "field_errors": field_errors, "error": error,
             })
 
+    async def fail_row(row, error: str) -> None:
+        await record_row(row, "failed", {"text": "", "acp_session_id": None, "prompt": ""}, {}, {}, error, 0)
+
+    async def handle_row(connection, row: dict) -> None:
+        sample_id = str(row.get("sample_id"))
+        started = time.monotonic()
+
+        async def attempt() -> tuple[str, dict, dict, dict, str | None]:
+            try:
+                if simulated:
+                    await asyncio.sleep(0.05)
+                    res = _simulate(row, dimensions)
+                else:
+                    res = await asyncio.wait_for(
+                        connection.annotate_one({"key": sample_id, "row": row}, params, work_dir),
+                        timeout=timeout,
+                    )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                return "failed", {"text": "", "acp_session_id": None, "prompt": ""}, {}, {}, str(exc)[:300] or "标注失败"
+            vals, ferrs, ok = parse_annotations(res.get("text", ""), dimensions)
+            if not ok:
+                return "failed", res, {}, ferrs, ferrs.get("_json", "输出解析失败")
+            if ferrs:
+                return "succeeded_with_errors", res, vals, ferrs, None
+            return "succeeded", res, vals, ferrs, None
+
+        status, result, values, field_errors, error = await attempt()
+        retried = False
+        if status == "failed" and not simulated:
+            retried = True
+            status, result, values, field_errors, error = await attempt()
+        await record_row(row, status, result, values, field_errors, error, int((time.monotonic() - started) * 1000), retried)
+
     async def worker() -> None:
         connection = None
         healthy = False
@@ -211,14 +221,20 @@ async def execute_execution(execution_id: str, *, seed_rows: list[dict] | None =
                     await handle_row(None, row)
                     continue
                 if connection is None:
-                    connection = await asyncio.wait_for(judge_pool.acquire(judge), timeout=timeout)
+                    try:
+                        connection = await asyncio.wait_for(judge_pool.acquire(judge), timeout=CONNECT_TIMEOUT_SECONDS)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        await fail_row(row, f"获取裁判连接失败：{str(exc) or type(exc).__name__}")
+                        continue
                 healthy = False
                 try:
                     await handle_row(connection, row)
                     healthy = True
                 except asyncio.CancelledError:
                     raise
-                except Exception:
+                except Exception as exc:
                     healthy = False
                     release = asyncio.create_task(judge_pool.release(connection, healthy=False))
                     connection = None
@@ -227,6 +243,7 @@ async def execute_execution(execution_id: str, *, seed_rows: list[dict] | None =
                     except asyncio.CancelledError:
                         await release
                         raise
+                    await fail_row(row, f"样本处理异常：{str(exc) or type(exc).__name__}")
         finally:
             if connection is not None:
                 release = asyncio.create_task(judge_pool.release(connection, healthy=healthy))
@@ -246,16 +263,17 @@ async def execute_execution(execution_id: str, *, seed_rows: list[dict] | None =
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
     except Exception as exc:
+        message = str(exc) or f"{type(exc).__name__}（执行异常，无详细信息）"
         with SessionLocal() as db:
             exe = db.get(Execution, execution_id)
             exe.status = "failed"
-            exe.error = str(exc)[:500]
+            exe.error = message[:500]
             exe.finished_at = now_utc()
             ses = db.get(Session, session_id)
             if ses is not None:
                 ses.status = "idle"
             db.commit()
-        await emit(session_id, "execution.status", {"execution_id": execution_id, "status": "failed", "error": str(exc)[:300]})
+        await emit(session_id, "execution.status", {"execution_id": execution_id, "status": "failed", "error": message[:300]})
         wide_file.close()
         _cleanup(execution_id)
         return
