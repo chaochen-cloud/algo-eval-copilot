@@ -63,6 +63,13 @@ export default function ExecutionPanel({
   const [runError, setRunError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [agentNames, setAgentNames] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    api.agents().then((list) => setAgentNames(Object.fromEntries(list.map((a) => [a.id, a.name])))).catch(() => undefined);
+  }, []);
+
+  const agentLabel = (exe: Execution) => agentNames[exe.agent_profile_id || "qoder"] || exe.agent_profile_id || "qoder";
 
   const current = executions.find((e) => e.id === executionId) || null;
   const [progress, setProgress] = useState<ExecutionProgressPayload | null>(null);
@@ -364,7 +371,7 @@ export default function ExecutionPanel({
               <div className="list-card-body">
                 <div className="list-card-title">{exe.name}</div>
                 <div className="list-card-sub">
-                  {exe.processed}/{exe.total} · <span className="count-good">成功 {exe.succeeded}</span> · <span className={exe.warnings > 0 ? "count-wait" : undefined}>告警 {exe.warnings}</span> · <span className={exe.failed > 0 ? "count-danger" : undefined}>失败 {exe.failed}</span> · {exe.simulated ? "模拟" : exe.model || "默认模型"} · {fmtShortDate(exe.created_at)}
+                  {exe.processed}/{exe.total} · <span className="count-good">成功 {exe.succeeded}</span> · <span className={exe.warnings > 0 ? "count-wait" : undefined}>告警 {exe.warnings}</span> · <span className={exe.failed > 0 ? "count-danger" : undefined}>失败 {exe.failed}</span> · {exe.simulated ? "模拟" : `${agentLabel(exe)} · ${exe.model || "默认模型"}`} · {fmtShortDate(exe.created_at)}
                 </div>
               </div>
               <StatusPill status={exe.status === "succeeded" ? "completed" : exe.status} label={EXEC_STATUS_LABELS[exe.status] || exe.status} pulse={exe.status === "running" || exe.status === "queued"} />
@@ -414,24 +421,6 @@ export default function ExecutionPanel({
       </div>
       {current.error && <ErrorBox>{current.error}</ErrorBox>}
 
-      {wideRows && wideRows.total > 0 && (
-        <div className="field">
-          <span className="field-label">执行宽表（原始列 + 标注列）{active ? " · 实时" : ""}</span>
-          <DataTable
-            columns={wideColumns}
-            rows={wideRows.items}
-            total={wideRows.total}
-            offset={wideOffset}
-            limit={WIDE_PAGE_SIZE}
-            onOffsetChange={changeWideOffset}
-            loading={wideLoading}
-            highlightColumns={annotationColumns}
-            onRowClick={(row) => row.sample_id !== undefined && setViewerSampleId(String(row.sample_id))}
-            tall
-          />
-        </div>
-      )}
-
       {sampleTotalAll > 0 && (
         <div className="field">
           <span className="field-label">样本状态（点击查看评判过程）</span>
@@ -465,6 +454,24 @@ export default function ExecutionPanel({
               <button className="btn btn-outline btn-sm" disabled={sampleOffset + SAMPLE_PAGE_SIZE >= samplePage.total} onClick={() => setSampleOffset(sampleOffset + SAMPLE_PAGE_SIZE)}>下一页</button>
             </div>
           )}
+        </div>
+      )}
+
+      {wideRows && wideRows.total > 0 && (
+        <div className="field">
+          <span className="field-label">执行宽表（原始列 + 标注列）{active ? " · 实时" : ""}</span>
+          <DataTable
+            columns={wideColumns}
+            rows={wideRows.items}
+            total={wideRows.total}
+            offset={wideOffset}
+            limit={WIDE_PAGE_SIZE}
+            onOffsetChange={changeWideOffset}
+            loading={wideLoading}
+            highlightColumns={annotationColumns}
+            onRowClick={(row) => row.sample_id !== undefined && setViewerSampleId(String(row.sample_id))}
+            tall
+          />
         </div>
       )}
       {!active && current.status === "succeeded" && (

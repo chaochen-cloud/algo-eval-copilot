@@ -183,7 +183,7 @@ export default function InspectionPanel({
       {execution && !finished && <InfoBox>执行尚未结束（{execution.status}），结束后可抽检。</InfoBox>}
 
       {execution && finished && !meta && (
-        <section className="detail-card form-stack">
+        <section className="detail-card detail-card-primary form-stack">
           <div className="detail-section-title">创建人工抽检</div>
           <div className="detail-note">按比例随机抽样（1%–100%，保底 1 条），抽中的行会在宽表后追加 inspection.* 打标列；记录随机种子，抽样可复现。</div>
           <div className="spec-dim-head">
@@ -205,7 +205,7 @@ export default function InspectionPanel({
       )}
 
       {execution && finished && meta && (
-        <section className="detail-card form-stack">
+        <section className="detail-card detail-card-primary form-stack">
           <div className="combination-toolbar">
             <div className="detail-section-title">{meta.name}</div>
             <div className="report-toolbar-actions">

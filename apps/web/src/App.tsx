@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FolderPlus, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sparkles } from "lucide-react";
+import { FolderPlus, HelpCircle, Layers, PanelLeftOpen, PanelRightClose, PanelRightOpen, Sparkles } from "lucide-react";
 import { api } from "./api";
 import type { AgentProfile, Project, ProjectDeletionResult, SessionEvent, SessionInfo } from "./types";
 import ChatPanel from "./components/ChatPanel";
@@ -9,8 +9,8 @@ import NewSessionModal from "./components/NewSessionModal";
 import NewProjectModal from "./components/NewProjectModal";
 import RightPanel from "./components/RightPanel";
 import Sidebar from "./components/Sidebar";
-import WorkflowStepper, { type StageStatus } from "./components/WorkflowStepper";
-import { LogoMark, Spinner, ToastStack, type Toast } from "./components/ui";
+import WorkflowStepper, { STAGES, type StageStatus } from "./components/WorkflowStepper";
+import { LogoMark, Spinner, ToastStack, type Toast, StatusPill } from "./components/ui";
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -390,9 +390,9 @@ export default function App() {
     }
   };
 
-  const handleProjectUpdated = (updated: Project) => {
+  const handleProjectUpdated = useCallback((updated: Project) => {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-  };
+  }, []);
 
   const handleSeedWorkflowDemo = async () => {
     setPreparingWorkflow(true);
@@ -488,8 +488,9 @@ export default function App() {
           />
         </div>
 
-        {mainView === "workflow" && project && (
-          <div className="workflow-main">
+        <div className={`main-view ${mainView === "chat" ? "main-view-hidden" : ""}`}>
+        {project && (
+          <div className={`workflow-main`}>
             <header className="chat-topbar">
               <div className="topbar-left">
                 {!leftOpen && (
@@ -497,13 +498,30 @@ export default function App() {
                     <PanelLeftOpen size={18} />
                   </button>
                 )}
-                <span className="topbar-crumb">{project.name} · 引导工作流</span>
+                <div className="session-heading">
+                  <span className="session-title-static">{project.name}</span>
+                  <div className="session-meta">
+                    <span className="meta-chip">
+                      <Layers size={12} />
+                      阶段 {stageNav?.active ?? 1} · {STAGES[(stageNav?.active ?? 1) - 1]?.title}
+                    </span>
+                    <span className="meta-chip">引导工作流</span>
+                    <StatusPill
+                      status={stageNav?.done[(stageNav?.active ?? 1) as 1 | 2 | 3 | 4 | 5] ? "completed" : "idle"}
+                      label={stageNav?.done[(stageNav?.active ?? 1) as 1 | 2 | 3 | 4 | 5] ? "本阶段已完成" : "本阶段进行中"}
+                    />
+                  </div>
+                </div>
               </div>
               <div className="topbar-right">
                 <div className="segmented topbar-view-switch" role="tablist" aria-label="主视图切换">
                   <button type="button" onClick={() => setMainView("chat")}>对话</button>
                   <button type="button" className="active" onClick={() => setMainView("workflow")}>引导工作流</button>
                 </div>
+                <button className="help-guide-trigger" onClick={() => setHelpGuideOpen(true)} title="帮助导引" aria-label="帮助导引" aria-haspopup="dialog">
+                  <HelpCircle size={17} aria-hidden="true" />
+                  <span>帮助导引</span>
+                </button>
                 <button className="icon-btn" onClick={() => setRightOpen((v) => !v)} title={rightOpen ? "收起右侧配置" : "展开右侧配置"}>
                   {rightOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
                 </button>
@@ -522,8 +540,8 @@ export default function App() {
           </div>
         )}
 
-        {mainView === "workflow" && !project && (
-          <div className="workflow-main">
+        {!project && (
+          <div className={`workflow-main`}>
             <header className="chat-topbar">
               <div className="topbar-left">
                 {!leftOpen && (
@@ -531,13 +549,22 @@ export default function App() {
                     <PanelLeftOpen size={18} />
                   </button>
                 )}
-                <span className="topbar-crumb">引导工作流 · 尚无项目</span>
+                <div className="session-heading">
+                  <span className="session-title-static">引导工作流</span>
+                  <div className="session-meta">
+                    <span className="meta-chip">尚无项目</span>
+                  </div>
+                </div>
               </div>
               <div className="topbar-right">
                 <div className="segmented topbar-view-switch" role="tablist" aria-label="主视图切换">
                   <button type="button" onClick={() => setMainView("chat")}>对话</button>
                   <button type="button" className="active" onClick={() => setMainView("workflow")}>引导工作流</button>
                 </div>
+                <button className="help-guide-trigger" onClick={() => setHelpGuideOpen(true)} title="帮助导引" aria-label="帮助导引" aria-haspopup="dialog">
+                  <HelpCircle size={17} aria-hidden="true" />
+                  <span>帮助导引</span>
+                </button>
                 <button className="icon-btn" onClick={() => setRightOpen((v) => !v)} title={rightOpen ? "收起右侧配置" : "展开右侧配置"}>
                   {rightOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
                 </button>
@@ -564,6 +591,7 @@ export default function App() {
             </div>
           </div>
         )}
+        </div>
 
         {rightOpen && (
           <RightPanel
@@ -579,6 +607,7 @@ export default function App() {
             onSetMode={handleSetMode}
             onToast={toast}
             onOpenStage={handleOpenStage}
+            onCollapse={() => setRightOpen(false)}
           />
         )}
       </div>

@@ -229,7 +229,7 @@ export default function EvalTablePanel({
         </section>
       )}
 
-      <section className="detail-card form-stack">
+      <section className="detail-card detail-card-primary form-stack">
         <div className="detail-section-title">新建评测表</div>
         <div className="segmented" role="tablist" aria-label="数据来源">
           <button type="button" role="tab" aria-selected={sourceTab === "upload"} className={sourceTab === "upload" ? "active" : ""} onClick={() => setSourceTab("upload")}>

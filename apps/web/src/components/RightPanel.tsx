@@ -9,6 +9,7 @@ import {
   FlaskConical,
   Info,
   Layers,
+  PanelRightClose,
   RefreshCw,
   Save,
   Settings2,
@@ -33,6 +34,7 @@ interface RightPanelProps {
   onSetMode: (modeId: string) => Promise<void>;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onOpenStage: (stage: number) => void;
+  onCollapse: () => void;
 }
 
 function AgentTab({
@@ -530,6 +532,9 @@ export default function RightPanel(props: RightPanelProps) {
         <button className={`right-tab ${tab === "business" ? "active" : ""}`} onClick={() => onTabChange("business")}>
           <Settings2 size={15} />
           业务配置
+        </button>
+        <button className="right-collapse" onClick={props.onCollapse} title="收起右侧配置" aria-label="收起右侧配置">
+          <PanelRightClose size={16} />
         </button>
       </div>
       {tab === "agent" ? (

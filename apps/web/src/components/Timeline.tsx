@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -576,7 +576,7 @@ function ReportCard({
   );
 }
 
-export default function Timeline({
+function Timeline({
   items,
   sessionStatus,
   resolvingPermissionId,
@@ -741,3 +741,5 @@ export default function Timeline({
     </div>
   );
 }
+
+export default memo(Timeline);

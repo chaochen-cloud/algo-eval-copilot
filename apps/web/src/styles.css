@@ -768,7 +768,8 @@ code {
 
 .chat-topbar {
   flex: 0 0 auto;
-  min-height: 66px;
+  height: 75px;
+  min-height: 75px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -978,6 +979,21 @@ code {
   flex-direction: column;
   gap: 4px;
 }
+.session-title-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  align-self: flex-start;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  padding: 1px 4px 1px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .session-title-btn {
   display: inline-flex;
@@ -1033,7 +1049,9 @@ code {
 .session-meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  min-width: 0;
   gap: 6px;
 }
 
@@ -2358,6 +2376,26 @@ code {
   background: rgba(251, 250, 247, 0.92);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
+}
+.right-collapse {
+  margin-left: auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.right-collapse:hover {
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--ink);
 }
 
 .right-tab {
@@ -5506,6 +5544,21 @@ button.dropzone:focus-visible {
 }
 .main-view-hidden {
   display: none;
+}
+.main-view,
+.workflow-main {
+  position: relative;
+}
+.workspace {
+  position: relative;
+}
+.main-view:not(.main-view-hidden),
+.workflow-main {
+  animation: view-fade 0.16s ease-out;
+}
+@keyframes view-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .workflow-main {
   flex: 1;

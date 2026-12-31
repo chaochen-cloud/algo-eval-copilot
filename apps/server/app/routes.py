@@ -299,7 +299,7 @@ async def create_session(payload: SessionCreate, db: DbSession = Depends(get_db)
         id=session_id,
         project_id=project.id,
         agent_profile_id=agent.id,
-        title=(payload.title or "").strip() or "新会话",
+        title=(payload.title or "").strip() or f"新会话 · {now_utc().astimezone().strftime('%m/%d %H:%M')}",
         status="starting",
         acp_session_id=None,
         workspace_path=str(workspace),
@@ -436,13 +436,20 @@ async def stream_session_events(
 
 @router.post("/sessions/{session_id}/messages")
 async def post_message(session_id: str, payload: MessageCreate, db: DbSession = Depends(get_db)):
-    _get_or_404(db, SessionModel, session_id, "会话")
+    row = _get_or_404(db, SessionModel, session_id, "会话")
     try:
         await manager.send_message(session_id, payload.text)
     except SessionBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except (RuntimeError, RpcError) as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+    # 首条消息后用摘要自动命名，避免历史会话都叫「新会话」
+    if row.title.startswith("新会话"):
+        snippet = " ".join(payload.text.split())
+        if snippet:
+            row.title = snippet[:24] + ("…" if len(snippet) > 24 else "")
+            row.updated_at = now_utc()
+            db.commit()
     return {"ok": True}
 
 

@@ -108,7 +108,7 @@ def render_meta(meta: dict | None) -> str:
     args = meta.get("model_args") or {}
     arg_str = "，".join(f"{k}={v}" for k, v in args.items())
     lines.append(f"- 模型：{model}" + (f"（{arg_str}）" if arg_str else ""))
-    lines.append(f"- 执行方式：{'模拟执行' if meta.get('simulated') else '真实 Qoder 调用'}")
+    lines.append(f"- 执行方式：{'模拟执行' if meta.get('simulated') else '真实 ' + (meta.get('agent_name') or 'Agent') + ' 调用'}")
     lines.append("")
     return "\n".join(lines)
 

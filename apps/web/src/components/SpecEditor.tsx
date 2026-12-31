@@ -273,7 +273,7 @@ export default function SpecEditor({
         )}
       </section>
 
-      <section className="detail-card form-stack">
+      <section className="detail-card detail-card-primary form-stack">
         <div className="detail-section-title">AI 生成规范</div>
         <div className="detail-note">用自然语言描述你要评估的内容与关心的要点，AI 自动生成结构化规范草稿（维度/字段/规则），填入下方编辑器供你审阅修改后保存。</div>
         <Field label="评估诉求描述" required>

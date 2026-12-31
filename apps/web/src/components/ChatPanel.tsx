@@ -112,7 +112,7 @@ export default function ChatPanel({
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [events.length, status, atBottom, sessionId]);
+  }, [events.length, status, atBottom, sessionId, mainView]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -341,9 +341,6 @@ export default function ChatPanel({
         <div className="topbar-right">
           {viewSwitch}
           {helpButton}
-          <button className="icon-btn" onClick={onNewSession} title="新建会话">
-            <Plus size={18} />
-          </button>
           <button className="icon-btn" onClick={onToggleRight} title={rightOpen ? "收起右侧配置" : "展开右侧配置"}>
             {rightOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
           </button>

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, memo, useEffect, useState } from "react";
 import { ArrowRight, Check, ChevronRight, RefreshCw } from "lucide-react";
 import type { Project } from "../types";
 import { useEvalWorkflow } from "../useEvalWorkflow";
@@ -32,7 +32,7 @@ const STAGE_GOALS = [
 
 type StageNum = 1 | 2 | 3 | 4 | 5;
 
-export default function WorkflowStepper({
+function WorkflowStepper({
   project,
   onProjectUpdated,
   onToast,
@@ -209,3 +209,5 @@ export default function WorkflowStepper({
     </div>
   );
 }
+
+export default memo(WorkflowStepper);
