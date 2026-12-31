@@ -6,8 +6,11 @@
 
 | 目录 / 文件 | 用途 | 对应阶段 |
 | --- | --- | --- |
-| `project-plan.md` | 项目计划：目标、阶段、里程碑、风险与待确认事项 | 全程 |
-| `requirements/` | 需求池、访谈记录、现有能力清单 | 需求收集 |
+| `project-plan.md` | 项目计划：背景、需求范围、阶段、里程碑、Bo sync / Inventory 对齐 | 全程 |
+| `requirements/backlog.md` | 需求池（REQ-xxx） | 需求收集与迭代 |
+| `requirements/capability-inventory.md` | 组织 Inventory × 产品能力对照与验证状态 | 需求收集 |
+| `requirements/scenarios-dec2026.md` | 已识别评测场景与 Inventory 映射表 | 需求收集、Bo sync |
+| `requirements/interviews/` | 用户访谈记录（按需创建） | 需求收集 |
 | `design/` | 系统设计文档、方案评审记录 | 系统设计 |
 | `testing/` | 测试计划、用例清单、回归记录 | 测试 |
 | `release/` | 发布检查清单、发布记录 | 上线 |

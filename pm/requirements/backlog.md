@@ -23,6 +23,13 @@
 | REQ-009 | 更多通用 Agent 裁判适配 | 新增 | 规划 | gemini/opencode/claude/codex 接入裁判 | 每个=新增适配器+分支；结构化输出/工具禁用/认证验证 | P2 | 待排期 |
 | REQ-010 | Cursor 高并发限流与大规模抽检验证 | 优化 | 风险 | 验证并发>2 限流、千级样本抽检与报告稳定性 | 真实压测记录；错误隔离与重试表现达标 | P2 | 待排期 |
 
+## 组织参考（2026-12）
+
+- 场景与 Inventory 映射：`scenarios-dec2026.md`
+- 能力对照与差距：`capability-inventory.md`
+- 计划与 Bo sync 决策项：`../project-plan.md` §2、§7
+- Confluence：[Inventory](https://visable.atlassian.net/wiki/spaces/QA/pages/954171642/AI+Evaluation+current+inventory+Dec+2026) · [Bo sync prep](https://visable.atlassian.net/wiki/spaces/QA/pages/944734238/Bo+sync+prep+AI+evaluation+Dec+2026)（正文需 Atlassian 认证后由 PM 核对并回填上述文件）
+
 ## 待澄清问题（访谈前必答）
 
 1. 目标用户是谁？（算法团队自用 / 跨团队推广）
