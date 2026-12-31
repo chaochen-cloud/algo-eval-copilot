@@ -201,6 +201,10 @@ function WorkflowStepper({
               onSelectReport={(report) => void wf.selectReport(report)}
               onGenerated={(report) => void wf.generateReport(report)}
               onDeleted={(id) => void wf.removeReport(id)}
+              onSaveReportConfig={(cfg) => void wf.saveReportConfig(cfg)}
+              presets={wf.workflow.reportPresets || []}
+              onSaveReportPreset={(p) => void wf.saveReportPreset(p)}
+              onDeleteReportPreset={(id) => void wf.deleteReportPreset(id)}
               onToast={onToast}
             />
           )}

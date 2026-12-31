@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Download, FileText, Sparkles, Trash2 } from "lucide-react";
+import { Download, FileText, Save, Sparkles, Trash2 } from "lucide-react";
 import { api } from "../api";
-import type { EvalReport, Execution, InspectionState, Project } from "../types";
+import type { EvalReport, Execution, InspectionState, Project, ReportPreset } from "../types";
 import { fmtPercentPlain, fmtShortDate } from "../format";
 import Markdown from "./Markdown";
 import AgentModelPicker, { type AgentModelChoice } from "./AgentModelPicker";
@@ -18,6 +18,10 @@ export default function ReportPanel({
   onSelectReport,
   onGenerated,
   onDeleted,
+  onSaveReportConfig,
+  presets,
+  onSaveReportPreset,
+  onDeleteReportPreset,
   onToast,
 }: {
   project: Project;
@@ -30,25 +34,28 @@ export default function ReportPanel({
   onSelectReport: (report: EvalReport) => void;
   onGenerated: (report: EvalReport) => void;
   onDeleted: (id: string) => void;
+  onSaveReportConfig: (config: Record<string, any>) => void;
+  presets: ReportPreset[];
+  onSaveReportPreset: (preset: Omit<ReportPreset, "id" | "created_at">) => void;
+  onDeleteReportPreset: (id: string) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
 }) {
+  const savedConfig = project.workflow?.reportConfig;
   const [detail, setDetail] = useState<EvalReport | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [aiTemplate, setAiTemplate] = useState("comprehensive");
-  const [aiCustomPrompt, setAiCustomPrompt] = useState("");
-  const [aiAgentModel, setAiAgentModel] = useState<AgentModelChoice>({ agent_profile_id: execution?.agent_profile_id || "qoder", model: null });
+  const [aiTemplate, setAiTemplate] = useState(savedConfig?.template || "comprehensive");
+  const [aiCustomPrompt, setAiCustomPrompt] = useState(savedConfig?.custom_prompt || "");
+  const [aiAgentModel, setAiAgentModel] = useState<AgentModelChoice>({ agent_profile_id: savedConfig?.agent_profile_id || execution?.agent_profile_id || "qoder", model: savedConfig?.model ?? null });
   const [aiTemplates, setAiTemplates] = useState<Record<string, string>>({});
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [namingPreset, setNamingPreset] = useState(false);
+  const [presetName, setPresetName] = useState("");
 
   useEffect(() => {
     api.reportTemplates().then((d) => setAiTemplates(d.templates || {})).catch(() => undefined);
   }, []);
-
-  useEffect(() => {
-    setAiAgentModel({ agent_profile_id: execution?.agent_profile_id || "qoder", model: null });
-  }, [execution?.id, execution?.agent_profile_id]);
 
   const generateAiReport = async () => {
     if (!execution) return;
@@ -63,6 +70,12 @@ export default function ReportPanel({
       });
       onGenerated(report);
       setDetail(report);
+      onSaveReportConfig({
+        template: aiTemplate,
+        custom_prompt: aiTemplate === "custom" ? aiCustomPrompt.trim() : "",
+        agent_profile_id: aiAgentModel.agent_profile_id,
+        model: aiAgentModel.model,
+      });
       onToast("success", `AI 报告「${report.title}」已生成`);
     } catch (err: any) {
       setAiError(err?.message || "AI 生成报告失败");
@@ -70,6 +83,40 @@ export default function ReportPanel({
       setAiGenerating(false);
     }
   };
+
+  const currentConfigSnapshot = () => ({
+    template: aiTemplate,
+    custom_prompt: aiTemplate === "custom" ? aiCustomPrompt.trim() : "",
+    agent_profile_id: aiAgentModel.agent_profile_id,
+    model: aiAgentModel.model,
+  });
+
+  const savePreset = () => {
+    const name = presetName.trim() || `配置 · ${fmtShortDate(new Date().toISOString())}`;
+    onSaveReportPreset({ name, ...currentConfigSnapshot() });
+    setNamingPreset(false);
+    setPresetName("");
+    onToast("success", `配置「${name}」已保存`);
+  };
+
+  const applyPreset = (p: ReportPreset) => {
+    setAiTemplate(p.template || "comprehensive");
+    setAiCustomPrompt(p.custom_prompt || "");
+    setAiAgentModel({ agent_profile_id: p.agent_profile_id || "qoder", model: p.model ?? null });
+    onToast("info", `已套用配置「${p.name}」`);
+  };
+
+  const removePreset = (p: ReportPreset) => {
+    if (!window.confirm(`删除保存的配置「${p.name}」？`)) return;
+    onDeleteReportPreset(p.id);
+    onToast("success", "配置已删除");
+  };
+
+  const isCurrent = (p: ReportPreset) =>
+    p.template === aiTemplate &&
+    (p.custom_prompt || "") === (aiTemplate === "custom" ? aiCustomPrompt.trim() : "") &&
+    (p.agent_profile_id || "qoder") === aiAgentModel.agent_profile_id &&
+    (p.model ?? null) === aiAgentModel.model;
 
   // 加载选中报告的 markdown
   useEffect(() => {
@@ -151,7 +198,7 @@ export default function ReportPanel({
       {execution && finished && (
         <section className="detail-card detail-card-primary form-stack">
           <div className="detail-section-title">AI 生成报告 · {execution.name}</div>
-          <div className="detail-note">AI 先根据规范与数据提议指标配置，由引擎确定性计算真实指标，再基于指标与样本撰写分析叙述（数字可复现、不编造）。</div>
+          <div className="detail-note">AI 先根据规范与数据提议指标配置，由引擎确定性计算真实指标，再基于指标与样本撰写分析叙述（数字可复现、不编造）。模板 / 提示词 / Agent / 模型在生成后自动保存，下次进入沿用最近一次配置。</div>
           <label className="field">
             <span className="field-label">报告模板</span>
             <select className="select" value={aiTemplate} onChange={(e) => setAiTemplate(e.target.value)} disabled={aiGenerating}>
@@ -176,6 +223,47 @@ export default function ReportPanel({
               {aiGenerating ? <Spinner size={14} /> : <Sparkles size={14} />}
               {aiGenerating ? "AI 生成中…" : "AI 生成报告"}
             </button>
+            <button className="btn btn-outline" onClick={() => { setNamingPreset((v) => !v); setPresetName(""); }} disabled={aiGenerating}>
+              <Save size={14} /> 保存配置
+            </button>
+          </div>
+          {namingPreset && (
+            <div className="mode-select-row">
+              <input className="input" value={presetName} onChange={(e) => setPresetName(e.target.value)} placeholder={`配置 · ${fmtShortDate(new Date().toISOString())}`} />
+              <button className="btn btn-primary btn-sm" onClick={savePreset}>保存</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => setNamingPreset(false)}>取消</button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {presets.length > 0 && (
+        <section className="detail-card form-stack">
+          <div className="detail-section-title">历史配置 · {presets.length}</div>
+          <div className="list-cards list-scroll-cap">
+            {presets.map((p) => (
+              <div key={p.id} className={`list-card ${isCurrent(p) ? "active" : ""}`}>
+                <button className="list-card-main" onClick={() => applyPreset(p)} title="套用此配置">
+                  <div className="list-card-icon">
+                    <Save size={16} />
+                  </div>
+                  <div className="list-card-body">
+                    <div className="list-card-title">{p.name}{isCurrent(p) ? "（当前）" : ""}</div>
+                    <div className="list-card-sub">
+                      {p.template === "custom" ? "自定义" : p.template === "diagnosis" ? "问题诊断" : "综合质量"} · {p.agent_profile_id || "qoder"} · {p.model || "默认模型"} · {fmtShortDate(p.created_at)}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  className="icon-btn list-card-delete"
+                  title="删除配置"
+                  aria-label={`删除配置 ${p.name}`}
+                  onClick={() => removePreset(p)}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
           </div>
         </section>
       )}

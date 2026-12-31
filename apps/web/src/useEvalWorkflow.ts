@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import type { EvalReport, EvalSpec, EvalTable, Execution, InspectionState, Project, ProjectWorkflow } from "./types";
+import type { EvalReport, EvalSpec, EvalTable, Execution, InspectionState, Project, ProjectWorkflow, ReportPreset } from "./types";
 
 export interface EvalWorkflowState {
   workflow: ProjectWorkflow;
@@ -25,6 +25,9 @@ export interface EvalWorkflowState {
   selectExecution: (execution: Execution) => Promise<void>;
   startExecution: (execution: Execution) => Promise<void>;
   saveExecutionConfig: (config: Record<string, any>) => Promise<void>;
+  saveReportConfig: (config: Record<string, any>) => Promise<void>;
+  saveReportPreset: (preset: Omit<ReportPreset, "id" | "created_at">) => Promise<void>;
+  deleteReportPreset: (id: string) => Promise<void>;
   selectReport: (report: EvalReport) => Promise<void>;
   generateReport: (report: EvalReport) => Promise<void>;
   removeReport: (id: string) => Promise<void>;
@@ -193,6 +196,33 @@ export function useEvalWorkflow({
     [patchWorkflow],
   );
 
+  const saveReportConfig = useCallback(
+    async (config: Record<string, any>) => {
+      await patchWorkflow({ reportConfig: config });
+    },
+    [patchWorkflow],
+  );
+
+  const saveReportPreset = useCallback(
+    async (preset: Omit<ReportPreset, "id" | "created_at">) => {
+      const entry: ReportPreset = {
+        ...preset,
+        id: `rp_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+        created_at: new Date().toISOString(),
+      };
+      const presets = [entry, ...(workflow.reportPresets || [])].slice(0, 20);
+      await patchWorkflow({ reportPresets: presets });
+    },
+    [patchWorkflow, workflow.reportPresets],
+  );
+
+  const deleteReportPreset = useCallback(
+    async (id: string) => {
+      await patchWorkflow({ reportPresets: (workflow.reportPresets || []).filter((x) => x.id !== id) });
+    },
+    [patchWorkflow, workflow.reportPresets],
+  );
+
   const selectReport = useCallback(
     async (report: EvalReport) => {
       await patchWorkflow({ reportId: report.id, executionId: report.execution_id, stage: 5 });
@@ -249,6 +279,9 @@ export function useEvalWorkflow({
     selectExecution,
     startExecution,
     saveExecutionConfig,
+    saveReportConfig,
+    saveReportPreset,
+    deleteReportPreset,
     selectReport,
     generateReport,
     removeReport,

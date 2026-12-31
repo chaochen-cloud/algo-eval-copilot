@@ -216,6 +216,19 @@ export interface ExecutionConfig {
   name?: string | null;
 }
 
+export interface ReportConfig {
+  template?: string;
+  custom_prompt?: string;
+  agent_profile_id?: string | null;
+  model?: string | null;
+}
+
+export interface ReportPreset extends ReportConfig {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
 export type InspectionVerdict = "pending" | "correct" | "partial" | "wrong";
 
 export interface InspectionMeta {
@@ -267,6 +280,8 @@ export interface ProjectWorkflow {
   executionId?: string | null;
   reportId?: string | null;
   executionConfig?: ExecutionConfig | null;
+  reportConfig?: ReportConfig | null;
+  reportPresets?: ReportPreset[] | null;
   updatedAt?: string | null;
   [key: string]: any;
 }
