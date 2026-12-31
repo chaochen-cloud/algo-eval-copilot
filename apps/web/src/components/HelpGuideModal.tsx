@@ -8,7 +8,7 @@ const HELP_SITE = "https://chaochen-cloud.github.io/algo-eval-copilot/";
 const STEPS = [
   { title: "评测数据", text: "阶段 1 上传已含待评内容的二维表（csv / xlsx / json / jsonl），或通过 HTTP 拉取，分页预览确认。" },
   { title: "评测配置", text: "阶段 2 编写标注维度（字段、类型、分数范围、枚举）与全局规则，选择输入列，预览宽表骨架。" },
-  { title: "评测执行", text: "阶段 3 选择 Qoder 模型与并发发起执行，实时查看进度与样本状态，点击样本查看提示词与解析结果。" },
+  { title: "评测执行", text: "阶段 3 选择 Agent 与模型、并发发起执行，实时查看进度与样本状态，点击样本查看提示词与解析结果。" },
   { title: "评测抽检", text: "阶段 4 按比例随机抽样，人工逐条判定机器标注为正确 / 部份正确 / 错误，统计严格与加权正确率。" },
   { title: "评测报告", text: "阶段 5 由 AI 提议指标并确定性计算、撰写分析，附人工抽检正确率参考，生成并下载 md / json / csv。" },
 ];
@@ -74,7 +74,7 @@ export default function HelpGuideModal({ project, onClose }: { project: Project 
         </a>
 
         <section aria-labelledby="help-steps-title">
-          <h2 id="help-steps-title" className="help-section-title">四步完成一次评测</h2>
+          <h2 id="help-steps-title" className="help-section-title">五步完成一次评测</h2>
           <ol className="help-steps">
             {STEPS.map((step, index) => (
               <li key={step.title}>
@@ -89,11 +89,11 @@ export default function HelpGuideModal({ project, onClose }: { project: Project 
           <h2 id="help-demos-title" className="help-section-title">示例入口</h2>
           <div className="help-links">
             <a href={`${HELP_SITE}guide/getting-started.html`} target="_blank" rel="noopener noreferrer">
-              <span><strong>载入示例</strong><small>端到端四阶段示例：评测数据 → 评测配置 → 模拟执行 → 评测报告全部完成，全程不调用真实模型。在工作台左下角点击「载入全流程示例」。</small></span>
+              <span><strong>载入示例</strong><small>端到端五阶段示例：评测数据 → 评测配置 → 模拟执行 → 评测抽检（可选）→ 评测报告全部完成，全程不调用真实模型。在工作台左下角点击「载入全流程示例」。</small></span>
               <ArrowUpRight size={16} aria-hidden="true" />
             </a>
           </div>
-          <p className="detail-note">评测执行会为每个样本启动本机 Qoder 的独立 ACP 裁判会话，可能消耗额度；模拟执行不调用真实模型，仅用于演示流程。</p>
+          <p className="detail-note">评测执行会为每个样本启动所选 Agent（默认 Qoder，可选 Cursor）的独立 ACP 裁判会话，可能消耗额度；模拟执行不调用真实模型，仅用于演示流程。</p>
         </section>
 
         <section aria-labelledby="help-links-title">
