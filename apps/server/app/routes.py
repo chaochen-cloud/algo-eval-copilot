@@ -98,7 +98,25 @@ def list_agents(db: DbSession = Depends(get_db)):
 @router.get("/agents/discovery")
 def agent_discovery(db: DbSession = Depends(get_db)):
     profiles = list(db.scalars(select(AgentProfile).order_by(AgentProfile.created_at.asc())).all())
-    return discover_agents(profiles)
+    result = discover_agents(profiles)
+    # cursor 等按版本目录安装的 Agent 更新后绝对路径变化：按归一化命令把候选链接到已存配置，
+    # 并顺带把已存配置的过期路径刷新到当前解析路径，避免冒出「新发现」重复项。
+    changed = False
+    for cand in result["candidates"]:
+        if cand.get("profile_id"):
+            continue
+        cand_key = canonical_command(cand["command"], cand.get("env") or {})
+        for profile in profiles:
+            if canonical_command(profile.command, profile.env or {}) == cand_key:
+                if profile.command != cand["command"]:
+                    profile.command = cand["command"]
+                    profile.updated_at = now_utc()
+                    changed = True
+                cand["profile_id"] = profile.id
+                break
+    if changed:
+        db.commit()
+    return result
 
 
 @router.post("/agents", status_code=201)
