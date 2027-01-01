@@ -50,6 +50,7 @@ export default function ReportPanel({
   const [aiTemplates, setAiTemplates] = useState<Record<string, string>>({});
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(savedConfig?.preset_id ?? null);
   const [namingPreset, setNamingPreset] = useState(false);
   const [presetName, setPresetName] = useState("");
 
@@ -75,6 +76,7 @@ export default function ReportPanel({
         custom_prompt: aiTemplate === "custom" ? aiCustomPrompt.trim() : "",
         agent_profile_id: aiAgentModel.agent_profile_id,
         model: aiAgentModel.model,
+        preset_id: selectedPresetId,
       });
       onToast("success", `AI 报告「${report.title}」已生成`);
     } catch (err: any) {
@@ -103,7 +105,15 @@ export default function ReportPanel({
     setAiTemplate(p.template || "comprehensive");
     setAiCustomPrompt(p.custom_prompt || "");
     setAiAgentModel({ agent_profile_id: p.agent_profile_id || "qoder", model: p.model ?? null });
-    onToast("info", `已套用配置「${p.name}」`);
+    setSelectedPresetId(p.id);
+    onSaveReportConfig({
+      template: p.template || "comprehensive",
+      custom_prompt: p.custom_prompt || "",
+      agent_profile_id: p.agent_profile_id || "qoder",
+      model: p.model ?? null,
+      preset_id: p.id,
+    });
+    onToast("info", `已套用配置「${p.name}」并设为当前`);
   };
 
   const removePreset = (p: ReportPreset) => {
@@ -112,11 +122,7 @@ export default function ReportPanel({
     onToast("success", "配置已删除");
   };
 
-  const isCurrent = (p: ReportPreset) =>
-    p.template === aiTemplate &&
-    (p.custom_prompt || "") === (aiTemplate === "custom" ? aiCustomPrompt.trim() : "") &&
-    (p.agent_profile_id || "qoder") === aiAgentModel.agent_profile_id &&
-    (p.model ?? null) === aiAgentModel.model;
+  const isCurrent = (p: ReportPreset) => p.id === selectedPresetId;
 
   // 加载选中报告的 markdown
   useEffect(() => {
@@ -201,16 +207,16 @@ export default function ReportPanel({
           <div className="detail-note">AI 先根据规范与数据提议指标配置，由引擎确定性计算真实指标，再基于指标与样本撰写分析叙述（数字可复现、不编造）。模板 / 提示词 / Agent / 模型在生成后自动保存，下次进入沿用最近一次配置。</div>
           <label className="field">
             <span className="field-label">报告模板</span>
-            <select className="select" value={aiTemplate} onChange={(e) => setAiTemplate(e.target.value)} disabled={aiGenerating}>
+            <select className="select" value={aiTemplate} onChange={(e) => { setAiTemplate(e.target.value); setSelectedPresetId(null); }} disabled={aiGenerating}>
               <option value="comprehensive">综合质量报告</option>
               <option value="diagnosis">问题诊断报告</option>
               <option value="custom">自定义提示词</option>
             </select>
           </label>
-          <AgentModelPicker value={aiAgentModel} onChange={setAiAgentModel} disabled={aiGenerating} modelLabel="生成模型" />
+          <AgentModelPicker value={aiAgentModel} onChange={(v) => { setAiAgentModel(v); setSelectedPresetId(null); }} disabled={aiGenerating} modelLabel="生成模型" />
           {aiTemplate === "custom" ? (
             <Field label="自定义提示词" required>
-              <textarea className="textarea" rows={3} value={aiCustomPrompt} onChange={(e) => setAiCustomPrompt(e.target.value)} placeholder="例如：重点分析标题准确性维度的低分原因，并给出改进建议。" disabled={aiGenerating} />
+              <textarea className="textarea" rows={3} value={aiCustomPrompt} onChange={(e) => { setAiCustomPrompt(e.target.value); setSelectedPresetId(null); }} placeholder="例如：重点分析标题准确性维度的低分原因，并给出改进建议。" disabled={aiGenerating} />
             </Field>
           ) : (
             <Field label="模板提示词（只读）" hint="预定义模板的提示词指令，不可修改；如需自定义请选「自定义提示词」模板。">
@@ -223,7 +229,7 @@ export default function ReportPanel({
               {aiGenerating ? <Spinner size={14} /> : <Sparkles size={14} />}
               {aiGenerating ? "AI 生成中…" : "AI 生成报告"}
             </button>
-            <button className="btn btn-outline" onClick={() => { setNamingPreset((v) => !v); setPresetName(""); }} disabled={aiGenerating}>
+            <button className="btn btn-outline" onClick={() => { const opening = !namingPreset; setNamingPreset(opening); if (opening) setPresetName(`配置 · ${fmtShortDate(new Date().toISOString())}`); }} disabled={aiGenerating}>
               <Save size={14} /> 保存配置
             </button>
           </div>

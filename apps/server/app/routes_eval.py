@@ -278,9 +278,19 @@ def delete_execution(execution_id: str, db: DbSession = Depends(get_db)):
         raise HTTPException(status_code=409, detail="执行进行中，无法删除；请先取消或等待结束")
     reports = db.scalars(select(EvalReport).where(EvalReport.execution_id == execution_id)).all()
     report_dirs = [config.WORKSPACE_DIR / config.EVAL_REPORTS_DIR / r.id for r in reports]
+    deleted_report_ids = {r.id for r in reports}
     for report in reports:
         db.delete(report)
     db.delete(exe)
+    project = db.get(Project, exe.project_id)
+    wf = dict(project.workflow or {})
+    if wf.get("executionId") == execution_id:
+        wf["executionId"] = None
+    if wf.get("reportId") in deleted_report_ids:
+        wf["reportId"] = None
+    project.workflow = wf
+    for run in db.scalars(select(PipelineRun).where(PipelineRun.report_id.in_(deleted_report_ids))).all():
+        run.report_id = None
     db.commit()
     exe_dir = config.WORKSPACE_DIR / config.EXECUTIONS_DIR / execution_id
     if exe_dir.exists():
@@ -588,6 +598,13 @@ def download_report(report_id: str, format: str = Query("md"), db: DbSession = D
 @router.delete("/eval-reports/{report_id}")
 def delete_report(report_id: str, db: DbSession = Depends(get_db)):
     report = _get_or_404(db, EvalReport, report_id, "报告")
+    project = db.get(Project, report.project_id)
+    wf = dict(project.workflow or {})
+    if wf.get("reportId") == report_id:
+        wf["reportId"] = None
+        project.workflow = wf
+    for run in db.scalars(select(PipelineRun).where(PipelineRun.report_id == report_id)).all():
+        run.report_id = None
     db.delete(report)
     db.commit()
     directory = config.WORKSPACE_DIR / config.EVAL_REPORTS_DIR / report_id

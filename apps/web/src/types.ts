@@ -221,6 +221,7 @@ export interface ReportConfig {
   custom_prompt?: string;
   agent_profile_id?: string | null;
   model?: string | null;
+  preset_id?: string | null;
 }
 
 export interface PipelineRun {
