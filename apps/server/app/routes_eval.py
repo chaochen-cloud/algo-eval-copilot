@@ -641,6 +641,9 @@ async def create_pipeline_run(
     simulated: str = Form(""),
     report_template: str = Form(""),
     report_prompt: str = Form(""),
+    report_agent: str = Form(""),
+    report_model: str = Form(""),
+    report_preset: str = Form(""),
     db: DbSession = Depends(get_db),
 ):
     from .services import pipeline as pipeline_service
@@ -654,10 +657,15 @@ async def create_pipeline_run(
         overrides["template"] = report_template
     if report_prompt:
         overrides["custom_prompt"] = report_prompt
+    if report_agent:
+        overrides["agent_profile_id"] = report_agent
+    if report_model:
+        overrides["model"] = report_model
     sim = None if simulated == "" else simulated.lower() in ("1", "true", "yes")
     try:
         resolved = pipeline_service.resolve_pipeline_config(
             project, spec_id=spec_id or None, inspection=inspection, simulated=sim, report_overrides=overrides,
+            report_preset=report_preset or None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

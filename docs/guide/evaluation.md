@@ -204,7 +204,7 @@
 
 各阶段配置先在界面存好（规范=`workflow.specId`、执行配置=`executionConfig`、报告配置=`reportConfig`、抽检比例=`inspectionConfig`），之后**一次 API 上传数据到指定项目**，服务端按已存配置自动逐阶段推进到报告，无需逐步点界面。
 
-- `POST /api/projects/{id}/pipeline-runs`（multipart：`file` + `name`/`spec_id`/`inspection`/`simulated`/`report_template`/`report_prompt`）：立即返回运行记录（`prun_*`），后台推进；缺配置返回 400 并列明需先配置项；同项目已有进行中运行返回 409。
+- `POST /api/projects/{id}/pipeline-runs`（multipart：`file` + `name`/`spec_id`/`inspection`/`simulated`/`report_template`/`report_prompt`/`report_agent`/`report_model`/`report_preset`）；`report_preset` 按 id 或名称引用已保存的报告配置预设，其余报告项缺省跟随已存 reportConfig：立即返回运行记录（`prun_*`），后台推进；缺配置返回 400 并列明需先配置项；同项目已有进行中运行返回 409。
 - `GET /api/pipeline-runs/{id}` / `GET /api/projects/{id}/pipeline-runs`：查状态（queued/running/awaiting_inspection/succeeded/failed/cancelled）与各阶段产物 ID。
 - 抽检**默认跳过**；`inspection=true` 时自动抽样后暂停（`awaiting_inspection`），人工在界面判完后 `POST /api/pipeline-runs/{id}/continue` 生成报告（未评完 409；重复 continue 幂等）。
 - `POST /api/pipeline-runs/{id}/cancel`：取消（联动取消执行）。

@@ -37,6 +37,7 @@ def sweep_orphan_runs() -> None:
 def resolve_pipeline_config(
     project: Project, *, spec_id: str | None = None, inspection: bool = False,
     simulated: bool | None = None, report_overrides: dict | None = None,
+    report_preset: str | None = None,
 ) -> dict[str, Any]:
     wf = project.workflow or {}
     missing = []
@@ -46,7 +47,16 @@ def resolve_pipeline_config(
     exec_cfg = wf.get("executionConfig") or {}
     if not exec_cfg:
         missing.append("执行配置（workflow.executionConfig）")
-    report_cfg = {**(wf.get("reportConfig") or {}), **(report_overrides or {})}
+    preset = None
+    if report_preset:
+        preset = next((x for x in (wf.get("reportPresets") or [])
+                       if x.get("id") == report_preset or x.get("name") == report_preset), None)
+        if preset is None:
+            raise ValueError(f"报告配置预设不存在：{report_preset}")
+    base_report = preset if preset is not None else (wf.get("reportConfig") or {})
+    report_cfg = {**base_report, **(report_overrides or {})}
+    if preset is not None:
+        report_cfg["preset_id"] = preset.get("id")
     if not report_cfg:
         missing.append("报告配置（workflow.reportConfig）")
     if missing:

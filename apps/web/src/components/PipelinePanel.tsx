@@ -99,14 +99,30 @@ export default function PipelinePanel({
     }
   };
 
+  const shellQuote = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
+
   const copyCommands = async (run: PipelineRun) => {
     const o = run.options || {};
+    const rc = o.reportConfig || {};
+    const ec = o.executionConfig || {};
     const flags = ["-F file=@<数据文件>"];
     if (o.spec_id) flags.push(`-F spec_id=${o.spec_id}`);
     flags.push(`-F simulated=${o.simulated ?? false}`);
     flags.push(`-F inspection=${run.inspection_enabled}`);
-    if (o.name) flags.push(`-F name=${o.name}`);
-    const cmd = `curl -X POST http://127.0.0.1:8000/api/projects/${project.id}/pipeline-runs ` + flags.join(" \\\n  ");
+    if (o.name) flags.push(`-F name=${shellQuote(o.name)}`);
+    if (rc.preset_id) {
+      flags.push(`-F report_preset=${rc.preset_id}`);
+    } else {
+      if (rc.template) flags.push(`-F report_template=${rc.template}`);
+      if (rc.custom_prompt) flags.push(`-F report_prompt=${shellQuote(rc.custom_prompt)}`);
+      if (rc.agent_profile_id) flags.push(`-F report_agent=${rc.agent_profile_id}`);
+      if (rc.model) flags.push(`-F report_model=${shellQuote(rc.model)}`);
+    }
+    const cmd =
+      `curl -X POST http://127.0.0.1:8000/api/projects/${project.id}/pipeline-runs ` +
+      flags.join(" \\\n  ") +
+      `\n# 执行配置（跟随项目已存 executionConfig）: agent=${ec.agent_profile_id || "qoder"} model=${ec.model || "默认"} concurrency=${ec.concurrency ?? 2} simulated=${ec.simulated ?? false}` +
+      `\n# 报告配置: ${rc.preset_id ? `预设 ${rc.preset_id}（${(project.workflow?.reportPresets || []).find((x) => x.id === rc.preset_id)?.name || "未知名称"}）` : `template=${rc.template || "comprehensive"} agent=${rc.agent_profile_id || "qoder"} model=${rc.model || "默认"}`}`;
     try {
       await navigator.clipboard.writeText(cmd);
       onToast("success", "复现命令已复制到剪贴板");
@@ -207,7 +223,7 @@ export default function PipelinePanel({
                 <button className="icon-btn" title="复制复现命令" aria-label="复制复现命令" onClick={() => void copyCommands(run)}>
                   <Copy size={14} />
                 </button>
-                <button className="icon-btn list-card-delete" title="删除运行" aria-label="删除运行" onClick={() => void removeRun(run)} disabled={run.status === "queued" || run.status === "running"}>
+                <button className="icon-btn list-card-delete delete-always" title="删除运行" aria-label="删除运行" onClick={() => void removeRun(run)} disabled={run.status === "queued" || run.status === "running"}>
                   <Trash2 size={14} />
                 </button>
                 {run.status === "awaiting_inspection" && (

@@ -128,3 +128,40 @@ async def test_pipeline_failed_execution_marks_run_failed(client, monkeypatch):
     r = await _post_run(client, pid)
     run = await _wait_run(client, r.json()["id"])
     assert run["status"] == "failed" and "模拟执行失败" in (run["error"] or "")
+
+async def test_pipeline_report_overrides_passed_to_ai_report(client, monkeypatch):
+    seen = {}
+
+    async def capture(rows, spec, counters, **kwargs):
+        seen.update(kwargs)
+        return await _fake_report(rows, spec, counters, **kwargs)
+
+    pid = await _setup(client, monkeypatch)
+    monkeypatch.setattr("app.services.pipeline.generate_ai_report", capture)
+    r = await _post_run(client, pid, report_template="diagnosis", report_model="auto")
+    assert r.status_code == 201, r.text
+    run = await _wait_run(client, r.json()["id"])
+    assert run["status"] == "succeeded", run
+    assert seen["template"] == "diagnosis" and seen["model"] == "auto"
+
+
+async def test_pipeline_report_preset_by_name_or_id(client, monkeypatch):
+    seen = {}
+
+    async def capture(rows, spec, counters, **kwargs):
+        seen.update(kwargs)
+        return await _fake_report(rows, spec, counters, **kwargs)
+
+    pid = await _setup(client, monkeypatch)
+    proj = (await client.get(f"/api/projects/{pid}")).json()
+    wf = dict(proj["workflow"])
+    wf["reportPresets"] = [{"id": "rp_test1", "name": "测试预设", "template": "diagnosis", "model": "auto", "created_at": "2027-01-01T00:00:00Z"}]
+    await client.patch(f"/api/projects/{pid}", json={"workflow": wf})
+    monkeypatch.setattr("app.services.pipeline.generate_ai_report", capture)
+    r = await _post_run(client, pid, report_preset="测试预设")
+    assert r.status_code == 201, r.text
+    run = await _wait_run(client, r.json()["id"])
+    assert run["status"] == "succeeded", run
+    assert seen["template"] == "diagnosis" and seen["model"] == "auto"
+    bad = await _post_run(client, pid, report_preset="不存在的预设")
+    assert bad.status_code == 400

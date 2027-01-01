@@ -5684,6 +5684,9 @@ button.dropzone:focus-visible {
   opacity: 0;
   transition: opacity 0.15s, color 0.15s;
 }
+.list-card-delete.delete-always {
+  opacity: 1;
+}
 .list-card:hover .list-card-delete,
 .list-card.active .list-card-delete {
   opacity: 1;
