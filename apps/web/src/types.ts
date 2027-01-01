@@ -327,6 +327,39 @@ export interface ProjectDeletionResult {
   warnings: string[];
 }
 
+export interface ProjectExportPreview {
+  project_id: string;
+  name: string;
+  scope: string;
+  counts: { eval_tables: number; eval_specs: number; executions: number; eval_reports: number };
+  file_count: number;
+  estimated_bytes: number;
+  can_export: boolean;
+  blockers: string[];
+  warnings: string[];
+}
+
+export interface ProjectImportPreview {
+  scope: string;
+  source_project_id?: string;
+  source_name: string;
+  exported_at?: string;
+  counts: { eval_tables: number; eval_specs: number; executions: number; eval_reports: number };
+  file_count: number;
+  agent_profile_refs: { id: string; name: string }[];
+  warnings: string[];
+  suggested_name: string;
+}
+
+export interface ProjectImportResult {
+  imported: boolean;
+  project_id: string;
+  name: string;
+  warnings: string[];
+  counts: { eval_tables: number; eval_specs: number; executions: number; eval_reports: number };
+  project: Project;
+}
+
 export interface AgentProfile {
   id: string;
   name: string;

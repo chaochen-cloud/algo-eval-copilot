@@ -288,6 +288,14 @@ export default function App() {
     toast("success", `项目「${created.name}」已创建，已进入评测流程：从阶段 1 上传评测数据开始`);
   };
 
+  const handleProjectImported = (imported: Project) => {
+    setProjects((prev) => [imported, ...prev.filter((p) => p.id !== imported.id)]);
+    setProjectId(imported.id);
+    setSessionId(null);
+    setRightTab("business");
+    setMainView("workflow");
+  };
+
   const handleOpenStage = (stage: number) => {
     setMainView("workflow");
     setStageFocus({ stage, seq: Date.now() });
@@ -604,6 +612,7 @@ export default function App() {
             onSelectAgent={setSelectedAgentId}
             session={sessionDetail}
             onProjectUpdated={handleProjectUpdated}
+            onProjectImported={handleProjectImported}
             onSetMode={handleSetMode}
             onToast={toast}
             onOpenStage={handleOpenStage}

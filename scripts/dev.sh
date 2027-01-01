@@ -11,7 +11,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-(cd apps/server && exec uv run uvicorn app.main:app --host 127.0.0.1 --port 8000) &
+(cd apps/server && exec uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000) &
 pids+=("$!")
 
 npm run dev:web &

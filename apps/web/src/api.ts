@@ -15,6 +15,9 @@ import type {
   Project,
   ProjectDeletionPreview,
   ProjectDeletionResult,
+  ProjectExportPreview,
+  ProjectImportPreview,
+  ProjectImportResult,
   SampleProcess,
   SampleEntry,
   SessionEvent,
@@ -96,6 +99,36 @@ export const api = {
       method: "DELETE",
       body: JSON.stringify({ confirmed: true, confirm_name: confirmName, confirmation_token: confirmationToken }),
     }),
+  projectExportPreview: (id: string) => request<ProjectExportPreview>(`/projects/${id}/export-preview`),
+  exportProjectArchive: async (id: string, fallbackName: string) => {
+    const resp = await fetch(`/api/projects/${id}/export`, { method: "POST" });
+    if (!resp.ok) {
+      let detail = `${resp.status} ${resp.statusText}`;
+      try {
+        const data = await resp.json();
+        if (data?.detail) detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      } catch {
+        // ignore
+      }
+      throw new ApiError(detail, resp.status);
+    }
+    const blob = await resp.blob();
+    const disposition = resp.headers.get("Content-Disposition") || "";
+    const match = disposition.match(/filename="([^"]+)"/);
+    const filename = match?.[1] || `${fallbackName}.aecproj.zip`;
+    return { blob, filename };
+  },
+  previewProjectImport: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<ProjectImportPreview>("/projects/import/preview", { method: "POST", body: form });
+  },
+  importProjectArchive: (file: File, name?: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (name?.trim()) form.append("name", name.trim());
+    return request<ProjectImportResult>("/projects/import", { method: "POST", body: form });
+  },
 
   // sessions
   sessions: (projectId?: string) => request<SessionInfo[]>(`/sessions${qs({ project_id: projectId })}`),

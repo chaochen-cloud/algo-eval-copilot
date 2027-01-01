@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   CheckCircle2,
   ChevronRight,
   ClipboardCheck,
   Database,
+  Download,
   FileText,
   FlaskConical,
   Info,
@@ -14,10 +15,11 @@ import {
   Save,
   Settings2,
   ShieldCheck,
+  Upload,
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
-import type { AgentHealth, AgentProfile, EvalReport, EvalSpec, EvalTable, Execution, Project, SessionInfo } from "../types";
+import type { AgentHealth, AgentProfile, EvalReport, EvalSpec, EvalTable, Execution, Project, ProjectImportPreview, SessionInfo } from "../types";
 import { fmtShortDate, sessionStatusLabel } from "../format";
 import { ErrorBox, InfoBox, Spinner, StatusPill } from "./ui";
 
@@ -31,6 +33,7 @@ interface RightPanelProps {
   onSelectAgent: (id: string) => void;
   session: SessionInfo | null;
   onProjectUpdated: (project: Project) => void;
+  onProjectImported: (project: Project) => void;
   onSetMode: (modeId: string) => Promise<void>;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onOpenStage: (stage: number) => void;
@@ -326,17 +329,26 @@ const EXEC_STATUS_LABELS: Record<string, string> = {
   cancelled: "已取消",
 };
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function BusinessTab({
   project,
   onProjectUpdated,
+  onProjectImported,
   onToast,
   onOpenStage,
 }: {
   project: Project | null;
   onProjectUpdated: (project: Project) => void;
+  onProjectImported: (project: Project) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onOpenStage: (stage: number) => void;
 }) {
+  const importInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(project?.name || "");
   const [description, setDescription] = useState(project?.description || "");
   const [saving, setSaving] = useState(false);
@@ -346,6 +358,11 @@ function BusinessTab({
   const [executions, setExecutions] = useState<Execution[]>([]);
   const [reports, setReports] = useState<EvalReport[]>([]);
   const [loading, setLoading] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importPreview, setImportPreview] = useState<ProjectImportPreview | null>(null);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importName, setImportName] = useState("");
 
   useEffect(() => {
     if (!project) return;
@@ -386,6 +403,65 @@ function BusinessTab({
       </div>
     );
   }
+
+  const exportProject = async () => {
+    if (!project) return;
+    setExportBusy(true);
+    try {
+      const preview = await api.projectExportPreview(project.id);
+      if (!preview.can_export) {
+        onToast("error", preview.blockers[0] || "当前无法导出");
+        return;
+      }
+      const { blob, filename } = await api.exportProjectArchive(project.id, project.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      URL.revokeObjectURL(url);
+      preview.warnings.forEach((w) => onToast("info", w));
+      onToast("success", `已下载评测域归档（${preview.file_count} 个文件，约 ${formatBytes(preview.estimated_bytes)}）`);
+    } catch (err: any) {
+      onToast("error", err?.message || "导出失败");
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  const handleImportFile = async (file: File | null) => {
+    if (!file) return;
+    setImportBusy(true);
+    setImportPreview(null);
+    try {
+      const preview = await api.previewProjectImport(file);
+      setImportFile(file);
+      setImportPreview(preview);
+      setImportName(preview.suggested_name);
+    } catch (err: any) {
+      onToast("error", err?.message || "无法解析归档");
+      setImportFile(null);
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!importFile || !importPreview) return;
+    setImportBusy(true);
+    try {
+      const result = await api.importProjectArchive(importFile, importName);
+      onProjectImported(result.project);
+      result.warnings.forEach((w) => onToast("info", w));
+      onToast("success", `已导入项目「${result.name}」`);
+      setImportPreview(null);
+      setImportFile(null);
+    } catch (err: any) {
+      onToast("error", err?.message || "导入失败");
+    } finally {
+      setImportBusy(false);
+    }
+  };
 
   const saveProject = async () => {
     setError(null);
@@ -487,6 +563,65 @@ function BusinessTab({
       <section className="panel-section">
         <div className="section-head">
           <div>
+            <div className="section-title">评测域归档</div>
+            <div className="section-desc">导出或导入项目的评测数据、规范、执行宽表/过程与报告（不含 Agent 对话会话）。运行中执行或未就绪评测表时无法导出。</div>
+          </div>
+        </div>
+        <div className="form-actions" style={{ flexWrap: "wrap", gap: "0.5rem" }}>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={exportBusy} onClick={() => void exportProject()}>
+            {exportBusy ? <Spinner size={13} /> : <Download size={14} />}
+            导出项目
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={importBusy} onClick={() => importInputRef.current?.click()}>
+            {importBusy && !importPreview ? <Spinner size={13} /> : <Upload size={14} />}
+            选择归档导入
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".zip,.aecproj,.aecproj.zip,application/zip"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0] || null;
+              e.target.value = "";
+              void handleImportFile(file);
+            }}
+          />
+        </div>
+        {importPreview && (
+          <div className="form-stack" style={{ marginTop: "0.75rem" }}>
+            <InfoBox>
+              来源「{importPreview.source_name}」· 评测表 {importPreview.counts.eval_tables} · 规范 {importPreview.counts.eval_specs} · 执行{" "}
+              {importPreview.counts.executions} · 报告 {importPreview.counts.eval_reports}
+            </InfoBox>
+            <label className="field">
+              <span className="field-label">导入后的项目名称</span>
+              <input className="input" value={importName} onChange={(e) => setImportName(e.target.value)} />
+            </label>
+            <div className="form-actions">
+              <button type="button" className="btn btn-primary btn-sm" disabled={importBusy || !importName.trim()} onClick={() => void confirmImport()}>
+                {importBusy ? <Spinner size={13} /> : <Upload size={14} />}
+                确认导入
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={importBusy}
+                onClick={() => {
+                  setImportPreview(null);
+                  setImportFile(null);
+                }}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="panel-section">
+        <div className="section-head">
+          <div>
             <div className="section-title">工作流概览</div>
             <div className="section-desc">各阶段的记录数与当前选用；创建与修改在中间的工作流面板进行。</div>
           </div>
@@ -552,6 +687,7 @@ export default function RightPanel(props: RightPanelProps) {
           key={project?.id || "none"}
           project={project}
           onProjectUpdated={props.onProjectUpdated}
+          onProjectImported={props.onProjectImported}
           onToast={props.onToast}
           onOpenStage={props.onOpenStage}
         />

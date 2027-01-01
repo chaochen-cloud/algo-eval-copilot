@@ -31,6 +31,10 @@ class ProjectDelete(BaseModel):
     confirmation_token: str = Field(min_length=64, max_length=64)
 
 
+class ProjectImportConfirm(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
 class AgentProfileCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = ""

@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
@@ -31,12 +31,14 @@ from .schemas import (
     PermissionDecision,
     ProjectCreate,
     ProjectDelete,
+    ProjectImportConfirm,
     ProjectUpdate,
     SessionCreate,
     SessionUpdate,
     WorkspaceTrustConfirm,
 )
 from .serializers import agent_dict, project_dict, session_dict
+from .services.project_transfer import ProjectTransferError, apply_import, build_export_zip, export_preview, import_preview
 from .services.projects import ProjectDeletionError, delete_project as delete_project_record, deletion_preview
 from .utils import iso, new_id, now_utc, truncate
 
@@ -230,6 +232,53 @@ async def delete_project(project_id: str, payload: ProjectDelete, db: DbSession 
             await manager.close_session(session_id)
             bus.close_session(session_id)
         return result
+
+
+@router.get("/projects/{project_id}/export-preview")
+def preview_project_export(project_id: str, db: DbSession = Depends(get_db)):
+    try:
+        return export_preview(db, project_id)
+    except ProjectTransferError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@router.post("/projects/{project_id}/export")
+def export_project_archive(project_id: str, db: DbSession = Depends(get_db)):
+    try:
+        body, filename = build_export_zip(db, project_id)
+    except ProjectTransferError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    return Response(content=body, media_type="application/zip", headers=headers)
+
+
+@router.post("/projects/import/preview")
+async def preview_project_import(file: UploadFile = File(...), db: DbSession = Depends(get_db)):
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    try:
+        return import_preview(db, data)
+    except ProjectTransferError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@router.post("/projects/import", status_code=201)
+async def import_project_archive(
+    file: UploadFile = File(...),
+    name: str | None = Form(default=None),
+    db: DbSession = Depends(get_db),
+):
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    confirm = ProjectImportConfirm(name=name.strip() if name and name.strip() else None)
+    try:
+        result = apply_import(db, data, name=confirm.name)
+    except ProjectTransferError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    project = _get_or_404(db, Project, result["project_id"], "项目")
+    return {**result, "project": project_dict(project, _project_counts(db, project.id))}
 
 
 @router.patch("/projects/{project_id}")
