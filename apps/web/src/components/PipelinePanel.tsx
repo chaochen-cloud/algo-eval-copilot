@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Play, RefreshCw, Square, Upload } from "lucide-react";
+import { Copy, Play, RefreshCw, Square, Trash2, Upload } from "lucide-react";
 import { api } from "../api";
 import type { EvalSpec, PipelineRun, Project } from "../types";
 import { fmtShortDate } from "../format";
@@ -99,6 +99,33 @@ export default function PipelinePanel({
     }
   };
 
+  const copyCommands = async (run: PipelineRun) => {
+    const o = run.options || {};
+    const flags = ["-F file=@<数据文件>"];
+    if (o.spec_id) flags.push(`-F spec_id=${o.spec_id}`);
+    flags.push(`-F simulated=${o.simulated ?? false}`);
+    flags.push(`-F inspection=${run.inspection_enabled}`);
+    if (o.name) flags.push(`-F name=${o.name}`);
+    const cmd = `curl -X POST http://127.0.0.1:8000/api/projects/${project.id}/pipeline-runs ` + flags.join(" \\\n  ");
+    try {
+      await navigator.clipboard.writeText(cmd);
+      onToast("success", "复现命令已复制到剪贴板");
+    } catch {
+      onToast("error", "复制失败，请手动选择命令");
+    }
+  };
+
+  const removeRun = async (run: PipelineRun) => {
+    if (!window.confirm(`删除流水线运行「${run.options?.name || run.options?.filename || run.id}」？将级联删除其执行、宽表与报告，不可恢复。`)) return;
+    try {
+      await api.deletePipelineRun(run.id);
+      loadRuns();
+      onToast("success", "流水线运行已删除");
+    } catch (err: any) {
+      onToast("error", err?.message || "删除失败");
+    }
+  };
+
   const act = async (run: PipelineRun, action: "continue" | "cancel") => {
     try {
       if (action === "continue") await api.continuePipelineRun(run.id);
@@ -177,6 +204,12 @@ export default function PipelinePanel({
                 />
               </div>
               <div className="report-toolbar-actions">
+                <button className="icon-btn" title="复制复现命令" aria-label="复制复现命令" onClick={() => void copyCommands(run)}>
+                  <Copy size={14} />
+                </button>
+                <button className="icon-btn list-card-delete" title="删除运行" aria-label="删除运行" onClick={() => void removeRun(run)} disabled={run.status === "queued" || run.status === "running"}>
+                  <Trash2 size={14} />
+                </button>
                 {run.status === "awaiting_inspection" && (
                   <>
                     <button className="btn btn-outline btn-sm" onClick={() => onOpenStage(4)}>去判定</button>

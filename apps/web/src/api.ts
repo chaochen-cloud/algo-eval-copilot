@@ -228,6 +228,7 @@ export const api = {
   pipelineRun: (id: string) => request<PipelineRun>(`/pipeline-runs/${id}`),
   continuePipelineRun: (id: string) => request<PipelineRun>(`/pipeline-runs/${id}/continue`, { method: "POST" }),
   cancelPipelineRun: (id: string) => request<PipelineRun>(`/pipeline-runs/${id}/cancel`, { method: "POST" }),
+  deletePipelineRun: (id: string) => request<{ deleted: boolean }>(`/pipeline-runs/${id}`, { method: "DELETE" }),
 
   // demo
   demoEval: () => request<EvalDemoResult>("/demo/eval", { method: "POST" }),

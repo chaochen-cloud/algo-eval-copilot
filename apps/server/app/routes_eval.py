@@ -728,3 +728,17 @@ def cancel_pipeline_run(run_id: str, db: DbSession = Depends(get_db)):
     db.commit()
     db.refresh(run)
     return pipeline_run_dict(run)
+
+
+@router.delete("/pipeline-runs/{run_id}")
+def delete_pipeline_run(run_id: str, db: DbSession = Depends(get_db)):
+    run = _get_or_404(db, PipelineRun, run_id, "流水线运行")
+    if run.execution_id:
+        exe = db.get(Execution, run.execution_id)
+        if exe is not None:
+            if exe.status in ("queued", "running"):
+                raise HTTPException(status_code=409, detail="执行进行中，无法删除；请先取消或等待结束")
+            delete_execution(run.execution_id, db)
+    db.delete(run)
+    db.commit()
+    return {"deleted": True}
