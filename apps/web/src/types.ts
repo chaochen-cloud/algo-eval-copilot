@@ -223,6 +223,22 @@ export interface ReportConfig {
   model?: string | null;
 }
 
+export interface PipelineRun {
+  id: string;
+  project_id: string;
+  status: "queued" | "running" | "awaiting_inspection" | "succeeded" | "failed" | "cancelled";
+  stage: "table" | "execution" | "inspection" | "report";
+  eval_table_id: string | null;
+  execution_id: string | null;
+  report_id: string | null;
+  inspection_enabled: boolean;
+  options: Record<string, any>;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+}
+
 export interface ReportPreset extends ReportConfig {
   id: string;
   name: string;
@@ -282,6 +298,7 @@ export interface ProjectWorkflow {
   executionConfig?: ExecutionConfig | null;
   reportConfig?: ReportConfig | null;
   reportPresets?: ReportPreset[] | null;
+  inspectionConfig?: { ratio: number; name?: string } | null;
   updatedAt?: string | null;
   [key: string]: any;
 }

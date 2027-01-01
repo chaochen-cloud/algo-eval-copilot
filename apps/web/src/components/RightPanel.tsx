@@ -19,6 +19,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api } from "../api";
+import PipelinePanel from "./PipelinePanel";
 import type { AgentHealth, AgentProfile, EvalReport, EvalSpec, EvalTable, Execution, Project, ProjectImportPreview, SessionInfo } from "../types";
 import { fmtShortDate, sessionStatusLabel } from "../format";
 import { ErrorBox, InfoBox, Spinner, StatusPill } from "./ui";
@@ -646,6 +647,8 @@ function BusinessTab({
           ))}
         </div>
       </section>
+
+      {project && <PipelinePanel project={project} onToast={onToast} onOpenStage={onOpenStage} />}
 
       <div className="panel-foot-note">
         <Info size={13} />

@@ -200,6 +200,18 @@
 - 每次执行冻结规范快照，编辑规范不影响历史执行与已生成的报告。
 - 历史执行与报告始终可读、可下载；同一评测表可发起多次执行（如换模型或改规范后对比）。
 
+## 一键流水线运行（配置驱动自动化）
+
+各阶段配置先在界面存好（规范=`workflow.specId`、执行配置=`executionConfig`、报告配置=`reportConfig`、抽检比例=`inspectionConfig`），之后**一次 API 上传数据到指定项目**，服务端按已存配置自动逐阶段推进到报告，无需逐步点界面。
+
+- `POST /api/projects/{id}/pipeline-runs`（multipart：`file` + `name`/`spec_id`/`inspection`/`simulated`/`report_template`/`report_prompt`）：立即返回运行记录（`prun_*`），后台推进；缺配置返回 400 并列明需先配置项；同项目已有进行中运行返回 409。
+- `GET /api/pipeline-runs/{id}` / `GET /api/projects/{id}/pipeline-runs`：查状态（queued/running/awaiting_inspection/succeeded/failed/cancelled）与各阶段产物 ID。
+- 抽检**默认跳过**；`inspection=true` 时自动抽样后暂停（`awaiting_inspection`），人工在界面判完后 `POST /api/pipeline-runs/{id}/continue` 生成报告（未评完 409；重复 continue 幂等）。
+- `POST /api/pipeline-runs/{id}/cancel`：取消（联动取消执行）。
+- 编排复用现有函数：上传即 ready → 建执行并 await 完成 → 抽检/报告；每步回写 `workflow` 指针与阶段。
+- **界面入口**：右栏「业务配置 → 一键流水线」面板：选数据文件 + 规范下拉（默认跟随阶段 2 当前选中，可单次覆盖）+ 模拟/抽检开关 + 发起；下方运行历史列表显示状态/阶段，待抽检时「去判定/继续」，完成后可「看报告」，进行中可取消。
+- **重启中断**：后台任务不跨服务重启，启动时残留进行中运行置 `failed("服务重启中断")`，不自动恢复。
+
 ## REST API 速览
 
 所有接口以 `/api` 为前缀：
@@ -230,6 +242,8 @@
 | `GET /projects/{id}/eval-reports` · `GET /eval-reports/{id}` | 报告列表 / 详情（含 Markdown） |
 | `DELETE /eval-reports/{id}` | 删除历史报告 |
 | `GET /eval-reports/{id}/download?format=md\|json\|csv` | 下载报告或宽表 |
+| `POST /projects/{id}/pipeline-runs` | 配置驱动一键流水线（上传→执行→抽检/报告） |
+| `GET /pipeline-runs/{id}` · `POST /pipeline-runs/{id}/continue` · `POST /pipeline-runs/{id}/cancel` | 流水线状态 / 人工抽检后继续 / 取消 |
 | `POST /demo/eval` | 载入完整模拟示例（见快速上手） |
 
 命令行入口 `evalctl` 供会话内 Agent 使用，见 [evalctl 命令参考](../reference/cli.md)。

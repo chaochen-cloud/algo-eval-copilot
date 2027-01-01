@@ -12,6 +12,7 @@ import type {
   InspectionItems,
   InspectionState,
   MetricConfig,
+  PipelineRun,
   Project,
   ProjectDeletionPreview,
   ProjectDeletionResult,
@@ -219,6 +220,14 @@ export const api = {
   deleteEvalReport: (id: string) => request<{ deleted: boolean }>(`/eval-reports/${id}`, { method: "DELETE" }),
   evalReportDownloadUrl: (id: string, format: "md" | "json" | "csv") =>
     `/api/eval-reports/${id}/download${qs({ format })}`,
+
+  // pipeline（配置驱动一键流水线）
+  createPipelineRun: (projectId: string, form: FormData) =>
+    request<PipelineRun>(`/projects/${projectId}/pipeline-runs`, { method: "POST", body: form }),
+  pipelineRuns: (projectId: string) => request<PipelineRun[]>(`/projects/${projectId}/pipeline-runs`),
+  pipelineRun: (id: string) => request<PipelineRun>(`/pipeline-runs/${id}`),
+  continuePipelineRun: (id: string) => request<PipelineRun>(`/pipeline-runs/${id}/continue`, { method: "POST" }),
+  cancelPipelineRun: (id: string) => request<PipelineRun>(`/pipeline-runs/${id}/cancel`, { method: "POST" }),
 
   // demo
   demoEval: () => request<EvalDemoResult>("/demo/eval", { method: "POST" }),
