@@ -648,7 +648,7 @@ function BusinessTab({
         </div>
       </section>
 
-      {project && <PipelinePanel project={project} onToast={onToast} onOpenStage={onOpenStage} />}
+      {project && <PipelinePanel project={project} onToast={onToast} onOpenStage={onOpenStage} onProjectUpdated={onProjectUpdated} />}
 
       <div className="panel-foot-note">
         <Info size={13} />

@@ -24,10 +24,12 @@ export default function PipelinePanel({
   project,
   onToast,
   onOpenStage,
+  onProjectUpdated,
 }: {
   project: Project;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
   onOpenStage: (stage: number) => void;
+  onProjectUpdated: (project: Project) => void;
 }) {
   const [specs, setSpecs] = useState<EvalSpec[]>([]);
   const [specId, setSpecId] = useState(project.workflow?.specId || "");
@@ -82,6 +84,18 @@ export default function PipelinePanel({
       setError(err?.message || "发起流水线失败");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openReport = async (run: PipelineRun) => {
+    if (!run.report_id) return;
+    try {
+      const report = await api.evalReport(run.report_id);
+      const updated = await api.updateProjectWorkflow(project.id, { reportId: report.id, executionId: report.execution_id, stage: 5 });
+      onProjectUpdated(updated);
+      onOpenStage(5);
+    } catch (err: any) {
+      onToast("error", err?.message || "打开报告失败");
     }
   };
 
@@ -173,7 +187,7 @@ export default function PipelinePanel({
                   <button className="btn btn-outline btn-sm" onClick={() => void act(run, "cancel")}><Square size={12} /> 取消</button>
                 )}
                 {run.report_id && (
-                  <button className="btn btn-outline btn-sm" onClick={() => onOpenStage(5)}>看报告</button>
+                  <button className="btn btn-outline btn-sm" onClick={() => void openReport(run)}>看报告</button>
                 )}
               </div>
             </div>
