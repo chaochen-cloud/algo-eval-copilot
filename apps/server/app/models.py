@@ -171,3 +171,21 @@ class EvalReport(Base):
     json_path: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(24), default="ready")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class PipelineRun(Base):
+    __tablename__ = "pipeline_runs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("prun"))
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="queued")
+    stage: Mapped[str] = mapped_column(String(16), default="table")
+    eval_table_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    execution_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    report_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    inspection_enabled: Mapped[bool] = mapped_column(Integer, default=0)
+    options: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

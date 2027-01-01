@@ -267,3 +267,18 @@ async def generate_ai_report(
     if inspection_md:
         markdown += "\n" + inspection_md
     return {"metric_config": metric_config, "metrics": result, "markdown": markdown, "template": template}
+
+def report_meta(exe, db) -> dict:
+    from ..models import AgentProfile, EvalSpec, EvalTable
+
+    table = db.get(EvalTable, exe.eval_table_id)
+    spec = db.get(EvalSpec, exe.eval_spec_id)
+    agent = db.get(AgentProfile, exe.agent_profile_id)
+    return {
+        "table_name": table.name if table else "",
+        "spec_name": (spec.name if spec else "") or (exe.spec_snapshot or {}).get("name", ""),
+        "agent_name": agent.name if agent else exe.agent_profile_id,
+        "model": exe.model,
+        "model_args": exe.model_args or {},
+        "simulated": bool(exe.simulated),
+    }

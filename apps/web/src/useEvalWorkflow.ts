@@ -26,6 +26,7 @@ export interface EvalWorkflowState {
   startExecution: (execution: Execution) => Promise<void>;
   saveExecutionConfig: (config: Record<string, any>) => Promise<void>;
   saveReportConfig: (config: Record<string, any>) => Promise<void>;
+  saveInspectionConfig: (config: { ratio: number; name?: string }) => Promise<void>;
   saveReportPreset: (preset: Omit<ReportPreset, "id" | "created_at">) => Promise<void>;
   deleteReportPreset: (id: string) => Promise<void>;
   selectReport: (report: EvalReport) => Promise<void>;
@@ -203,6 +204,13 @@ export function useEvalWorkflow({
     [patchWorkflow],
   );
 
+  const saveInspectionConfig = useCallback(
+    async (config: { ratio: number; name?: string }) => {
+      await patchWorkflow({ inspectionConfig: config });
+    },
+    [patchWorkflow],
+  );
+
   const saveReportPreset = useCallback(
     async (preset: Omit<ReportPreset, "id" | "created_at">) => {
       const entry: ReportPreset = {
@@ -280,6 +288,7 @@ export function useEvalWorkflow({
     startExecution,
     saveExecutionConfig,
     saveReportConfig,
+    saveInspectionConfig,
     saveReportPreset,
     deleteReportPreset,
     selectReport,

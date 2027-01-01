@@ -28,6 +28,7 @@ export default function InspectionPanel({
   inspection,
   onSelectExecution,
   onInspectionChanged,
+  onSaveInspectionConfig,
   onToast,
 }: {
   project: Project;
@@ -36,9 +37,10 @@ export default function InspectionPanel({
   inspection: InspectionState | null;
   onSelectExecution: (execution: Execution) => void;
   onInspectionChanged: () => void;
+  onSaveInspectionConfig: (config: { ratio: number; name?: string }) => void;
   onToast: (kind: "info" | "success" | "error", text: string) => void;
 }) {
-  const [ratio, setRatio] = useState(0.1);
+  const [ratio, setRatio] = useState(project.workflow?.inspectionConfig?.ratio ?? 0.1);
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,6 +108,7 @@ export default function InspectionPanel({
     setError(null);
     try {
       await api.createInspection(execution.id, { ratio, name: name.trim() || undefined });
+      onSaveInspectionConfig({ ratio, name: name.trim() || undefined });
       setName("");
       onInspectionChanged();
       onToast("success", "抽检已创建，开始逐条打分");

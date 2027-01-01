@@ -185,6 +185,7 @@ function WorkflowStepper({
               inspection={wf.inspection}
               onSelectExecution={(exe) => void wf.selectExecution(exe)}
               onInspectionChanged={() => void wf.reloadInspection()}
+              onSaveInspectionConfig={(cfg) => void wf.saveInspectionConfig(cfg)}
               onToast={onToast}
             />
           )}

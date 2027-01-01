@@ -12,6 +12,7 @@
 - **ACP 原生接入**：`qoder --acp`（stdio JSON-RPC），流式消息、工具调用、审批请求、运行模式切换、会话恢复；内置测试 Agent 用于无模型依赖的协议联调。
 - **本地 Agent 发现与自定义入口**：新建会话自动检查已保存入口及 Qoder、Gemini、OpenCode、Cursor、Claude/Codex ACP 适配器的已安装命令，可保存自定义命令、参数与环境引用；发现和健康检查不启动进程，点击创建后才验证 ACP 并按需认证。Cursor 支持默认未勾选的会话级工作区信任确认，已有信任报错可确认后重新连接，不自动重发消息或修改全局审批权限。
 - **Agent 编排**：工作区注入 `evalctl` CLI 与 `AGENTS.md`，Agent 可查看配置、编排评测，事件自动写入会话时间线。
+- **一键流水线**：各阶段配置存好后，一次 API 上传数据即按配置自动推进到报告（`POST /projects/{id}/pipeline-runs`）；抽检可选暂停等人工后 continue；异步运行记录+状态查询。
 - **单一全流程示例**：左栏「载入全流程示例」（`POST /api/demo/eval`）创建「示例 · RFQ 标注式评测」项目：10 行 RFQ 询价单评测表 → 双维度规范（`completeness.score` 0–10 分 + `usability.verdict` PASS/WARN/FAIL）→ 模拟执行 → 已生成报告（mean / pass_rate / distribution，按 topic 分桶）。打开即核心阶段完成，全程不调用真实模型；再次载入复用同一项目与记录。
 - **确认删除**：按项目 ID 选择删除对象，显示关联数据数量并要求输入完整项目名；运行中任务或过期确认会阻止删除。
 

@@ -128,6 +128,8 @@ async def lifespan(app: FastAPI):
     init_db()
     seed_defaults()
     await recover_interrupted()
+    from .services.pipeline import sweep_orphan_runs
+    sweep_orphan_runs()
     judge_pool.open()
     try:
         yield

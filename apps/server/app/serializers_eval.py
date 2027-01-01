@@ -56,3 +56,12 @@ def eval_report_dict(report: EvalReport, markdown: str | None = None) -> dict[st
     if markdown is not None:
         data["markdown"] = markdown
     return data
+
+def pipeline_run_dict(run) -> dict[str, Any]:
+    return {
+        "id": run.id, "project_id": run.project_id, "status": run.status, "stage": run.stage,
+        "eval_table_id": run.eval_table_id, "execution_id": run.execution_id, "report_id": run.report_id,
+        "inspection_enabled": bool(run.inspection_enabled), "options": run.options or {},
+        "error": run.error,
+        "created_at": iso(run.created_at), "updated_at": iso(run.updated_at), "finished_at": iso(run.finished_at),
+    }

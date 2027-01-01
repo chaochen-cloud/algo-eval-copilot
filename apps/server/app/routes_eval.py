@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import config
 from .db import get_db
-from .models import AgentProfile, EvalReport, EvalSpec, EvalTable, Execution, Project
+from .models import AgentProfile, EvalReport, EvalSpec, EvalTable, Execution, PipelineRun, Project
 from .serializers_eval import eval_report_dict, eval_spec_dict, eval_table_dict, execution_dict
 from .services import eval_tables as table_service
 from .services import specs as spec_service
@@ -25,7 +25,7 @@ from .eval.execution import execute_execution, request_cancel, prepare_in_place_
 from .eval import inspection as insp
 from .acp.adapters import adapter_for
 from .acp.discovery import find_executable, expand_entry_path
-from .eval.report_metrics import compute_metrics, render_markdown, generate_ai_report, REPORT_TEMPLATES
+from .eval.report_metrics import compute_metrics, render_markdown, generate_ai_report, report_meta, REPORT_TEMPLATES
 from .utils import new_id, now_utc, read_jsonl, write_json
 
 router = APIRouter(prefix="/api")
@@ -36,20 +36,6 @@ def _get_or_404(db: DbSession, model, ident: str, label: str):
     if obj is None:
         raise HTTPException(status_code=404, detail=f"{label}不存在: {ident}")
     return obj
-
-
-def _report_meta(exe: Execution, db: DbSession) -> dict:
-    table = db.get(EvalTable, exe.eval_table_id)
-    spec = db.get(EvalSpec, exe.eval_spec_id)
-    agent = db.get(AgentProfile, exe.agent_profile_id)
-    return {
-        "table_name": table.name if table else "",
-        "spec_name": (spec.name if spec else "") or (exe.spec_snapshot or {}).get("name", ""),
-        "agent_name": agent.name if agent else exe.agent_profile_id,
-        "model": exe.model,
-        "model_args": exe.model_args or {},
-        "simulated": bool(exe.simulated),
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +480,7 @@ def create_report(execution_id: str, body: dict = Body(...), db: DbSession = Dep
     rows = read_jsonl(Path(exe.wide_table_path))
     result = compute_metrics(rows, metric_config)
     title = str(body.get("title") or "").strip() or f"评测报告 · {exe.name}"
-    meta = _report_meta(exe, db)
+    meta = report_meta(exe, db)
     inspection = insp.summary_from_rows(rows) if insp.load_meta(exe) else None
     markdown = render_markdown(title, exe.name, result, metric_config, meta=meta)
     if inspection:
@@ -528,7 +514,7 @@ async def create_ai_report(execution_id: str, body: dict = Body(...), db: DbSess
         raise HTTPException(status_code=409, detail="执行无宽表结果")
     rows = read_jsonl(Path(exe.wide_table_path))
     counters = {"total": exe.total, "processed": exe.processed, "succeeded": exe.succeeded, "warnings": exe.warnings, "failed": exe.failed}
-    meta = _report_meta(exe, db)
+    meta = report_meta(exe, db)
     inspection = insp.summary_from_rows(rows) if insp.load_meta(exe) else None
     agent_id = str(body.get("agent_profile_id") or exe.agent_profile_id or "qoder")
     _get_or_404(db, AgentProfile, agent_id, "Agent 配置")
@@ -623,3 +609,105 @@ async def seed_demo_eval():
 
     async with _demo_lock:
         return await seed_eval_demo()
+
+# ---------------------------------------------------------------------------
+# 配置驱动的一键流水线（上传数据 → 按已存配置自动推进到报告）
+# ---------------------------------------------------------------------------
+
+@router.post("/projects/{project_id}/pipeline-runs", status_code=201)
+async def create_pipeline_run(
+    project_id: str,
+    file: UploadFile = File(...),
+    name: str = Form(""),
+    spec_id: str = Form(""),
+    inspection: bool = Form(False),
+    simulated: str = Form(""),
+    report_template: str = Form(""),
+    report_prompt: str = Form(""),
+    db: DbSession = Depends(get_db),
+):
+    from .services import pipeline as pipeline_service
+    from .serializers_eval import pipeline_run_dict
+
+    project = _get_or_404(db, Project, project_id, "项目")
+    if pipeline_service.active_run_for(db, project_id) is not None:
+        raise HTTPException(status_code=409, detail="该项目已有进行中的流水线运行，请等待完成或取消")
+    overrides = {}
+    if report_template:
+        overrides["template"] = report_template
+    if report_prompt:
+        overrides["custom_prompt"] = report_prompt
+    sim = None if simulated == "" else simulated.lower() in ("1", "true", "yes")
+    try:
+        resolved = pipeline_service.resolve_pipeline_config(
+            project, spec_id=spec_id or None, inspection=inspection, simulated=sim, report_overrides=overrides,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    data = await file.read()
+    run = PipelineRun(
+        id=new_id("prun"), project_id=project_id, status="queued", stage="table",
+        inspection_enabled=inspection, options={**resolved, "name": name, "filename": file.filename or "upload.csv"},
+        created_at=now_utc(),
+    )
+    directory = config.ensure_dir(config.WORKSPACE_DIR / ".pipeline" / run.id)
+    upload_path = directory / "upload.bin"
+    upload_path.write_bytes(data)
+    run.options = {**run.options, "upload_path": str(upload_path)}
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    asyncio.create_task(pipeline_service.run_pipeline(run.id))
+    return pipeline_run_dict(run)
+
+
+@router.get("/pipeline-runs/{run_id}")
+def get_pipeline_run(run_id: str, db: DbSession = Depends(get_db)):
+    from .serializers_eval import pipeline_run_dict
+
+    return pipeline_run_dict(_get_or_404(db, PipelineRun, run_id, "流水线运行"))
+
+
+@router.get("/projects/{project_id}/pipeline-runs")
+def list_pipeline_runs(project_id: str, db: DbSession = Depends(get_db)):
+    from .serializers_eval import pipeline_run_dict
+
+    runs = db.scalars(select(PipelineRun).where(PipelineRun.project_id == project_id).order_by(PipelineRun.created_at.desc())).all()
+    return [pipeline_run_dict(r) for r in runs]
+
+
+@router.post("/pipeline-runs/{run_id}/continue")
+async def continue_pipeline_run(run_id: str, db: DbSession = Depends(get_db)):
+    from .services import pipeline as pipeline_service
+    from .serializers_eval import pipeline_run_dict
+
+    run = _get_or_404(db, PipelineRun, run_id, "流水线运行")
+    if run.report_id:
+        return pipeline_run_dict(run)
+    if run.status != "awaiting_inspection":
+        raise HTTPException(status_code=409, detail="仅等待人工抽检的运行可继续")
+    exe = db.get(Execution, run.execution_id)
+    meta = insp.load_meta(exe) if exe else None
+    if not meta or meta.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="抽检未评完，请先在界面完成人工判定")
+    run.status = "running"
+    db.commit()
+    db.refresh(run)
+    asyncio.create_task(pipeline_service.finish_pipeline_report(run.id))
+    return pipeline_run_dict(run)
+
+
+@router.post("/pipeline-runs/{run_id}/cancel")
+def cancel_pipeline_run(run_id: str, db: DbSession = Depends(get_db)):
+    from .serializers_eval import pipeline_run_dict
+
+    run = _get_or_404(db, PipelineRun, run_id, "流水线运行")
+    if run.status in ("succeeded", "failed", "cancelled"):
+        raise HTTPException(status_code=409, detail="运行已结束，无法取消")
+    if run.execution_id:
+        request_cancel(run.execution_id)
+    run.status = "cancelled"
+    run.finished_at = now_utc()
+    db.commit()
+    db.refresh(run)
+    return pipeline_run_dict(run)
