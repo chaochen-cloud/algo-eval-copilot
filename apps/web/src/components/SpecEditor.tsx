@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Layers, Plus, Save, Sparkles, Trash2 } from "lucide-react";
+import { Layers, Network, Plus, Save, Sparkles, Trash2 } from "lucide-react";
 import { api } from "../api";
 import type { EvalSpec, EvalTable, Project, SpecDimension, SpecField, SpecFieldType, SpecWidePreview } from "../types";
 import { fmtShortDate } from "../format";
 import DataTable from "./DataTable";
 import AgentModelPicker, { type AgentModelChoice } from "./AgentModelPicker";
+import SpecMindMap from "./SpecMindMap";
 import { ErrorBox, Field, InfoBox, Spinner } from "./ui";
 
 const FIELD_TYPES: { value: SpecFieldType; label: string }[] = [
@@ -59,6 +60,7 @@ export default function SpecEditor({
   const [preview, setPreview] = useState<SpecWidePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [mindMapSpec, setMindMapSpec] = useState<EvalSpec | null>(null);
   const [aiDescription, setAiDescription] = useState("");
   const [aiAgentModel, setAiAgentModel] = useState<AgentModelChoice>({ agent_profile_id: "qoder", model: null });
   const [aiGenerating, setAiGenerating] = useState(false);
@@ -263,6 +265,9 @@ export default function SpecEditor({
                       v{spec.version} · {spec.dimensions.length} 个维度 · {spec.annotation_columns.length} 个标注列 · {fmtShortDate(spec.updated_at)}
                     </div>
                   </div>
+                </button>
+                <button className="mini-btn" title="查看规范思维导图" onClick={() => setMindMapSpec(spec)}>
+                  <Network size={14} />
                 </button>
                 <button className="mini-btn" title="删除规范" disabled={deletingId === spec.id} onClick={() => void removeSpec(spec)}>
                   {deletingId === spec.id ? <Spinner size={13} /> : <Trash2 size={14} />}
@@ -502,6 +507,7 @@ export default function SpecEditor({
           )}
         </section>
       )}
+      {mindMapSpec && <SpecMindMap spec={mindMapSpec} onClose={() => setMindMapSpec(null)} />}
     </div>
   );
 }
